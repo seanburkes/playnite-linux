@@ -8,6 +8,8 @@
   <Window.Resources>
     <x:Double x:Key="CarouselTileSize">144</x:Double>
     <x:Double x:Key="CarouselHeight">200</x:Double>
+    <x:Double x:Key="ShowcaseDetailsWidth">680</x:Double>
+    <x:Double x:Key="ShowcaseDetailsTitleSize">36</x:Double>
     <ItemsPanelTemplate x:Key="FullscreenGridPanel">
       <UniformGrid Columns="{x:Static fullscreen:FullscreenTheme.GridColumnCount}" VerticalAlignment="Top" />
     </ItemsPanelTemplate>
@@ -34,6 +36,39 @@
         </Grid>
       </Border>
     </DataTemplate>
+    <ControlTemplate x:Key="Ps5ishDetailsTemplate" TargetType="ContentControl">
+      <Border x:DataType="shell:LibraryRow" HorizontalAlignment="Left" VerticalAlignment="Top"
+              MaxWidth="{StaticResource ShowcaseDetailsWidth}" Padding="24" CornerRadius="8"
+              Background="{DynamicResource ShowcaseDetailsSurfaceBrush}">
+        <StackPanel Spacing="16">
+          <StackPanel Spacing="6">
+            <TextBlock Classes="section-label" Text="GAME DETAILS" />
+            <TextBlock x:Name="ShowcaseDetailsTitle" FontSize="{StaticResource ShowcaseDetailsTitleSize}"
+                       FontWeight="SemiBold" Text="{Binding Name}" TextWrapping="Wrap" />
+            <WrapPanel ItemSpacing="16" LineSpacing="4">
+              <TextBlock Classes="muted" Text="{Binding SourceDisplay}" />
+              <TextBlock Classes="muted" Text="{Binding StatusLabel}" />
+            </WrapPanel>
+          </StackPanel>
+          <WrapPanel ItemSpacing="32" LineSpacing="8">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="section-label" Text="RELEASE YEAR" />
+              <TextBlock x:Name="ShowcaseDetailsReleaseYear" Text="{Binding ReleaseYearDisplay}" />
+            </StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Classes="section-label" Text="PLAYTIME" />
+              <TextBlock x:Name="ShowcaseDetailsPlaytime" Text="{Binding PlaytimeDisplay}" />
+            </StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Classes="section-label" Text="LAST PLAYED" />
+              <TextBlock x:Name="ShowcaseDetailsLastPlayed" Text="{Binding LastPlayedDisplay}" />
+            </StackPanel>
+          </WrapPanel>
+          <ContentPresenter x:Name="PART_ContentPresenter"
+                            Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+        </StackPanel>
+      </Border>
+    </ControlTemplate>
     <ResourceDictionary x:Key="Ps5ishPalette">
       <SolidColorBrush x:Key="PlayniteWindowBackgroundBrush" Color="#10182C" />
       <SolidColorBrush x:Key="PlayniteSurfaceBrush" Color="#19253B" />
@@ -48,6 +83,7 @@
       <SolidColorBrush x:Key="PlayniteAccentBrush" Color="#D4E4FF" />
       <SolidColorBrush x:Key="PlayniteAccentHoverBrush" Color="#EEF4FF" />
       <SolidColorBrush x:Key="PlayniteAccentPressedBrush" Color="#A9C8FF" />
+      <SolidColorBrush x:Key="ShowcaseDetailsSurfaceBrush" Color="#ED10182C" />
     </ResourceDictionary>
     <LinearGradientBrush x:Key="ShowcaseScrim" StartPoint="0%,0%" EndPoint="0%,100%">
       <GradientStop Color="#C010182C" Offset="0" />
@@ -74,13 +110,29 @@
       <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
       <Setter Property="BorderThickness" Value="4" />
     </Style>
+    <Style Selector="Window.immersive-details :is(Control).library-chrome">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="ScrollViewer.game-details">
+      <Setter Property="Grid.Row" Value="3" />
+      <Setter Property="Grid.RowSpan" Value="1" />
+      <Setter Property="Margin" Value="32,0" />
+      <Setter Property="MaxHeight" Value="240" />
+    </Style>
+    <Style Selector="ScrollViewer.game-details.immersive">
+      <Setter Property="Grid.Row" Value="0" />
+      <Setter Property="Grid.RowSpan" Value="6" />
+      <Setter Property="Margin" Value="32" />
+      <Setter Property="MaxHeight" Value="Infinity" />
+      <Setter Property="KeyboardNavigation.TabNavigation" Value="Cycle" />
+    </Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" RowSpacing="16">
     <Grid x:Name="ShowcaseBackdrop" Grid.RowSpan="6" IsVisible="False" IsHitTestVisible="False">
       <Image x:Name="ShowcaseBackgroundImage" Stretch="UniformToFill" />
       <Border Background="{StaticResource ShowcaseScrim}" />
     </Grid>
-    <DockPanel Margin="32,32,32,0">
+    <DockPanel Classes="library-chrome" Margin="32,32,32,0">
       <Button x:Name="ExitButton" DockPanel.Dock="Right" Classes="secondary-cta"
               Content="Back to desktop" Click="OnExit" />
       <StackPanel VerticalAlignment="Center" Spacing="4">
@@ -88,7 +140,7 @@
         <TextBlock Text="Fullscreen library" Classes="h1" />
       </StackPanel>
     </DockPanel>
-    <StackPanel Grid.Row="1" Margin="32,0" Spacing="8">
+    <StackPanel Classes="library-chrome" Grid.Row="1" Margin="32,0" Spacing="8">
       <WrapPanel>
         <Button x:Name="ThemeButton" Content="Theme: Grid" Click="OnChangeTheme" />
         <Button x:Name="LibraryActionsButton" Content="Library actions" Click="OnLibraryActions" />
@@ -109,21 +161,12 @@
         </WrapPanel>
       </StackPanel>
     </StackPanel>
-    <ScrollViewer x:Name="DetailsPanel" Grid.Row="3" Margin="32,0" IsVisible="False" MaxHeight="240" Focusable="False">
-      <StackPanel Spacing="8">
-        <TextBlock x:Name="DetailsText" TextWrapping="Wrap" FontWeight="SemiBold" />
-        <WrapPanel x:Name="DetailsPluginActions" IsVisible="False" />
-        <WrapPanel x:Name="DetailsPluginBadges" IsVisible="False" />
-        <StackPanel x:Name="DetailsPluginSections" IsVisible="False" Spacing="8" />
-        <TextBlock x:Name="DetailsDescription" IsVisible="False" TextWrapping="Wrap" />
-      </StackPanel>
-    </ScrollViewer>
     <ListBox x:Name="GameList" Grid.Row="2" Margin="32,0" SelectionMode="Single"
-             Classes="fullscreen-games" Focusable="True"
+             Classes="fullscreen-games library-chrome" Focusable="True"
              AutomationProperties.Name="Fullscreen game grid" />
-    <TextBlock x:Name="StatusText" Grid.Row="4" Margin="32,0" TextWrapping="Wrap"
+    <TextBlock x:Name="StatusText" Classes="library-chrome" Grid.Row="4" Margin="32,0" TextWrapping="Wrap"
                AutomationProperties.LiveSetting="Polite" />
-    <StackPanel Grid.Row="5" Margin="32,0,32,32" Spacing="8">
+    <StackPanel Classes="library-chrome" Grid.Row="5" Margin="32,0,32,32" Spacing="8">
       <StackPanel x:Name="ShowcaseSummary" IsVisible="False" Spacing="4">
         <TextBlock x:Name="ShowcaseTitle" Classes="h1" TextWrapping="Wrap" />
         <TextBlock x:Name="ShowcaseSubtitle" Classes="muted" TextWrapping="Wrap" />
@@ -140,6 +183,24 @@
         </StackPanel>
       </DockPanel>
     </StackPanel>
+    <ScrollViewer x:Name="DetailsPanel" Classes="game-details" IsVisible="False" Focusable="False"
+                  AutomationProperties.Name="Game details">
+      <ContentControl x:Name="DetailsLayout">
+        <StackPanel Spacing="12">
+          <TextBlock x:Name="DetailsText" TextWrapping="Wrap" FontWeight="SemiBold" />
+          <Button x:Name="DetailsPlayButton" Classes="primary-cta" HorizontalAlignment="Left"
+                  Content="Play" Click="OnPlay" IsVisible="False" />
+          <WrapPanel x:Name="DetailsPluginActions" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
+          <TextBlock x:Name="DetailsStatusText" IsVisible="False" TextWrapping="Wrap"
+                     AutomationProperties.LiveSetting="Polite" />
+          <WrapPanel x:Name="DetailsPluginBadges" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
+          <StackPanel x:Name="DetailsPluginSections" IsVisible="False" Spacing="8" />
+          <TextBlock x:Name="DetailsDescription" IsVisible="False" TextWrapping="Wrap" />
+          <Button x:Name="DetailsBackButton" Classes="secondary-cta" HorizontalAlignment="Left"
+                  Content="Back to library" Click="OnExit" IsVisible="False" />
+        </StackPanel>
+      </ContentControl>
+    </ScrollViewer>
     <Border x:Name="LibraryActionsMenu" Grid.RowSpan="6" Margin="32" IsVisible="False"
             Background="{DynamicResource PlayniteSurfaceBrush}"
             KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Library actions">

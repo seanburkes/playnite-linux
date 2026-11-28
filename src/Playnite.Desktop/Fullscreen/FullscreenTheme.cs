@@ -4,7 +4,8 @@ using Playnite.Platform.Linux;
 namespace Playnite.Desktop.Fullscreen;
 
 internal sealed record FullscreenTheme(
-    string Id, string Label, string PanelKey, string TileKey, int? GridColumns, string? ShowcasePaletteKey = null)
+    string Id, string Label, string PanelKey, string TileKey, int? GridColumns,
+    string? ShowcasePaletteKey = null, string? DetailsTemplateKey = null)
 {
     internal const string Ps5ishId = "Playnite_builtin_PS5ish";
     public const int GridColumnCount = 4;
@@ -15,7 +16,7 @@ internal sealed record FullscreenTheme(
     internal static IReadOnlyList<FullscreenTheme> BuiltIns { get; } =
     [
         Grid,
-        new(Ps5ishId, "PS5ish", "FullscreenCarouselPanel", "FullscreenCarouselTile", null, "Ps5ishPalette"),
+        new(Ps5ishId, "PS5ish", "FullscreenCarouselPanel", "FullscreenCarouselTile", null, "Ps5ishPalette", "Ps5ishDetailsTemplate"),
     ];
 
     internal static FullscreenTheme Resolve(string? id) =>
