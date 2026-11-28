@@ -1,13 +1,86 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="using:Avalonia.Data.Converters"
+        xmlns:fullscreen="using:Playnite.Desktop.Fullscreen"
         xmlns:shell="using:Playnite.Desktop.Shell"
         x:Class="Playnite.Desktop.Fullscreen.FullscreenLibraryWindow"
         Title="Playnite Fullscreen" WindowState="FullScreen" ShowInTaskbar="False">
   <Window.Resources>
-    <x:Int32 x:Key="FullscreenColumns">4</x:Int32>
+    <x:Double x:Key="CarouselTileSize">144</x:Double>
+    <x:Double x:Key="CarouselHeight">200</x:Double>
+    <ItemsPanelTemplate x:Key="FullscreenGridPanel">
+      <UniformGrid Columns="{x:Static fullscreen:FullscreenTheme.GridColumnCount}" VerticalAlignment="Top" />
+    </ItemsPanelTemplate>
+    <ItemsPanelTemplate x:Key="FullscreenCarouselPanel">
+      <VirtualizingStackPanel Orientation="Horizontal" />
+    </ItemsPanelTemplate>
+    <DataTemplate x:Key="FullscreenGridTile" x:DataType="shell:LibraryRow">
+      <Border Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
+              CornerRadius="6" Padding="8" MinHeight="96">
+        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" VerticalAlignment="Center" />
+      </Border>
+    </DataTemplate>
+    <DataTemplate x:Key="FullscreenCarouselTile" x:DataType="shell:LibraryRow">
+      <Border Classes="carousel-tile" Width="{StaticResource CarouselTileSize}"
+              Height="{StaticResource CarouselTileSize}" Background="{DynamicResource PlayniteSurfaceBrush}"
+              CornerRadius="8" ClipToBounds="True" AutomationProperties.Name="{Binding Name}">
+        <Grid>
+          <TextBlock x:Name="CarouselFallbackTitle" Text="{Binding Name}" Margin="12" TextWrapping="Wrap"
+                     IsVisible="{Binding #CarouselCover.Source, Converter={x:Static converters:ObjectConverters.IsNull}}"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+          <Image x:Name="CarouselCover" Stretch="UniformToFill"
+                 Loaded="OnCarouselCoverLoaded" Unloaded="OnCarouselCoverUnloaded" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+    <ResourceDictionary x:Key="Ps5ishPalette">
+      <SolidColorBrush x:Key="PlayniteWindowBackgroundBrush" Color="#10182C" />
+      <SolidColorBrush x:Key="PlayniteSurfaceBrush" Color="#19253B" />
+      <SolidColorBrush x:Key="PlayniteInputBackgroundBrush" Color="#152037" />
+      <SolidColorBrush x:Key="PlayniteRaisedHoverBrush" Color="#263550" />
+      <SolidColorBrush x:Key="PlayniteBorderBrush" Color="#6B7C95" />
+      <SolidColorBrush x:Key="PlayniteControlBorderBrush" Color="#8698B3" />
+      <SolidColorBrush x:Key="PlayniteTextPrimaryBrush" Color="#F5F7FE" />
+      <SolidColorBrush x:Key="PlayniteTextSecondaryBrush" Color="#D6DEEE" />
+      <SolidColorBrush x:Key="PlayniteTextMutedBrush" Color="#AAB9D4" />
+      <SolidColorBrush x:Key="PlayniteTextOnAccentBrush" Color="#111B30" />
+      <SolidColorBrush x:Key="PlayniteAccentBrush" Color="#D4E4FF" />
+      <SolidColorBrush x:Key="PlayniteAccentHoverBrush" Color="#EEF4FF" />
+      <SolidColorBrush x:Key="PlayniteAccentPressedBrush" Color="#A9C8FF" />
+    </ResourceDictionary>
+    <LinearGradientBrush x:Key="ShowcaseScrim" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#C010182C" Offset="0" />
+      <GradientStop Color="#6610182C" Offset="0.5" />
+      <GradientStop Color="#FA10182C" Offset="1" />
+    </LinearGradientBrush>
   </Window.Resources>
-  <Grid Margin="32" RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" RowSpacing="16">
-    <DockPanel>
+  <Window.Styles>
+    <Style Selector="ListBox.fullscreen-games">
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector="ListBox.carousel">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="MaxHeight" Value="{StaticResource CarouselHeight}" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector="Border.carousel-tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteBorderBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="ListBox.carousel ListBoxItem:selected Border.carousel-tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="BorderThickness" Value="4" />
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" RowSpacing="16">
+    <Grid x:Name="ShowcaseBackdrop" Grid.RowSpan="6" IsVisible="False" IsHitTestVisible="False">
+      <Image x:Name="ShowcaseBackgroundImage" Stretch="UniformToFill" />
+      <Border Background="{StaticResource ShowcaseScrim}" />
+    </Grid>
+    <DockPanel Margin="32,32,32,0">
       <Button x:Name="ExitButton" DockPanel.Dock="Right" Classes="secondary-cta"
               Content="Back to desktop" Click="OnExit" />
       <StackPanel VerticalAlignment="Center" Spacing="4">
@@ -15,8 +88,9 @@
         <TextBlock Text="Fullscreen library" Classes="h1" />
       </StackPanel>
     </DockPanel>
-    <StackPanel Grid.Row="1" Spacing="8">
+    <StackPanel Grid.Row="1" Margin="32,0" Spacing="8">
       <WrapPanel>
+        <Button x:Name="ThemeButton" Content="Theme: Grid" Click="OnChangeTheme" />
         <Button x:Name="LibraryActionsButton" Content="Library actions" Click="OnLibraryActions" />
         <Button x:Name="SearchButton" Content="Search" Click="OnSearch" />
         <Button x:Name="FilterButton" Content="Filter: All" Click="OnFilter" />
@@ -35,7 +109,7 @@
         </WrapPanel>
       </StackPanel>
     </StackPanel>
-    <ScrollViewer x:Name="DetailsPanel" Grid.Row="3" IsVisible="False" MaxHeight="240" Focusable="False">
+    <ScrollViewer x:Name="DetailsPanel" Grid.Row="3" Margin="32,0" IsVisible="False" MaxHeight="240" Focusable="False">
       <StackPanel Spacing="8">
         <TextBlock x:Name="DetailsText" TextWrapping="Wrap" FontWeight="SemiBold" />
         <WrapPanel x:Name="DetailsPluginActions" IsVisible="False" />
@@ -44,38 +118,29 @@
         <TextBlock x:Name="DetailsDescription" IsVisible="False" TextWrapping="Wrap" />
       </StackPanel>
     </ScrollViewer>
-    <ListBox x:Name="GameList" Grid.Row="2" SelectionMode="Single"
-             Focusable="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-             AutomationProperties.Name="Fullscreen game grid">
-      <ListBox.ItemsPanel>
-        <ItemsPanelTemplate>
-          <UniformGrid Columns="{StaticResource FullscreenColumns}" VerticalAlignment="Top" />
-        </ItemsPanelTemplate>
-      </ListBox.ItemsPanel>
-      <ListBox.ItemTemplate>
-        <DataTemplate x:DataType="shell:LibraryRow">
-          <Border Background="{DynamicResource PlayniteSurfaceBrush}"
-                  BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
-                  CornerRadius="6" Padding="8" MinHeight="96">
-            <TextBlock Text="{Binding Name}" TextWrapping="Wrap" VerticalAlignment="Center" />
-          </Border>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
-    <TextBlock x:Name="StatusText" Grid.Row="4" TextWrapping="Wrap"
+    <ListBox x:Name="GameList" Grid.Row="2" Margin="32,0" SelectionMode="Single"
+             Classes="fullscreen-games" Focusable="True"
+             AutomationProperties.Name="Fullscreen game grid" />
+    <TextBlock x:Name="StatusText" Grid.Row="4" Margin="32,0" TextWrapping="Wrap"
                AutomationProperties.LiveSetting="Polite" />
-    <DockPanel Grid.Row="5">
-      <Button x:Name="PlayButton" DockPanel.Dock="Right" Classes="primary-cta"
-              Content="Play" Click="OnPlay" IsEnabled="False" />
-      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-        <Button x:Name="PreviousButton" Classes="secondary-cta" Content="Previous"
-                Click="OnPrevious" IsEnabled="False" />
-        <TextBlock x:Name="PageText" VerticalAlignment="Center" />
-        <Button x:Name="NextButton" Classes="secondary-cta" Content="Next"
-                Click="OnNext" IsEnabled="False" />
+    <StackPanel Grid.Row="5" Margin="32,0,32,32" Spacing="8">
+      <StackPanel x:Name="ShowcaseSummary" IsVisible="False" Spacing="4">
+        <TextBlock x:Name="ShowcaseTitle" Classes="h1" TextWrapping="Wrap" />
+        <TextBlock x:Name="ShowcaseSubtitle" Classes="muted" TextWrapping="Wrap" />
       </StackPanel>
-    </DockPanel>
-    <Border x:Name="LibraryActionsMenu" Grid.RowSpan="6" IsVisible="False"
+      <DockPanel>
+        <Button x:Name="PlayButton" DockPanel.Dock="Right" Classes="primary-cta"
+                Content="Play" Click="OnPlay" IsEnabled="False" />
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button x:Name="PreviousButton" Classes="secondary-cta" Content="Previous"
+                  Click="OnPrevious" IsEnabled="False" />
+          <TextBlock x:Name="PageText" VerticalAlignment="Center" />
+          <Button x:Name="NextButton" Classes="secondary-cta" Content="Next"
+                  Click="OnNext" IsEnabled="False" />
+        </StackPanel>
+      </DockPanel>
+    </StackPanel>
+    <Border x:Name="LibraryActionsMenu" Grid.RowSpan="6" Margin="32" IsVisible="False"
             Background="{DynamicResource PlayniteSurfaceBrush}"
             KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Library actions">
       <DockPanel Margin="16">

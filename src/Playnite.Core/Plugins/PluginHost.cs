@@ -17,6 +17,7 @@ public sealed class PluginHost : IDisposable
 
     private const string EnabledKeyPrefix = "enabled:";
     private const string ActiveThemeKey = "theme.active";
+    private const string ActiveFullscreenThemeKey = "theme.fullscreen.active";
     private const int MaxDiscoveryDepth = AddonInstallLayout.MaxDiscoveryDepth;
     private const int MaxSettingsFieldsPerPlugin = 64;
     private const int MaxSettingKeyLength = 128;
@@ -182,7 +183,12 @@ public sealed class PluginHost : IDisposable
     }
 
     /// <summary>Reads the persisted active desktop theme identifier from host state, if valid.</summary>
-    public string? GetActiveThemeId()
+    public string? GetActiveThemeId() => GetActiveThemeId(ActiveThemeKey);
+
+    /// <summary>Reads the fullscreen layout without consulting the desktop theme choice.</summary>
+    public string? GetActiveFullscreenThemeId() => GetActiveThemeId(ActiveFullscreenThemeKey);
+
+    private string? GetActiveThemeId(string key)
     {
         lock (gate)
         {
@@ -191,7 +197,7 @@ public sealed class PluginHost : IDisposable
 
         try
         {
-            var raw = settingsStore.Get(HostStatePluginId, ActiveThemeKey);
+            var raw = settingsStore.Get(HostStatePluginId, key);
             if (string.IsNullOrWhiteSpace(raw))
             {
                 return null;
@@ -214,7 +220,14 @@ public sealed class PluginHost : IDisposable
     }
 
     /// <summary>Persists or clears the active desktop theme identifier in host state.</summary>
-    public bool SetActiveThemeId(string? themeId)
+    public bool SetActiveThemeId(string? themeId) =>
+        SetActiveThemeId(themeId, ActiveThemeKey, ThemePackDefaults.DefaultDesktopThemeId);
+
+    /// <summary>Persists or clears the fullscreen layout independently of the desktop theme.</summary>
+    public bool SetActiveFullscreenThemeId(string? themeId) =>
+        SetActiveThemeId(themeId, ActiveFullscreenThemeKey, ThemePackDefaults.DefaultFullscreenThemeId);
+
+    private bool SetActiveThemeId(string? themeId, string key, string defaultId)
     {
         lock (lifecycleGate)
         {
@@ -227,11 +240,10 @@ public sealed class PluginHost : IDisposable
             if (!string.IsNullOrWhiteSpace(themeId))
             {
                 var candidate = themeId.Trim();
-                if (!string.Equals(candidate, ThemePackDefaults.DefaultDesktopThemeId, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(candidate, defaultId, StringComparison.OrdinalIgnoreCase))
                 {
                     if (!AddonPathSafety.IsSafeSegment(candidate)
-                        || IsReservedHostId(candidate)
-                        || string.Equals(candidate, ThemePackDefaults.DefaultFullscreenThemeId, StringComparison.OrdinalIgnoreCase))
+                        || IsReservedThemeStateId(candidate))
                     {
                         RecordDiagnostic(HostStatePluginId, "theme-state-invalid",
                             $"Refusing to persist unsafe or reserved theme id '{themeId}'.");
@@ -244,13 +256,13 @@ public sealed class PluginHost : IDisposable
 
             try
             {
-                settingsStore.Set(HostStatePluginId, ActiveThemeKey, normalized);
+                settingsStore.Set(HostStatePluginId, key, normalized);
                 return true;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
             {
                 RecordDiagnostic(HostStatePluginId, "theme-state-persist-failed",
-                    $"Could not persist active theme '{normalized ?? ThemePackDefaults.DefaultDesktopThemeId}': {exception.Message}");
+                    $"Could not persist active theme '{normalized ?? defaultId}': {exception.Message}");
                 return false;
             }
         }

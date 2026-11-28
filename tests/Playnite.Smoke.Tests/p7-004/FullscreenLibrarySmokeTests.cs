@@ -4,9 +4,12 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using Playnite.Core.Database;
 using Playnite.Core.Models;
 using Playnite.Core.Plugins;
+using Playnite.Core.Themes;
 using Playnite.Desktop.Fullscreen;
 using Playnite.Desktop.Integration;
 using Playnite.Desktop.Plugins;
@@ -705,6 +708,141 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Fact]
+    public async Task Ps5ish_switches_to_an_artwork_carousel_and_restores_the_saved_fullscreen_theme()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-ps5ish-");
+        try
+        {
+            var artFixture = Path.Combine(RepositoryRoot(), "tests", "fixtures", "v10-assets", "files",
+                "10000000-0000-0000-0000-000000000001");
+            File.Copy(Path.Combine(artFixture, "discord.png"), Path.Combine(directory.FullName, "hero.png"));
+            File.Copy(Path.Combine(artFixture, "reddit.png"), Path.Combine(directory.FullName, "cover.png"));
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var featured = new Game(Guid.NewGuid(), "220", "B Featured")
+            {
+                PluginId = StoreCatalog.SteamPluginId,
+                IsInstalled = true,
+                CoverImage = "cover.png",
+                BackgroundImage = "hero.png",
+            };
+            await database.WriteAsync(async session =>
+            {
+                for (var index = 0; index < 12; index++)
+                {
+                    await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), $"other-{index}", $"0 Game {index:D2}")));
+                }
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "local", "A No artwork")));
+                await session.Games.AddAsync(new StoredGame(featured));
+                return true;
+            }, token);
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await session.Dispatch(async () =>
+            {
+                var opener = new Opener();
+                var owner = new Window { Width = 1280, Height = 720 };
+                owner.Show();
+                try
+                {
+                    using (var host = DesktopPluginHostFactory.CreateForLibrary(path))
+                    {
+                        Assert.True(host.SetActiveThemeId(ThemePackDefaults.LightThemeId));
+                        var fullscreen = new FullscreenLibraryWindow(
+                            new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(opener));
+                        var closed = fullscreen.RunAsync(owner);
+                        try
+                        {
+                            await fullscreen.OperationTask;
+                            var games = fullscreen.FindControl<ListBox>("GameList")!;
+                            var theme = fullscreen.FindControl<Button>("ThemeButton")!;
+                            Assert.Equal("Theme: Grid", theme.Content);
+                            games.SelectedIndex = games.ItemCount - 1;
+                            Assert.Equal(featured.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                            Click(theme);
+
+                            Assert.Equal("Theme: PS5ish", theme.Content);
+                            Assert.Equal(featured.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                            Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+                            Assert.Equal(FullscreenTheme.Ps5ishId, host.GetActiveFullscreenThemeId());
+                            Assert.Equal(ThemePackDefaults.LightThemeId, host.GetActiveThemeId());
+                            fullscreen.UpdateLayout();
+                            Assert.Contains(games.GetVisualDescendants().OfType<VirtualizingStackPanel>(),
+                                panel => panel.Orientation == Avalonia.Layout.Orientation.Horizontal);
+                            await fullscreen.BackdropTask;
+                            var backdrop = fullscreen.FindControl<Image>("ShowcaseBackgroundImage")!;
+                            Assert.IsType<Bitmap>(backdrop.Source);
+                            Assert.Equal("B Featured", fullscreen.FindControl<TextBlock>("ShowcaseTitle")!.Text);
+                            var tile = Assert.Single(games.GetVisualDescendants().OfType<ListBoxItem>(), item => item.IsSelected);
+                            var cover = Assert.Single(tile.GetVisualDescendants().OfType<Image>());
+                            await WaitForArtworkAsync(cover, token);
+                            Assert.IsType<Bitmap>(cover.Source);
+                            var fallback = Assert.Single(tile.GetVisualDescendants().OfType<TextBlock>(),
+                                title => title.Name == "CarouselFallbackTitle");
+                            Assert.False(fallback.IsVisible);
+
+                            fullscreen.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, "");
+                            await fullscreen.BackdropTask;
+                            Assert.Null(backdrop.Source);
+                            Assert.Equal("A No artwork", fullscreen.FindControl<TextBlock>("ShowcaseTitle")!.Text);
+                            fullscreen.UpdateLayout();
+                            var unillustrated = Assert.Single(games.GetVisualDescendants().OfType<ListBoxItem>(), item => item.IsSelected);
+                            var unillustratedTitle = Assert.Single(unillustrated.GetVisualDescendants().OfType<TextBlock>(),
+                                title => title.Name == "CarouselFallbackTitle");
+                            Assert.True(unillustratedTitle.IsVisible);
+                            fullscreen.HandleController(GamepadButton.Right);
+                            fullscreen.HandleController(GamepadButton.Accept);
+                            await fullscreen.OperationTask;
+                            Assert.Equal(["steam://rungameid/220"], Assert.Single(opener.Requests).Arguments);
+
+                            Click(theme);
+                            Assert.Null(backdrop.Source);
+                            Click(theme);
+                            await fullscreen.BackdropTask;
+                            Assert.IsType<Bitmap>(backdrop.Source);
+                            Assert.Equal(featured.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                        }
+                        finally
+                        {
+                            fullscreen.Close();
+                            await closed;
+                        }
+                    }
+
+                    using var restartedHost = DesktopPluginHostFactory.CreateForLibrary(path);
+                    var reopened = new FullscreenLibraryWindow(
+                        new LibraryViewModel(path, restartedHost, ownsPlugins: false), new SteamPlayRequest(opener));
+                    var reopenedClosed = reopened.RunAsync(owner);
+                    try
+                    {
+                        await reopened.OperationTask;
+                        var theme = reopened.FindControl<Button>("ThemeButton")!;
+                        Assert.Equal("Theme: PS5ish", theme.Content);
+                        Click(theme);
+                        Assert.Equal("Theme: Grid", theme.Content);
+                        Assert.Null(restartedHost.GetActiveFullscreenThemeId());
+                        Assert.Equal(ThemePackDefaults.LightThemeId, restartedHost.GetActiveThemeId());
+                    }
+                    finally
+                    {
+                        reopened.Close();
+                        await reopenedClosed;
+                    }
+                }
+                finally
+                {
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static string RepositoryRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
@@ -715,6 +853,33 @@ public sealed class FullscreenLibrarySmokeTests
             }
         }
         throw new InvalidOperationException("Cannot locate Playnite.slnx.");
+    }
+
+    private static async Task WaitForArtworkAsync(Image image, CancellationToken token)
+    {
+        if (image.Source is not null)
+        {
+            return;
+        }
+
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Observe(object? sender, AvaloniaPropertyChangedEventArgs args)
+        {
+            if (args.Property == Image.SourceProperty && image.Source is not null)
+            {
+                loaded.TrySetResult();
+            }
+        }
+
+        image.PropertyChanged += Observe;
+        try
+        {
+            await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        }
+        finally
+        {
+            image.PropertyChanged -= Observe;
+        }
     }
 
     private static void Click(Button button)
