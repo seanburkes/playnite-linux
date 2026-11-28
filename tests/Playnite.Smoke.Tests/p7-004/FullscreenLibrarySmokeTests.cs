@@ -843,6 +843,310 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Fact]
+    public async Task Ps5ish_opens_dedicated_game_details_over_artwork_with_Play_plugin_commands_and_controller_focus()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-ps5ish-details-");
+        try
+        {
+            var artFixture = Path.Combine(RepositoryRoot(), "tests", "fixtures", "v10-assets", "files",
+                "10000000-0000-0000-0000-000000000001");
+            File.Copy(Path.Combine(artFixture, "discord.png"), Path.Combine(directory.FullName, "hero.png"));
+            File.Copy(Path.Combine(artFixture, "reddit.png"), Path.Combine(directory.FullName, "cover.png"));
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var steamGame = new Game(Guid.NewGuid(), "220", "Half-Life 2")
+            {
+                PluginId = StoreCatalog.SteamPluginId,
+                IsInstalled = true,
+                ReleaseDate = new ReleaseDate(2004, 11, 16),
+                Playtime = 7200,
+                LastActivity = new DateTime(2026, 11, 20, 12, 0, 0, DateTimeKind.Utc),
+                Description = "Gordon Freeman returns.",
+                CoverImage = "cover.png",
+                BackgroundImage = "hero.png",
+            };
+            var localGame = new Game(Guid.NewGuid(), "local", "Unplayable Local");
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(steamGame));
+                await session.Games.AddAsync(new StoredGame(localGame));
+                return true;
+            }, token);
+
+            var handler = new ProtonDbHandler();
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
+            host.SettingsStore.Set(ProtonDbPlugin.PluginId, ProtonDbPlugin.OnlineLookupSettingKey, "true");
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await session.Dispatch(async () =>
+            {
+                var opener = new Opener();
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(opener));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    await fullscreen.BackdropTask;
+
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var detailsText = fullscreen.FindControl<TextBlock>("DetailsText")!;
+                    var detailsPlay = fullscreen.FindControl<Button>("DetailsPlayButton")!;
+                    var detailsBack = fullscreen.FindControl<Button>("DetailsBackButton")!;
+                    var detailsStatus = fullscreen.FindControl<TextBlock>("DetailsStatusText")!;
+                    var detailsDescription = fullscreen.FindControl<TextBlock>("DetailsDescription")!;
+                    var actions = fullscreen.FindControl<WrapPanel>("DetailsPluginActions")!;
+                    var badges = fullscreen.FindControl<WrapPanel>("DetailsPluginBadges")!;
+                    var sections = fullscreen.FindControl<StackPanel>("DetailsPluginSections")!;
+                    var backdrop = fullscreen.FindControl<Image>("ShowcaseBackgroundImage")!;
+                    var backdropContainer = fullscreen.FindControl<Grid>("ShowcaseBackdrop")!;
+                    var themeButton = fullscreen.FindControl<Button>("ThemeButton")!;
+
+                    Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.True(games.IsEffectivelyVisible);
+
+                    fullscreen.HandleController(GamepadButton.Up);
+                    fullscreen.HandleController(GamepadButton.Left);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.True(details.IsVisible);
+                    Assert.Contains("immersive-details", fullscreen.Classes);
+                    Assert.Contains("immersive", details.Classes);
+                    Assert.False(games.IsEffectivelyVisible);
+                    Assert.False(themeButton.IsEffectivelyVisible);
+                    Assert.True(backdropContainer.IsVisible);
+                    Assert.IsType<Bitmap>(backdrop.Source);
+
+                    fullscreen.UpdateLayout();
+                    var title = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsTitle");
+                    var releaseYear = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsReleaseYear");
+                    var playtime = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsPlaytime");
+                    var lastPlayed = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsLastPlayed");
+                    Assert.Equal("Half-Life 2", title.Text);
+                    Assert.Equal("2004", releaseYear.Text);
+                    Assert.Equal("2h", playtime.Text);
+                    Assert.Equal("2026-11-20", lastPlayed.Text);
+
+                    Assert.False(detailsText.IsVisible);
+                    Assert.True(detailsPlay.IsVisible);
+                    Assert.True(detailsPlay.IsEnabled);
+                    Assert.True(detailsBack.IsVisible);
+                    Assert.Same(detailsPlay, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.True(detailsDescription.IsVisible);
+                    Assert.Equal("Gordon Freeman returns.", detailsDescription.Text);
+                    Assert.Equal("ProtonDB: Gold", Assert.IsType<TextBlock>(Assert.IsType<Button>(Assert.Single(badges.Children)).Content).Text);
+                    Assert.Contains(sections.GetLogicalDescendants().OfType<TextBlock>(), text => text.Text == "Tier: Gold");
+
+                    // Controller Accept on DetailsPlayButton launches Steam and keeps focus in dedicated details.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(["steam://rungameid/220"], Assert.Single(opener.Requests).Arguments);
+                    Assert.True(detailsStatus.IsVisible);
+                    Assert.Contains("Half-Life 2", detailsStatus.Text);
+                    Assert.Same(detailsPlay, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Directly test plugin command navigation next: Right -> Refresh ProtonDB Rating -> Accept.
+                    fullscreen.HandleController(GamepadButton.Right);
+                    var refresh = Assert.IsType<Button>(Assert.Single(actions.Children));
+                    Assert.Equal("Refresh ProtonDB Rating", refresh.Content);
+                    Assert.Same(refresh, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.Equal("ProtonDB rating refreshed: Platinum.", detailsStatus.Text);
+                    Assert.True(detailsStatus.IsVisible);
+                    Assert.Equal("ProtonDB: Platinum", Assert.IsType<TextBlock>(Assert.IsType<Button>(Assert.Single(badges.Children)).Content).Text);
+                    Assert.Same(refresh, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Navigate past badge link to DetailsBackButton and activate to return to the carousel.
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.NotSame(refresh, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(detailsBack, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+
+                    Assert.False(details.IsVisible);
+                    Assert.DoesNotContain("immersive-details", fullscreen.Classes);
+                    Assert.True(games.IsEffectivelyVisible);
+                    Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Unplayable game without artwork disables Play, skips focus to Back to library, and shows defaults.
+                    fullscreen.HandleController(GamepadButton.Right);
+                    await fullscreen.BackdropTask;
+                    Assert.Equal(localGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Null(backdrop.Source);
+
+                    // Opening dedicated details while Search is open dismisses Search so Escape/controller work cleanly.
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Assert.True(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Click(fullscreen.FindControl<Button>("DetailsButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.False(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Assert.True(details.IsVisible);
+                    Assert.False(detailsPlay.IsEnabled);
+                    Assert.True(detailsPlay.IsVisible);
+                    Assert.False(detailsStatus.IsVisible);
+                    Assert.Equal(string.Empty, detailsStatus.Text);
+                    Assert.Same(detailsBack, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.UpdateLayout();
+                    Assert.Equal("Unknown", Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsReleaseYear").Text);
+                    Assert.Equal("Never played", Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsPlaytime").Text);
+                    Assert.Equal("Never", Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsLastPlayed").Text);
+
+                    // Left from DetailsBackButton when Play is disabled stays on DetailsBackButton.
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Same(detailsBack, fullscreen.FocusManager.GetFocusedElement());
+
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(details.IsVisible);
+                    Assert.True(games.IsEffectivelyVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Switch back to Grid theme and verify inline details still renders cleanly.
+                    Click(themeButton);
+                    Assert.Equal("Theme: Grid", themeButton.Content);
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Click(fullscreen.FindControl<Button>("DetailsButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.True(details.IsVisible);
+                    Assert.DoesNotContain("immersive-details", fullscreen.Classes);
+                    Assert.DoesNotContain("immersive", details.Classes);
+                    Assert.True(games.IsEffectivelyVisible);
+                    Assert.True(detailsText.IsVisible);
+                    Assert.False(detailsPlay.IsVisible);
+                    Assert.False(detailsBack.IsVisible);
+                    Assert.Same(fullscreen.FindControl<Button>("DetailsButton"), fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Ps5ish_dedicated_game_details_handles_tracked_launch_and_plugin_game_removal()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-ps5ish-tracked-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var trackedGame = new Game(Guid.NewGuid(), "tracked", "A Tracked Game")
+            {
+                IsInstalled = true,
+                GameActions =
+                [
+                    new GameAction
+                    {
+                        Type = GameActionType.File,
+                        IsPlayAction = true,
+                        Path = "/usr/bin/sleep",
+                        Arguments = "1",
+                    },
+                ],
+            };
+            var keptGame = new Game(Guid.NewGuid(), "kept", "B Kept Game");
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(trackedGame));
+                await session.Games.AddAsync(new StoredGame(keptGame));
+                return true;
+            }, token);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new RemoveGamePlugin(database)));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await session.Dispatch(async () =>
+            {
+                await using var sessions = new DesktopGameSessionManager();
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false),
+                    new SteamPlayRequest(new Opener()),
+                    sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var detailsPlay = fullscreen.FindControl<Button>("DetailsPlayButton")!;
+                    var detailsStatus = fullscreen.FindControl<TextBlock>("DetailsStatusText")!;
+                    var actions = fullscreen.FindControl<WrapPanel>("DetailsPluginActions")!;
+
+                    Assert.Equal(trackedGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Click(fullscreen.FindControl<Button>("DetailsButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.True(details.IsVisible);
+                    Assert.Same(detailsPlay, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Tracked launch from dedicated details updates playtime and keeps dedicated details focused.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.True(details.IsVisible);
+                    Assert.Contains("immersive-details", fullscreen.Classes);
+                    Assert.Equal(trackedGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.True(detailsStatus.IsVisible);
+                    Assert.False(string.IsNullOrWhiteSpace(detailsStatus.Text));
+                    Assert.Same(detailsPlay, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.UpdateLayout();
+                    var playtime = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsPlaytime");
+                    var lastPlayed = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsLastPlayed");
+                    Assert.NotEqual("Never played", playtime.Text);
+                    Assert.NotEqual("Never", lastPlayed.Text);
+
+                    // Removing the current game via a plugin command closes dedicated details and focuses the carousel.
+                    fullscreen.HandleController(GamepadButton.Right);
+                    var removeButton = Assert.IsType<Button>(Assert.Single(actions.Children));
+                    Assert.Equal("Remove game", removeButton.Content);
+                    Assert.Same(removeButton, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.False(details.IsVisible);
+                    Assert.DoesNotContain("immersive-details", fullscreen.Classes);
+                    Assert.True(games.IsEffectivelyVisible);
+                    Assert.Equal(keptGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static string RepositoryRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
