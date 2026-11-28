@@ -324,7 +324,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void RestoreGameFocus()
     {
-        if (!IsActive || launchPending || returnGame is not Guid id)
+        if (!IsActive || LibraryActionsPanel.IsVisible || launchPending || returnGame is not Guid id)
         {
             return;
         }
@@ -387,6 +387,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             && (!row.HasTrackedPlayAction || sessions is not null || row.SteamPlayAppId is not null || row.HeroicPlayUri is not null || row.PluginPlayUri is not null);
         Control<Button>("SearchButton").IsEnabled = !busy;
         Control<Button>("FilterButton").IsEnabled = !busy;
+        Control<Button>("LibraryActionsButton").IsEnabled = !busy;
         Control<Button>("DetailsButton").IsEnabled = games.SelectedIndex >= 0 && (!busy || DetailsScroller.IsVisible);
         this.FindControl<Button>("PreviousButton")!.IsEnabled = !busy && model.CanGoPrevious;
         this.FindControl<Button>("NextButton")!.IsEnabled = !busy && model.CanGoNext;
@@ -459,6 +460,33 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private ScrollViewer DetailsScroller => Control<ScrollViewer>("DetailsPanel");
 
+    private Border LibraryActionsPanel => Control<Border>("LibraryActionsMenu");
+
+    private StackPanel LibraryActionButtons => Control<StackPanel>("LibraryPluginActions");
+
+    private void OnLibraryActions(object? sender, RoutedEventArgs args)
+    {
+        if (busy || LibraryActionsPanel.IsVisible)
+        {
+            return;
+        }
+
+        SearchControls.IsVisible = false;
+        DetailsScroller.IsVisible = false;
+        PopulatePluginActions(LibraryActionButtons, PluginCommandPlacement.LibraryToolbar);
+        Control<TextBlock>("NoLibraryActionsText").IsVisible = LibraryActionButtons.Children.Count == 0;
+        LibraryActionsPanel.IsVisible = true;
+        (LibraryActionButtons.Children.FirstOrDefault() ?? Control<Button>("CloseLibraryActionsButton")).Focus();
+    }
+
+    private void OnCloseLibraryActions(object? sender, RoutedEventArgs args) => CloseLibraryActions();
+
+    private void CloseLibraryActions()
+    {
+        LibraryActionsPanel.IsVisible = false;
+        games.Focus();
+    }
+
     private async void OnDetails(object? sender, RoutedEventArgs args)
     {
         if (DetailsScroller.IsVisible)
@@ -501,32 +529,42 @@ public sealed partial class FullscreenLibraryWindow : Window
         description.Text = detail.Description;
         description.IsVisible = !string.IsNullOrWhiteSpace(detail.Description);
         var actions = Control<WrapPanel>("DetailsPluginActions");
-        actions.Children.Clear();
-        var commands = model.Plugins.GetCommands(PluginCommandPlacement.GameContext, activateLazy: true, PluginSurface.Fullscreen);
-        foreach (var command in commands.Where(detail.MatchesPluginCommand)
-            .OrderBy(command => command.Label, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(command => command.Id, StringComparer.Ordinal).Take(32))
-        {
-            var button = new Button { Content = command.Label, Tag = command.Id };
-            button.Click += async (_, _) => await RunPluginCommandAsync(detail, command);
-            actions.Children.Add(button);
-        }
+        PopulatePluginActions(actions, PluginCommandPlacement.GameContext, detail);
         actions.IsVisible = actions.Children.Count > 0;
 
         await LoadPluginSlotsAsync(detail);
     }
 
-    private async Task RunPluginCommandAsync(LibraryRow game, PluginCommandDescriptor command)
+    private void PopulatePluginActions(Panel actions, PluginCommandPlacement placement, LibraryRow? game = null)
     {
-        if (!IsShowingDetails(game.Id))
+        actions.Children.Clear();
+        var commands = model.Plugins.GetCommands(placement, activateLazy: true, PluginSurface.Fullscreen);
+        foreach (var command in commands.Where(command => game is null || game.MatchesPluginCommand(command))
+            .OrderBy(command => command.Label, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(command => command.Id, StringComparer.Ordinal).Take(32))
+        {
+            var button = new Button { Content = command.Label, Tag = command.Id };
+            button.Click += async (_, _) => await RunPluginCommandAsync(command, game);
+            actions.Children.Add(button);
+        }
+    }
+
+    private async Task RunPluginCommandAsync(PluginCommandDescriptor command, LibraryRow? game)
+    {
+        if (game is null ? !LibraryActionsPanel.IsVisible : !IsShowingDetails(game.Id))
         {
             return;
         }
 
         await StartOperation(async () =>
         {
+            if (game is null)
+            {
+                CloseLibraryActions();
+            }
+
             SetStatus($"Running {command.Label}…");
-            var context = new PluginCommandContext(game.Id, Game: game.ToPluginSnapshot(), DatabasePath: model.DatabasePath);
+            var context = new PluginCommandContext(game?.Id, Game: game?.ToPluginSnapshot(), DatabasePath: model.DatabasePath);
             var result = await model.Plugins.ExecuteCommandAsync(command.Id, context, PluginSurface.Fullscreen, lifetime.Token);
             PluginLibraryChanged |= result.RefreshLibrary;
             PluginSlotsChanged |= result.RefreshSlots;
@@ -537,10 +575,10 @@ public sealed partial class FullscreenLibraryWindow : Window
             {
                 await model.ReloadCurrentPageAsync(lifetime.Token);
                 lifetime.Token.ThrowIfCancellationRequested();
-                var wasShowingDetails = IsShowingDetails(game.Id);
                 var selectedId = (games.SelectedItem as LibraryRow)?.Id;
+                var wasShowingDetails = game is not null && IsShowingDetails(game.Id);
                 ShowPage(selectedId);
-                if (wasShowingDetails && games.SelectedItem is LibraryRow current && current.Id == game.Id)
+                if (wasShowingDetails && games.SelectedItem is LibraryRow current && current.Id == game?.Id)
                 {
                     DetailsScroller.IsVisible = true;
                     UpdateActions();
@@ -552,12 +590,12 @@ public sealed partial class FullscreenLibraryWindow : Window
                             .FirstOrDefault(button => Equals(button.Tag, command.Id))?.Focus();
                     }
                 }
-                else if (wasShowingDetails)
+                else if (game is null || wasShowingDetails)
                 {
                     games.Focus();
                 }
             }
-            else if (result.RefreshSlots && IsShowingDetails(game.Id))
+            else if (result.RefreshSlots && game is not null && IsShowingDetails(game.Id))
             {
                 await LoadPluginSlotsAsync(game);
             }
@@ -642,7 +680,11 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void Back()
     {
-        if (SearchControls.IsVisible)
+        if (LibraryActionsPanel.IsVisible)
+        {
+            CloseLibraryActions();
+        }
+        else if (SearchControls.IsVisible)
         {
             OnCancelSearch(null, new RoutedEventArgs());
         }
@@ -718,6 +760,12 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         var focused = FocusManager?.GetFocusedElement();
+        if (LibraryActionsPanel.IsVisible)
+        {
+            NavigateLibraryActions(button, focused);
+            return;
+        }
+
         if (SearchControls.IsVisible)
         {
             NavigateSearch(button, focused);
@@ -742,12 +790,29 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
         else if (!inGrid || !MoveInGrid(button))
         {
-            Control[] order = [Control<Button>("SearchButton"), Control<Button>("FilterButton"),
+            Control[] order = [Control<Button>("LibraryActionsButton"), Control<Button>("SearchButton"), Control<Button>("FilterButton"),
                 Control<Button>("DetailsButton"), Control<Button>("ExitButton"), games,
                 Control<Button>("PreviousButton"), Control<Button>("NextButton"), Control<Button>("PlayButton")];
             if (!inGrid || button is GamepadButton.Up or GamepadButton.Down)
             {
                 MoveFocus(order, inGrid ? games : focused, button);
+            }
+        }
+    }
+
+    private void NavigateLibraryActions(GamepadButton button, IInputElement? focused)
+    {
+        Control[] order = [.. LibraryActionButtons.Children, Control<Button>("CloseLibraryActionsButton")];
+        if (button == GamepadButton.Accept && focused is Button action && order.Contains(action))
+        {
+            ClickControllerButton(action);
+        }
+        else
+        {
+            MoveFocus(order, focused, button);
+            if (FocusManager?.GetFocusedElement() is Control next && order.Contains(next))
+            {
+                next.BringIntoView();
             }
         }
     }
