@@ -295,6 +295,8 @@ public sealed partial class LibraryGridView : UserControl
 
     internal Task PlayTask { get; private set; } = Task.CompletedTask;
 
+    internal Task FullscreenTask { get; private set; } = Task.CompletedTask;
+
     internal Task SessionTask { get; private set; } = Task.CompletedTask;
 
     internal Task StopTask { get; private set; } = Task.CompletedTask;
@@ -885,7 +887,7 @@ public sealed partial class LibraryGridView : UserControl
                 try
                 {
                     contributions = await library.Plugins
-                        .ResolveUiSlotAsync(PluginUiSlots.CardBadge, CreatePluginGameSnapshot(card.Row), cancellationToken)
+                        .ResolveUiSlotAsync(PluginUiSlots.CardBadge, card.Row.ToPluginSnapshot(), cancellationToken)
                         .ConfigureAwait(true);
                 }
                 catch (OperationCanceledException)
@@ -968,7 +970,7 @@ public sealed partial class LibraryGridView : UserControl
         bool hasSections,
         CancellationToken cancellationToken)
     {
-        var snapshot = CreatePluginGameSnapshot(selected);
+        var snapshot = selected.ToPluginSnapshot();
         Task<IReadOnlyList<PluginUiSlotContribution>> badgeTask = hasBadges
             ? library.Plugins.ResolveUiSlotAsync(PluginUiSlots.DetailsBadges, snapshot, cancellationToken)
             : Task.FromResult<IReadOnlyList<PluginUiSlotContribution>>([]);
@@ -1193,9 +1195,6 @@ public sealed partial class LibraryGridView : UserControl
         }
     }
 
-    private static PluginGameSnapshot CreatePluginGameSnapshot(LibraryRow row) =>
-        new(row.Id, row.Name, row.GameId, row.PluginId, row.IsInstalled, row.PlaytimeSeconds, row.ReleaseYear);
-
     private void OnUnloaded(object? sender, RoutedEventArgs eventArgs)
     {
         disposed = true;
@@ -1354,7 +1353,7 @@ public sealed partial class LibraryGridView : UserControl
         if (selected is not null)
         {
             var activeGameCommands = library.Plugins.GetCommands(PluginCommandPlacement.GameContext, activateLazy: false);
-            gameVisible = activeGameCommands.Any(cmd => CommandMatchesGame(cmd, selected))
+            gameVisible = activeGameCommands.Any(selected.MatchesPluginCommand)
                 || library.Plugins.GetRecords().Any(r =>
                     r.State == PluginLifecycleState.Registered
                     && r.Descriptor.Capabilities.HasFlag(PluginCapabilityKind.Commands));
@@ -1363,9 +1362,6 @@ public sealed partial class LibraryGridView : UserControl
         gamePluginActionsButton.IsVisible = gameVisible;
         gamePluginActionsButton.IsEnabled = available && gameVisible;
     }
-
-    private static bool CommandMatchesGame(PluginCommandDescriptor command, LibraryRow game) =>
-        command.SourceId is null || command.SourceId == Guid.Empty || command.SourceId == game.PluginId;
 
     private bool TryBeginSync(out LibraryViewModel library)
     {
@@ -1538,7 +1534,10 @@ public sealed partial class LibraryGridView : UserControl
         StartQuery(model.ResetFiltersAsync(), model.QueryToken);
     }
 
-    private async void OnOpenFullscreen(object? sender, RoutedEventArgs eventArgs)
+    private async void OnOpenFullscreen(object? sender, RoutedEventArgs eventArgs) =>
+        await (FullscreenTask = OpenFullscreenAsync());
+
+    private async Task OpenFullscreenAsync()
     {
         if (!fullscreenButton.IsEnabled || model is not { } library
             || TopLevel.GetTopLevel(this) is not Window owner)
@@ -1552,6 +1551,31 @@ public sealed partial class LibraryGridView : UserControl
         {
             var window = new FullscreenLibraryWindow(library.CreateIndependentView(), steamPlay, sessionManager, heroicPlay, lunaPlay);
             await window.RunAsync(owner);
+            if (disposed || !ReferenceEquals(model, library) || library.LifetimeToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (window.PluginLibraryChanged)
+            {
+                var selectedId = library.Selected?.Id;
+                await library.ReloadCurrentPageAsync(library.LifetimeToken);
+                if (selectedId is Guid id && library.Rows.FirstOrDefault(row => row.Id == id) is { } selected)
+                {
+                    await library.SelectAsync(selected, library.LifetimeToken);
+                }
+
+                if (!disposed && ReferenceEquals(model, library))
+                {
+                    RebuildRows();
+                    Refresh();
+                }
+            }
+            else if (window.PluginSlotsChanged)
+            {
+                StartCardPluginSlotsLoading();
+                StartDetailsPluginSlotsLoading(library.Selected);
+            }
         }
         catch (Exception exception)
         {
@@ -2102,7 +2126,7 @@ public sealed partial class LibraryGridView : UserControl
 
         if (placement == PluginCommandPlacement.GameContext && selectedGame is not null)
         {
-            commands = commands.Where(cmd => CommandMatchesGame(cmd, selectedGame));
+            commands = commands.Where(selectedGame.MatchesPluginCommand);
         }
 
         var ordered = commands
@@ -2174,7 +2198,7 @@ public sealed partial class LibraryGridView : UserControl
 
         try
         {
-            var gameSnapshot = selectedGame is null ? null : CreatePluginGameSnapshot(selectedGame);
+            var gameSnapshot = selectedGame?.ToPluginSnapshot();
             var context = new PluginCommandContext(selectedGame?.Id, Game: gameSnapshot, DatabasePath: library.DatabasePath);
             PluginCommandResult result;
             try

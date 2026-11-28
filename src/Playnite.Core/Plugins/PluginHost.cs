@@ -985,11 +985,16 @@ public sealed class PluginHost : IDisposable
     /// Returns plugin commands, optionally activating any pending lazy command plugins when
     /// <paramref name="activateLazy"/> is <see langword="true"/>.
     /// </summary>
-    public IReadOnlyList<PluginCommandDescriptor> GetCommands(PluginCommandPlacement? placement, bool activateLazy)
+    public IReadOnlyList<PluginCommandDescriptor> GetCommands(PluginCommandPlacement? placement, bool activateLazy) =>
+        GetCommands(placement, activateLazy, surface: null);
+
+    /// <summary>Returns commands from plugins targeting the requested surface.</summary>
+    public IReadOnlyList<PluginCommandDescriptor> GetCommands(
+        PluginCommandPlacement? placement, bool activateLazy, PluginSurface? surface)
     {
         if (activateLazy)
         {
-            var pending = SnapshotLazyEntries(PluginCapabilityKind.Commands);
+            var pending = SnapshotLazyEntries(PluginCapabilityKind.Commands, surface);
             foreach (var entry in pending)
             {
                 ActivateEntry(entry);
@@ -999,7 +1004,9 @@ public sealed class PluginHost : IDisposable
         lock (gate)
         {
             ThrowIfDisposed();
-            var items = commandIndex.Values.Select(item => item.Descriptor);
+            var items = commandIndex.Values
+                .Where(item => TargetsSurfaceLocked(item.PluginId, surface))
+                .Select(item => item.Descriptor);
             if (placement is { } filter)
             {
                 items = items.Where(descriptor => descriptor.Placement == filter);
@@ -1010,10 +1017,18 @@ public sealed class PluginHost : IDisposable
     }
 
     /// <summary>Executes an indexed plugin command by identifier.</summary>
+    public Task<PluginCommandResult> ExecuteCommandAsync(
+        string commandId,
+        PluginCommandContext context,
+        CancellationToken cancellationToken = default) =>
+        ExecuteCommandAsync(commandId, context, surface: null, cancellationToken);
+
+    /// <summary>Executes a command from a plugin targeting the requested surface.</summary>
     public async Task<PluginCommandResult> ExecuteCommandAsync(
         string commandId,
         PluginCommandContext context,
-        CancellationToken cancellationToken = default)
+        PluginSurface? surface,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandId);
         ArgumentNullException.ThrowIfNull(context);
@@ -1026,12 +1041,12 @@ public sealed class PluginHost : IDisposable
         lock (gate)
         {
             ThrowIfDisposed();
-            found = TryGetActiveCommandLocked(normalizedId, out pluginId, out capability);
+            found = TryGetActiveCommandLocked(normalizedId, surface, out pluginId, out capability);
         }
 
         if (!found)
         {
-            var pending = SnapshotLazyEntries(PluginCapabilityKind.Commands);
+            var pending = SnapshotLazyEntries(PluginCapabilityKind.Commands, surface);
             foreach (var lazyEntry in pending)
             {
                 ActivateEntry(lazyEntry);
@@ -1040,7 +1055,7 @@ public sealed class PluginHost : IDisposable
             lock (gate)
             {
                 ThrowIfDisposed();
-                found = TryGetActiveCommandLocked(normalizedId, out pluginId, out capability);
+                found = TryGetActiveCommandLocked(normalizedId, surface, out pluginId, out capability);
             }
         }
 
@@ -1365,17 +1380,25 @@ public sealed class PluginHost : IDisposable
     /// Resolves sanitized declarative UI badges and sections from all active and lazy UI-slot plugins
     /// subscribed to <paramref name="slotId"/>.
     /// </summary>
+    public Task<IReadOnlyList<PluginUiSlotContribution>> ResolveUiSlotAsync(
+        string slotId,
+        PluginGameSnapshot game,
+        CancellationToken cancellationToken = default) =>
+        ResolveUiSlotAsync(slotId, game, surface: null, cancellationToken);
+
+    /// <summary>Resolves contributions from plugins targeting the requested surface.</summary>
     public async Task<IReadOnlyList<PluginUiSlotContribution>> ResolveUiSlotAsync(
         string slotId,
         PluginGameSnapshot game,
-        CancellationToken cancellationToken = default)
+        PluginSurface? surface,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(slotId);
         ArgumentNullException.ThrowIfNull(game);
         cancellationToken.ThrowIfCancellationRequested();
         var normalizedSlot = slotId.Trim();
 
-        var pending = SnapshotLazyEntries(PluginCapabilityKind.UiSlots);
+        var pending = SnapshotLazyEntries(PluginCapabilityKind.UiSlots, surface);
         foreach (var lazyEntry in pending)
         {
             ActivateEntry(lazyEntry);
@@ -1390,7 +1413,7 @@ public sealed class PluginHost : IDisposable
                 return [];
             }
 
-            subscribers = list.ToArray();
+            subscribers = list.Where(item => TargetsSurfaceLocked(item.PluginId, surface)).ToArray();
         }
 
         var results = new List<PluginUiSlotContribution>(subscribers.Length);
@@ -1652,7 +1675,8 @@ public sealed class PluginHost : IDisposable
         }
     }
 
-    private IReadOnlyList<PluginEntry> SnapshotLazyEntries(PluginCapabilityKind capability)
+    private IReadOnlyList<PluginEntry> SnapshotLazyEntries(
+        PluginCapabilityKind capability, PluginSurface? surface = null)
     {
         lock (gate)
         {
@@ -1662,7 +1686,8 @@ public sealed class PluginHost : IDisposable
             {
                 var entry = entriesById[id];
                 if (entry.State == PluginLifecycleState.Registered
-                    && entry.Descriptor.Capabilities.HasFlag(capability))
+                    && entry.Descriptor.Capabilities.HasFlag(capability)
+                    && (surface is null || (entry.Descriptor.Surfaces & surface.Value) != 0))
                 {
                     pending ??= [];
                     pending.Add(entry);
@@ -2195,11 +2220,17 @@ public sealed class PluginHost : IDisposable
         }
     }
 
-    private bool TryGetActiveCommandLocked(string commandId, out string pluginId, out ICommandCapability capability)
+    private bool TargetsSurfaceLocked(string pluginId, PluginSurface? surface) =>
+        surface is null || (entriesById.TryGetValue(pluginId, out var entry)
+            && (entry.Descriptor.Surfaces & surface.Value) != 0);
+
+    private bool TryGetActiveCommandLocked(
+        string commandId, PluginSurface? surface, out string pluginId, out ICommandCapability capability)
     {
         if (commandIndex.TryGetValue(commandId, out var registered)
             && entriesById.TryGetValue(registered.PluginId, out var ownerEntry)
-            && ownerEntry.State == PluginLifecycleState.Active)
+            && ownerEntry.State == PluginLifecycleState.Active
+            && (surface is null || (ownerEntry.Descriptor.Surfaces & surface.Value) != 0))
         {
             pluginId = registered.PluginId;
             capability = registered.Capability;

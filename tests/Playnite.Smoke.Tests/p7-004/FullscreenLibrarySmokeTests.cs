@@ -3,10 +3,13 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Playnite.Core.Database;
 using Playnite.Core.Models;
+using Playnite.Core.Plugins;
 using Playnite.Desktop.Fullscreen;
 using Playnite.Desktop.Integration;
+using Playnite.Desktop.Plugins;
 using Playnite.Desktop.Shell;
 using Playnite.Platform.Linux;
 using Playnite.Platform.Sessions;
@@ -82,6 +85,131 @@ public sealed class FullscreenLibrarySmokeTests
         finally
         {
             model.Dispose();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Controller_refreshes_ProtonDb_details_and_returns_to_the_same_game()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-fullscreen-plugins-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var steamGame = new Game(Guid.NewGuid(), "220", "Half-Life 2") { PluginId = StoreCatalog.SteamPluginId };
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(steamGame));
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "local", "Local game")));
+                return true;
+            }, token);
+
+            var handler = new ProtonDbHandler();
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
+            host.SettingsStore.Set(ProtonDbPlugin.PluginId, ProtonDbPlugin.OnlineLookupSettingKey, "true");
+            var desktopOnlyActivations = 0;
+            host.RegisterLazy(
+                new PluginDescriptor("smoke.desktop-only", Guid.Empty, "Desktop only", new Version(1, 0),
+                    PluginLoadKind.ExternalAssembly, PluginSurface.Desktop,
+                    PluginCapabilityKind.UiSlots | PluginCapabilityKind.Commands, new PluginEntryPoints(Desktop: "desktop.dll")),
+                () =>
+                {
+                    desktopOnlyActivations++;
+                    throw new InvalidOperationException("Fullscreen tried to activate a desktop-only plugin.");
+                });
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await session.Dispatch(async () =>
+            {
+                var opener = new Opener();
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(opener));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var actions = fullscreen.FindControl<WrapPanel>("DetailsPluginActions")!;
+                    var badges = fullscreen.FindControl<WrapPanel>("DetailsPluginBadges")!;
+                    var sections = fullscreen.FindControl<StackPanel>("DetailsPluginSections")!;
+                    var status = fullscreen.FindControl<TextBlock>("StatusText")!;
+
+                    fullscreen.HandleController(GamepadButton.Up);
+                    fullscreen.HandleController(GamepadButton.Left);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.True(details.IsVisible);
+                    Assert.Equal("ProtonDB: Gold", Assert.IsType<TextBlock>(Assert.IsType<Button>(Assert.Single(badges.Children)).Content).Text);
+                    Assert.Contains(sections.GetLogicalDescendants().OfType<TextBlock>(), text => text.Text == "Tier: Gold");
+                    Assert.Equal(1, handler.RequestCount);
+                    Assert.Equal(0, desktopOnlyActivations);
+
+                    fullscreen.HandleController(GamepadButton.Right);
+                    var refresh = Assert.IsType<Button>(Assert.Single(actions.Children));
+                    Assert.Equal("Refresh ProtonDB Rating", refresh.Content);
+                    Assert.Same(refresh, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.Equal("ProtonDB rating refreshed: Platinum.", status.Text);
+                    Assert.Equal("ProtonDB: Platinum", Assert.IsType<TextBlock>(Assert.IsType<Button>(Assert.Single(badges.Children)).Content).Text);
+                    Assert.Contains(sections.GetLogicalDescendants().OfType<TextBlock>(), text => text.Text == "Tier: Platinum");
+                    Assert.Equal(2, handler.RequestCount);
+                    Assert.Same(refresh, fullscreen.FocusManager.GetFocusedElement());
+
+                    fullscreen.HandleController(GamepadButton.Right);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(["https://www.protondb.com/app/220"], Assert.Single(opener.Requests).Arguments);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    fullscreen.HandleController(GamepadButton.Right);
+                    fullscreen.HandleController(GamepadButton.Up);
+                    fullscreen.HandleController(GamepadButton.Left);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.Contains("Local game", fullscreen.FindControl<TextBlock>("DetailsText")!.Text);
+                    Assert.Empty(actions.Children);
+                    Assert.Empty(badges.Children);
+                    Assert.Empty(sections.Children);
+                    Assert.Equal(2, handler.RequestCount);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.HandleController(GamepadButton.Left);
+                    fullscreen.HandleController(GamepadButton.Up);
+                    fullscreen.HandleController(GamepadButton.Left);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    fullscreen.HandleController(GamepadButton.Right);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.Equal(3, handler.RequestCount);
+                    Assert.False(fullscreen.OperationTask.IsCompleted);
+                    fullscreen.Close();
+                    await closed;
+                    Assert.True(handler.RefreshCancelled);
+                    Assert.False(host.IsDisposed);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
             directory.Delete(recursive: true);
         }
     }
@@ -401,10 +529,102 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Fact]
+    public async Task Fullscreen_plugin_library_change_refreshes_desktop_and_preserves_its_selection()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-fullscreen-refresh-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var removed = new Game(Guid.NewGuid(), "remove", "A Remove");
+            var kept = new Game(Guid.NewGuid(), "keep", "C Keep");
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(removed));
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "other", "B Other")));
+                await session.Games.AddAsync(new StoredGame(kept));
+                return true;
+            }, token);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new RemoveGamePlugin(database)));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await session.Dispatch(async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var desktop = new LibraryGridView(new SteamPlayRequest(new Opener()), fullscreenPreview: true);
+                var owner = new Window { Width = 1280, Height = 720, Content = desktop };
+                try
+                {
+                    await model.LoadAsync(token);
+                    owner.Show();
+                    desktop.Apply(model);
+                    desktop.FindControl<ListBox>("GameList")!.SelectedIndex = 2;
+                    await desktop.SelectionTask;
+                    Assert.Equal(kept.Id, model.Selected?.Id);
+                    Click(desktop.FindControl<Button>("FullscreenButton")!);
+                    var fullscreen = Assert.IsType<FullscreenLibraryWindow>(Assert.Single(owner.OwnedWindows));
+                    await fullscreen.OperationTask;
+                    fullscreen.HandleController(GamepadButton.Up);
+                    fullscreen.HandleController(GamepadButton.Left);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    fullscreen.HandleController(GamepadButton.Right);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    Assert.False(fullscreen.FindControl<ScrollViewer>("DetailsPanel")!.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Equal("B Other", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    fullscreen.Close();
+                    await desktop.FullscreenTask;
+
+                    Assert.Equal(["B Other", "C Keep"], model.Rows.Select(row => row.Name));
+                    Assert.Equal(kept.Id, model.Selected?.Id);
+                }
+                finally
+                {
+                    foreach (var window in owner.OwnedWindows.ToArray())
+                    {
+                        window.Close();
+                    }
+                    await desktop.FullscreenTask;
+                    owner.Close();
+                    model.Dispose();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static void Click(Button button)
     {
         Assert.True(button.IsEnabled);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    private sealed class RemoveGamePlugin(LibraryDatabase database) : IPlaynitePlugin, ICommandCapability
+    {
+        public PluginDescriptor Descriptor { get; } = new("smoke.remove-game", Guid.Empty, "Remove game", new Version(1, 0),
+            PluginLoadKind.BuiltIn, PluginSurface.Fullscreen, PluginCapabilityKind.Commands, new PluginEntryPoints());
+
+        public IReadOnlyList<PluginCommandDescriptor> Commands =>
+            [new("smoke.remove", Descriptor.Id, "Remove game", PluginCommandPlacement.GameContext)];
+
+        public PluginRegistration Setup(PluginContext context) => new() { CommandProviders = [this] };
+
+        public async Task<PluginCommandResult> ExecuteAsync(
+            string commandId, PluginCommandContext context, CancellationToken cancellationToken)
+        {
+            var removed = await database.WriteAsync(session => session.Games.DeleteAsync(context.GameId!.Value), cancellationToken);
+            return new PluginCommandResult(removed, "Game removed.", RefreshLibrary: removed);
+        }
     }
 
     private sealed class Opener : ISteamUriOpener
@@ -415,6 +635,34 @@ public sealed class FullscreenLibrarySmokeTests
         {
             Requests.Add(request);
             return Task.FromResult(0);
+        }
+    }
+
+    private sealed class ProtonDbHandler : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+        public bool RefreshCancelled { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("https://www.protondb.com/api/v1/reports/summaries/220.json", request.RequestUri?.AbsoluteUri);
+            RequestCount++;
+            if (RequestCount == 3)
+            {
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                }
+                finally
+                {
+                    RefreshCancelled = cancellationToken.IsCancellationRequested;
+                }
+            }
+
+            var body = RequestCount == 1
+                ? """{"tier":"gold","confidence":"strong","total":12}"""
+                : """{"tier":"platinum","confidence":"strong","total":13}""";
+            return new HttpResponseMessage { Content = new StringContent(body) };
         }
     }
 }
