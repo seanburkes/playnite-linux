@@ -122,3 +122,15 @@ and `Playnite.Desktop`).
   game. Select a result to preview its summary, community score and provider attributes.
   The summary and community score can be imported independently; attributes are preview-only.
   Import changes the edit draft and the existing Save action commits it.
+
+## Built-in Light Mode
+
+Choose **Themes → Light Mode → Apply Theme** to switch live. The choice is
+restored when Playnite starts. **Reset to Charcoal** clears the saved choice;
+Charcoal remains the default and the fallback if a theme cannot be loaded.
+
+The cream surfaces and orange gradient are adapted from
+[Cal Alaera's Light Mode v0.2.0](https://github.com/CalAlaera/playnite-light-theme/tree/5b5e6b88c12a6918ad80ca4383ee5dd38a336f75),
+released under the [Unlicense](https://github.com/CalAlaera/playnite-light-theme/blob/5b5e6b88c12a6918ad80ca4383ee5dd38a336f75/LICENSE).
+Playnite Linux uses its own Avalonia layouts and fonts, with darker accent
+and text colors where needed for contrast on light surfaces.

@@ -242,17 +242,6 @@ public sealed class LiveThemeManager
                 statusMessage: $"Theme '{entry.DisplayName}' is invalid ({reason}); fell back to Default Charcoal.");
         }
 
-        if (string.IsNullOrWhiteSpace(entry.RootDirectory))
-        {
-            var diag = new ThemePackDiagnostic(entry.Id, ThemePackParser.MissingResourceCode, "$", $"Theme '{entry.Id}' has no root directory.");
-            return ApplyCharcoalFallback(
-                entry.Id,
-                [diag],
-                isErrorFallback: true,
-                persist: false,
-                statusMessage: $"Theme '{entry.Id}' has no directory; fell back to Default Charcoal.");
-        }
-
         // Re-validate fresh from disk to catch edits, deletion, or symlink replacement since discovery.
         var validation = LoadFreshValidation(entry);
         if (!validation.IsValid || validation.Document is null)
@@ -283,8 +272,7 @@ public sealed class LiveThemeManager
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        if (document.Descriptor.IsBuiltIn
-            || string.Equals(document.Descriptor.Id, ThemePackDefaults.DefaultDesktopThemeId, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(document.Descriptor.Id, ThemePackDefaults.DefaultDesktopThemeId, StringComparison.OrdinalIgnoreCase))
         {
             return ApplyCharcoalFallback(
                 ThemePackDefaults.DefaultDesktopThemeId,
@@ -364,7 +352,18 @@ public sealed class LiveThemeManager
 
     private ThemePackValidationResult LoadFreshValidation(ThemePackCatalogEntry entry)
     {
-        var rootDir = ThemePackParser.TrimRootPath(Path.GetFullPath(entry.RootDirectory!));
+        if (string.Equals(entry.Id, ThemePackDefaults.LightThemeId, StringComparison.Ordinal))
+        {
+            return new ThemePackValidationResult(ThemePackDefaults.BuiltInLight, []);
+        }
+
+        if (string.IsNullOrWhiteSpace(entry.RootDirectory))
+        {
+            return new ThemePackValidationResult(null,
+                [new ThemePackDiagnostic(entry.Id, ThemePackParser.MissingResourceCode, "$", $"Theme '{entry.Id}' has no root directory.")]);
+        }
+
+        var rootDir = ThemePackParser.TrimRootPath(Path.GetFullPath(entry.RootDirectory));
         var manifestCandidate = Path.Combine(rootDir, ThemePackParser.ManifestFileName);
         if (!File.Exists(manifestCandidate) && !ThemePackParser.IsPathSymlinkOrReparsePoint(manifestCandidate)
             && pluginHost is { IsDisposed: false })
@@ -547,26 +546,42 @@ public sealed class LiveThemeManager
     {
         var hasFontSize = document.Metrics.TryGetValue(ThemePackDefaults.WindowFontSizeKey, out var fontSize);
         var hasFontFamily = !string.IsNullOrWhiteSpace(document.FontFamily);
-        if (!hasFontSize && !hasFontFamily)
+        var isBuiltInLight = document.Descriptor.Id == ThemePackDefaults.LightThemeId;
+        if (!hasFontSize && !hasFontFamily && !isBuiltInLight)
         {
             return null;
         }
 
         var styles = new ThemePackStyles();
-        var windowStyle = new Style(selector => selector.Is<Window>());
-        if (hasFontSize)
+        if (hasFontSize || hasFontFamily)
         {
-            windowStyle.Setters.Add(new Setter(TemplatedControl.FontSizeProperty, fontSize));
+            var windowStyle = new Style(selector => selector.Is<Window>());
+            if (hasFontSize)
+            {
+                windowStyle.Setters.Add(new Setter(TemplatedControl.FontSizeProperty, fontSize));
+            }
+
+            if (hasFontFamily)
+            {
+                windowStyle.Setters.Add(new Setter(
+                    TemplatedControl.FontFamilyProperty,
+                    FontFamily.Parse(document.FontFamily!)));
+            }
+
+            styles.Add(windowStyle);
         }
 
-        if (hasFontFamily)
+        if (isBuiltInLight)
         {
-            windowStyle.Setters.Add(new Setter(
-                TemplatedControl.FontFamilyProperty,
-                FontFamily.Parse(document.FontFamily!)));
+            var hover = new Style(selector => selector.Is<Button>().Class("secondary-cta").Class(":pointerover"));
+            hover.Setters.Add(new Setter(TemplatedControl.ForegroundProperty, new DynamicResourceExtension("PlayniteTextPrimaryBrush")));
+            styles.Add(hover);
+
+            var textBox = new Style(selector => selector.Is<TextBox>());
+            textBox.Setters.Add(new Setter(TextBox.SelectionBrushProperty, new DynamicResourceExtension("PlayniteHighlightBorderBrush")));
+            styles.Add(textBox);
         }
 
-        styles.Add(windowStyle);
         return styles;
     }
 

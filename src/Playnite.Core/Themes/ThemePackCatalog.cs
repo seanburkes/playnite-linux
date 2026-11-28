@@ -14,7 +14,7 @@ public static class ThemePackCatalog
     /// <summary>
     /// Scans <paramref name="roots"/> (including v10 <c>Desktop/</c> subdirectories) plus any explicit
     /// <paramref name="extraPackDirectories"/> and <paramref name="themePlugins"/>, returning the built-in
-    /// Charcoal entry followed by discovered valid and invalid packs.
+    /// themes followed by discovered valid and invalid packs, with Charcoal first.
     /// </summary>
     public static ThemePackDiscoveryResult Discover(
         IReadOnlyList<string> roots,
@@ -28,13 +28,11 @@ public static class ThemePackCatalog
 
         var entries = new List<ThemePackCatalogEntry>
         {
-            CreateBuiltInCharcoalEntry(),
+            CreateBuiltInEntry(ThemePackDefaults.BuiltInCharcoal.Descriptor),
+            CreateBuiltInEntry(ThemePackDefaults.BuiltInLight.Descriptor),
         };
         var diagnostics = new List<ThemePackDiagnostic>();
-        var seenValidIds = new HashSet<string>(StringComparer.Ordinal)
-        {
-            ThemePackDefaults.DefaultDesktopThemeId,
-        };
+        var seenValidIds = entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
         var scannedDirs = new HashSet<string>(StringComparer.Ordinal);
         var validPacks = new List<ThemePackCatalogEntry>();
         var invalidPacks = new List<ThemePackCatalogEntry>();
@@ -218,11 +216,11 @@ public static class ThemePackCatalog
         return new ThemePackDiscoveryResult(entries, diagnostics);
     }
 
-    private static ThemePackCatalogEntry CreateBuiltInCharcoalEntry() =>
+    private static ThemePackCatalogEntry CreateBuiltInEntry(ThemePackDescriptor descriptor) =>
         new(
-            ThemePackDefaults.DefaultDesktopThemeId,
-            ThemePackDefaults.DefaultThemeName,
-            ThemePackDefaults.BuiltInCharcoal.Descriptor,
+            descriptor.Id,
+            descriptor.Name,
+            descriptor,
             IsValid: true,
             RootDirectory: null,
             Diagnostics: []);

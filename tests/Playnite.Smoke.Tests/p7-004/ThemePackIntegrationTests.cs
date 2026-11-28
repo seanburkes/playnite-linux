@@ -27,6 +27,91 @@ public sealed class ThemePackIntegrationTests
     private static readonly IRegularFileProbe Probe = new LinuxRegularFileProbe();
 
     [Fact]
+    public async Task Built_in_light_mode_applies_from_the_theme_picker_and_survives_restart()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-light-mode-");
+        try
+        {
+            var databasePath = Path.Combine(directory.FullName, "library.sqlite");
+            await WithHeadlessUiAsync(() =>
+            {
+                var app = Application.Current!;
+                var darkTheme = new PlayniteDarkTheme();
+                app.Styles.Add(darkTheme);
+                var action = new Button { Content = "Secondary action" };
+                action.Classes.Add("secondary-cta");
+                var input = new TextBox { Text = "Search" };
+                var shell = new Window
+                {
+                    Width = 800,
+                    Height = 600,
+                    Content = new StackPanel { Children = { action, input } },
+                };
+                var themeManager = new LiveThemeManager(app, [], Probe);
+                try
+                {
+                    shell.Show();
+                    using (var host = DesktopPluginHostFactory.CreateForLibrary(databasePath))
+                    {
+                        themeManager = new LiveThemeManager(app, [], Probe, host);
+                        themeManager.ApplyPersistedOrDefault();
+                        var picker = new PluginManagerWindow(host, themeManager, initialTabIndex: 1);
+                        try
+                        {
+                            picker.Show();
+                            var list = picker.FindControl<ListBox>("ThemeList")!;
+                            list.SelectedItem = Assert.Single(list.Items.OfType<ListBoxItem>(), item =>
+                                item.Tag is ThemePackCatalogEntry entry && entry.Id == ThemePackDefaults.LightThemeId);
+                            Assert.Equal("Light Mode", picker.FindControl<TextBlock>("SelectedThemeName")!.Text);
+                            Assert.NotEmpty(picker.FindControl<WrapPanel>("ThemeSwatchPreview")!.Children);
+
+                            picker.FindControl<Button>("ApplyThemeButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            Dispatcher.UIThread.RunJobs();
+                            Assert.Equal(ThemePackDefaults.LightThemeId, host.GetActiveThemeId());
+                            Assert.Equal(ThemeVariant.Light, shell.ActualThemeVariant);
+                            var gradient = Assert.IsAssignableFrom<ILinearGradientBrush>(shell.Background);
+                            Assert.Equal(Color.Parse("#FFC080"), gradient.GradientStops[0].Color);
+                            Assert.Equal(Color.Parse("#FCFCFC"), gradient.GradientStops[1].Color);
+                            Assert.Equal(Color.Parse("#080808"), Assert.IsAssignableFrom<ISolidColorBrush>(action.Foreground).Color);
+                            Assert.Equal(Color.Parse("#FFFDF8"), Assert.IsAssignableFrom<ISolidColorBrush>(input.Background).Color);
+                        }
+                        finally
+                        {
+                            picker.Close();
+                        }
+
+                        shell.UpdateLayout();
+                        shell.MouseMove(action.TranslatePoint(new Point(5, 5), shell)!.Value);
+                        Assert.True(action.IsPointerOver);
+                        Assert.Equal(Color.Parse("#080808"), Assert.IsAssignableFrom<ISolidColorBrush>(action.Foreground).Color);
+                    }
+
+                    themeManager.ResetToCharcoal(persist: false);
+                    Assert.Equal(ThemeVariant.Dark, shell.ActualThemeVariant);
+                    using var restartedHost = DesktopPluginHostFactory.CreateForLibrary(databasePath);
+                    themeManager = new LiveThemeManager(app, [], Probe, restartedHost);
+                    Assert.Equal(ThemePackDefaults.LightThemeId, themeManager.ApplyPersistedOrDefault().ActiveThemeId);
+                    Assert.Equal(ThemeVariant.Light, shell.ActualThemeVariant);
+                    Assert.True(themeManager.ResetToCharcoal().Applied);
+                    Assert.Null(restartedHost.GetActiveThemeId());
+                    Assert.Equal(ThemeVariant.Dark, shell.ActualThemeVariant);
+                }
+                finally
+                {
+                    themeManager.ResetToCharcoal(persist: false);
+                    shell.Close();
+                    app.Styles.Remove(darkTheme);
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Live_theme_switching_updates_open_controls_and_falls_back_cleanly_to_charcoal_on_error()
     {
         var token = TestContext.Current.CancellationToken;

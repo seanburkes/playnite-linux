@@ -135,6 +135,7 @@ public sealed class ThemePackParserTests : IDisposable
     [InlineData(PluginHost.HostStatePluginId)]
     [InlineData(ThemePackDefaults.DefaultDesktopThemeId)]
     [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(ThemePackDefaults.LightThemeId)]
     public void Manifest_parser_rejects_unsafe_or_reserved_ids(string themeId)
     {
         var yaml = $"""
