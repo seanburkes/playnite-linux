@@ -3,12 +3,14 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Threading;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Playnite.Core.Plugins;
 using Playnite.Desktop.Integration;
 using Playnite.Desktop.Shell;
@@ -26,6 +28,11 @@ public sealed partial class FullscreenLibraryWindow : Window
     private readonly DesktopGameSessionManager? sessions;
     private readonly HeroicPlayRequest heroicPlay;
     private readonly LunaPlayRequest lunaPlay;
+    private readonly Dictionary<Image, FullscreenArtwork> carouselCovers = [];
+    private FullscreenTheme theme = FullscreenTheme.Grid;
+    private ResourceDictionary? showcasePalette;
+    private LibraryArtworkLoader? artworkLoader;
+    private FullscreenArtwork? showcaseBackground;
     private SdlGamepad? controller;
     private DispatcherTimer? controllerTimer;
     private LibraryFilterMode filter;
@@ -62,6 +69,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
             DetailsScroller.IsVisible = false;
             UpdateActions();
+            UpdateShowcase();
         };
         foreach (var key in "abcdefghijklmnopqrstuvwxyz0123456789")
         {
@@ -69,15 +77,22 @@ public sealed partial class FullscreenLibraryWindow : Window
             button.Click += (_, _) => SearchEditor.Text += key;
             Control<UniformGrid>("SearchKeys").Children.Add(button);
         }
-        Closed += (_, _) => StopController();
+        Closed += (_, _) =>
+        {
+            StopController();
+            DisposeArtwork();
+        };
         Activated += (_, _) => RestoreGameFocus();
         Deactivated += (_, _) => handedOffFocus |= returnGame.HasValue;
         games.AddHandler(KeyDownEvent, OnGridKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         Opened += OnOpened;
+        ApplyTheme(FullscreenTheme.Resolve(model.Plugins.GetActiveFullscreenThemeId()));
     }
 
     internal Task OperationTask { get; private set; } = Task.CompletedTask;
+
+    internal Task BackdropTask { get; private set; } = Task.CompletedTask;
 
     internal bool PluginLibraryChanged { get; private set; }
 
@@ -161,16 +176,8 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private bool MoveInGrid(GamepadButton button)
     {
-        var columns = (int)Resources["FullscreenColumns"]!;
         var index = games.SelectedIndex;
-        var next = button switch
-        {
-            GamepadButton.Left when index % columns > 0 => index - 1,
-            GamepadButton.Right when index % columns < columns - 1 => index + 1,
-            GamepadButton.Up => index - columns,
-            GamepadButton.Down => index + columns,
-            _ => -1,
-        };
+        var next = theme.Move(index, button);
         if (index < 0 || next < 0 || next >= games.ItemCount)
         {
             return false;
@@ -386,6 +393,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             !busy && games.SelectedItem is LibraryRow { CanPlay: true } row
             && (!row.HasTrackedPlayAction || sessions is not null || row.SteamPlayAppId is not null || row.HeroicPlayUri is not null || row.PluginPlayUri is not null);
         Control<Button>("SearchButton").IsEnabled = !busy;
+        Control<Button>("ThemeButton").IsEnabled = !busy;
         Control<Button>("FilterButton").IsEnabled = !busy;
         Control<Button>("LibraryActionsButton").IsEnabled = !busy;
         Control<Button>("DetailsButton").IsEnabled = games.SelectedIndex >= 0 && (!busy || DetailsScroller.IsVisible);
@@ -395,6 +403,107 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private T Control<T>(string name) where T : Control => this.FindControl<T>(name)!;
 
+    private void OnChangeTheme(object? sender, RoutedEventArgs args)
+    {
+        var next = FullscreenTheme.Next(theme);
+        if (model.Plugins.SetActiveFullscreenThemeId(next.Id))
+        {
+            ApplyTheme(next);
+            games.Focus();
+        }
+        else
+        {
+            SetStatus("Could not save the fullscreen theme.");
+        }
+    }
+
+    private void ApplyTheme(FullscreenTheme selected)
+    {
+        theme = selected;
+        var game = games.SelectedItem;
+        if (showcasePalette is not null)
+        {
+            Resources.MergedDictionaries.Remove(showcasePalette);
+        }
+
+        showcasePalette = theme.ShowcasePaletteKey is { } paletteKey ? (ResourceDictionary)Resources[paletteKey]! : null;
+        var hasShowcase = showcasePalette is not null;
+        if (showcasePalette is not null)
+        {
+            Resources.MergedDictionaries.Add(showcasePalette);
+        }
+
+        RequestedThemeVariant = hasShowcase ? ThemeVariant.Dark : null;
+        Control<Grid>("ShowcaseBackdrop").IsVisible = hasShowcase;
+        Control<Button>("ThemeButton").Content = $"Theme: {theme.Label}";
+        games.Classes.Set("carousel", theme.GridColumns is null);
+        AutomationProperties.SetName(games, theme.GridColumns is null ? "Fullscreen game carousel" : "Fullscreen game grid");
+        games.ItemsPanel = (ITemplate<Panel?>)Resources[theme.PanelKey]!;
+        games.ItemTemplate = (IDataTemplate)Resources[theme.TileKey]!;
+        games.SelectedItem = game;
+        if (games.SelectedIndex >= 0)
+        {
+            games.ScrollIntoView(games.SelectedIndex);
+        }
+
+        UpdateShowcase();
+    }
+
+    private LibraryArtworkLoader ArtworkLoader => artworkLoader ??= new LibraryArtworkLoader(model.DatabasePath);
+
+    private void UpdateShowcase()
+    {
+        var row = theme.ShowcasePaletteKey is not null ? games.SelectedItem as LibraryRow : null;
+        Control<StackPanel>("ShowcaseSummary").IsVisible = row is not null;
+        Control<TextBlock>("ShowcaseTitle").Text = row?.Name;
+        Control<TextBlock>("ShowcaseSubtitle").Text = row is null ? null : $"{row.SourceDisplay} · {row.StatusLabel}";
+        if (row is not null)
+        {
+            showcaseBackground ??= new FullscreenArtwork(Control<Image>("ShowcaseBackgroundImage"), ArtworkLoader, ArtworkSlot.Hero, 1280);
+        }
+
+        BackdropTask = showcaseBackground?.ShowAsync(row) ?? Task.CompletedTask;
+    }
+
+    private void OnCarouselCoverLoaded(object? sender, RoutedEventArgs args)
+    {
+        if (sender is Image image && !carouselCovers.ContainsKey(image))
+        {
+            carouselCovers.Add(image, new FullscreenArtwork(image, ArtworkLoader, ArtworkSlot.Cover, 288));
+            image.DataContextChanged += OnCarouselCoverChanged;
+            OnCarouselCoverChanged(image, EventArgs.Empty);
+        }
+    }
+
+    private void OnCarouselCoverChanged(object? sender, EventArgs args)
+    {
+        if (sender is Image image && carouselCovers.TryGetValue(image, out var artwork))
+        {
+            _ = artwork.ShowAsync(image.DataContext as LibraryRow);
+        }
+    }
+
+    private void OnCarouselCoverUnloaded(object? sender, RoutedEventArgs args)
+    {
+        if (sender is Image image && carouselCovers.Remove(image, out var artwork))
+        {
+            image.DataContextChanged -= OnCarouselCoverChanged;
+            artwork.Dispose();
+        }
+    }
+
+    private void DisposeArtwork()
+    {
+        foreach (var (image, artwork) in carouselCovers)
+        {
+            image.DataContextChanged -= OnCarouselCoverChanged;
+            artwork.Dispose();
+        }
+
+        carouselCovers.Clear();
+        showcaseBackground?.Dispose();
+        artworkLoader?.Dispose();
+    }
 
     private TextBox SearchEditor => Control<TextBox>("SearchInput");
     private StackPanel SearchControls => Control<StackPanel>("SearchPanel");
@@ -790,7 +899,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
         else if (!inGrid || !MoveInGrid(button))
         {
-            Control[] order = [Control<Button>("LibraryActionsButton"), Control<Button>("SearchButton"), Control<Button>("FilterButton"),
+            Control[] order = [Control<Button>("ThemeButton"), Control<Button>("LibraryActionsButton"), Control<Button>("SearchButton"), Control<Button>("FilterButton"),
                 Control<Button>("DetailsButton"), Control<Button>("ExitButton"), games,
                 Control<Button>("PreviousButton"), Control<Button>("NextButton"), Control<Button>("PlayButton")];
             if (!inGrid || button is GamepadButton.Up or GamepadButton.Down)

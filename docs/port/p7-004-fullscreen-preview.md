@@ -41,3 +41,37 @@ For a tracked executable launch, fullscreen displays the session status and
 restores the launched game when the session ends and the window is active.
 For Steam and Heroic URI launches, fullscreen reports the handoff and
 restores the launched game when the window regains focus.
+
+## PS5ish port: first slice
+
+In fullscreen, choose **Theme: Grid** to switch to **PS5ish**. The theme shows
+a horizontal cover carousel and puts the selected game's artwork behind the
+library, with the title and launch controls below. Left/Right selects a game,
+and the shoulder buttons still change pages. Games without artwork show their
+titles over the theme's background. Choose **Theme: PS5ish** to return to Grid.
+The fullscreen choice is saved independently of the desktop theme.
+
+This layout is based on [David Griggs' PS5ish 5.0.3](https://github.com/davidkgriggs/PS5ish/tree/c0659d82058f22b98d4df0545a38904c8a2530fa)
+(`source/Views/Main.xaml`, `source/DerivedStyles/ListGameItemTemplate.xaml`).
+It uses the repository's Avalonia controls, fonts, and library artwork. The
+upstream [MIT license](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/LICENSE)
+covers its source; this slice does not include upstream images, fonts, or audio.
+The upstream game-details layout, additional navigation and settings views,
+video/ambient audio, and extra metadata/trophy integrations have not been ported.
+
+### Adding another native fullscreen theme
+
+Register a stable ID and label in `FullscreenTheme.BuiltIns`. Point it at
+the named items panel and tile data template in `FullscreenLibraryWindow.axaml`.
+Declare the grid column count for grid navigation, or leave it unset for a
+horizontal carousel. An optional palette resource dictionary enables the
+artwork backdrop and selected-game summary, with colors scoped to the fullscreen
+window. Theme changes keep the same list, selected item, and action handlers;
+theme code does not need to implement Play, sync, search, or controller input.
+Cover and backdrop images use the bounded library artwork loader and are
+cancelled when the selection or tile changes.
+
+The v10 fullscreen shell reference is
+`legacy/source/Playnite.FullscreenApp/Themes/Fullscreen/Default/Views/Main.xaml`.
+These registrations are compiled into the application; desktop theme packs
+still cannot supply fullscreen layouts.
