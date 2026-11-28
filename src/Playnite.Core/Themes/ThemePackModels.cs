@@ -200,6 +200,7 @@ public static class ThemePackDefaults
     public const string DefaultDesktopThemeId = "Playnite_builtin_DefaultDesktop";
     public const string DefaultFullscreenThemeId = "Playnite_builtin_DefaultFullscreen";
     public const string DefaultThemeName = "Default Charcoal";
+    public const string LightThemeId = "Playnite_builtin_Light";
     public const string DefaultFontFamily = "Inter, Noto Sans, Liberation Sans, sans-serif";
     public const string WindowBackgroundBrushKey = "PlayniteWindowBackgroundBrush";
     public const string FontFamilyResourceKey = "PlayniteFontFamily";
@@ -343,6 +344,8 @@ public static class ThemePackDefaults
 
     public static ThemePackDocument BuiltInCharcoal { get; } = CreateBuiltInCharcoal();
 
+    public static ThemePackDocument BuiltInLight { get; } = CreateBuiltInLight();
+
     /// <summary>Resolves a canonical color token name or semantic alias.</summary>
     public static bool TryResolveColorKey(string? rawKey, out string canonicalKey)
     {
@@ -437,6 +440,59 @@ public static class ThemePackDefaults
         map["TextControlForeground"] = "PlayniteTextPrimaryColor";
         map["TextControlPlaceholderForeground"] = "PlayniteTextMutedColor";
         return map;
+    }
+
+    private static ThemePackDocument CreateBuiltInLight()
+    {
+        // Adapted from Cal Alaera's Light Mode palette (Unlicense).
+        var colors = new Dictionary<string, ThemeRgbaColor>(StringComparer.Ordinal)
+        {
+            ["PlayniteTextPrimaryColor"] = new(0xFF, 0x08, 0x08, 0x08),
+            ["PlayniteTextSecondaryColor"] = new(0xFF, 0x42, 0x38, 0x2A),
+            ["PlayniteTextMutedColor"] = new(0xFF, 0x62, 0x57, 0x4A),
+            ["PlayniteTextOnAccentColor"] = new(0xFF, 0xFF, 0xFC, 0xF6),
+            ["PlayniteCanvasTopColor"] = new(0xFF, 0xFF, 0xC0, 0x80),
+            ["PlayniteCanvasBottomColor"] = new(0xFF, 0xFC, 0xFC, 0xFC),
+            ["PlayniteChromeColor"] = new(0xFF, 0xE8, 0xE1, 0xD9),
+            ["PlayniteSurfaceColor"] = new(0xFF, 0xF5, 0xF1, 0xE1),
+            ["PlayniteRailColor"] = new(0xFF, 0xE8, 0xDF, 0xBF),
+            ["PlayniteCardBackgroundColor"] = new(0xFF, 0xEA, 0xE1, 0xC2),
+            ["PlayniteInputBackgroundColor"] = new(0xFF, 0xFF, 0xFD, 0xF8),
+            ["PlayniteRaisedHoverColor"] = new(0xFF, 0xE9, 0xD7, 0xBC),
+            ["PlayniteAccentColor"] = new(0xFF, 0x94, 0x46, 0x12),
+            ["PlayniteAccentHoverColor"] = new(0xFF, 0x82, 0x3A, 0x0B),
+            ["PlayniteAccentPressedColor"] = new(0xFF, 0x69, 0x2F, 0x07),
+            ["PlayniteAccentMutedColor"] = new(0xFF, 0xF4, 0xD9, 0xB8),
+            ["PlayniteHoverColor"] = new(0xFF, 0x5F, 0x84, 0xDB),
+            ["PlayniteBorderColor"] = new(0xFF, 0xC1, 0x9E, 0x7B),
+            ["PlayniteControlBorderColor"] = new(0xFF, 0x8A, 0x71, 0x58),
+            ["PlayniteHighlightBorderColor"] = new(0x66, 0xAA, 0x53, 0x19),
+            ["PlaynitePositiveColor"] = new(0xFF, 0x00, 0x6B, 0x00),
+            ["PlayniteMixedColor"] = new(0xFF, 0x66, 0x60, 0x00),
+            ["PlayniteDangerColor"] = new(0xFF, 0x87, 0x00, 0x00),
+        };
+
+        return new ThemePackDocument(
+            new ThemePackDescriptor(
+                LightThemeId,
+                "Light Mode",
+                "Cal Alaera",
+                new Version(1, 0, 0),
+                SupportedApiVersion,
+                ApplicationMode.Desktop,
+                ThemeBaseVariant.Light,
+                ForceLtrLayout: false,
+                "Warm cream surfaces and orange accents, adapted for Playnite Linux.",
+                IsBuiltIn: true,
+                RootDirectory: null,
+                ManifestPath: null,
+                ResourceFiles: []),
+            colors,
+            new Dictionary<string, ThemeRgbaColor>(StringComparer.Ordinal),
+            new ThemeLinearGradient(0.5, 0, 0.4, 1,
+                [new(colors["PlayniteCanvasTopColor"], 0), new(colors["PlayniteCanvasBottomColor"], 0.2)]),
+            new Dictionary<string, double>(StringComparer.Ordinal),
+            FontFamily: null);
     }
 
     private static ThemePackDocument CreateBuiltInCharcoal()

@@ -2305,6 +2305,7 @@ public static class ThemePackParser
     private static bool IsReservedOrBuiltInId(string id) =>
         string.Equals(id, PluginHost.HostStatePluginId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, ThemePackDefaults.DefaultDesktopThemeId, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(id, ThemePackDefaults.LightThemeId, StringComparison.OrdinalIgnoreCase)
         || string.Equals(id, ThemePackDefaults.DefaultFullscreenThemeId, StringComparison.OrdinalIgnoreCase);
 
     private static string? NormalizeDisplayText(string? rawText, int maxLength)
