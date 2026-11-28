@@ -88,6 +88,12 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
 
     public string? GroupLabel { get; init; }
 
+    internal PluginGameSnapshot ToPluginSnapshot() =>
+        new(Id, Name, GameId, PluginId, IsInstalled, PlaytimeSeconds, ReleaseYear);
+
+    internal bool MatchesPluginCommand(PluginCommandDescriptor command) =>
+        command.SourceId is null || command.SourceId == Guid.Empty || command.SourceId == PluginId;
+
     public string Initials => ComputeInitials(Name);
 
     public string StatusLabel => PluginStatusLabel ?? (IsInstalled ? "Installed" : "Not installed");

@@ -34,8 +34,14 @@
         </WrapPanel>
       </StackPanel>
     </StackPanel>
-    <ScrollViewer x:Name="DetailsPanel" Grid.Row="3" IsVisible="False" MaxHeight="180" Focusable="False">
-      <TextBlock x:Name="DetailsText" TextWrapping="Wrap" />
+    <ScrollViewer x:Name="DetailsPanel" Grid.Row="3" IsVisible="False" MaxHeight="240" Focusable="False">
+      <StackPanel Spacing="8">
+        <TextBlock x:Name="DetailsText" TextWrapping="Wrap" FontWeight="SemiBold" />
+        <WrapPanel x:Name="DetailsPluginActions" IsVisible="False" />
+        <WrapPanel x:Name="DetailsPluginBadges" IsVisible="False" />
+        <StackPanel x:Name="DetailsPluginSections" IsVisible="False" Spacing="8" />
+        <TextBlock x:Name="DetailsDescription" IsVisible="False" TextWrapping="Wrap" />
+      </StackPanel>
     </ScrollViewer>
     <ListBox x:Name="GameList" Grid.Row="2" SelectionMode="Single"
              Focusable="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled"

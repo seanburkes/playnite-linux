@@ -17,6 +17,13 @@ games and controls, A to select, B to go back, and the shoulder buttons to
 change pages. In **Game details**, use Up and Down to scroll. **Search** opens
 a controller keyboard and also accepts text from a physical keyboard.
 
+Game details also shows badges, sections, and game actions from enabled
+plugins that declare fullscreen support. Use Left and Right to focus an
+action or link, A to activate it, and B to return to the same selected game.
+For Steam games, **Refresh ProtonDB Rating** updates the displayed rating
+and reports the result. Online lookups are opt-in under **Plugins & Add-ons**.
+Keyboard and mouse users can activate the same controls.
+
 Controller input requires `libSDL3.so.0` in the application's runtime.
 Keyboard and mouse work when SDL3 is unavailable. The controller can reconnect
 without leaving fullscreen or resetting the current selection.

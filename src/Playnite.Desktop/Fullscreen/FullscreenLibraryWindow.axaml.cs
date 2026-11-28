@@ -1,10 +1,14 @@
 using System.Globalization;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml;
+using Avalonia.Media;
 using Playnite.Core.Plugins;
 using Playnite.Desktop.Integration;
 using Playnite.Desktop.Shell;
@@ -56,8 +60,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                 returnGame = null;
             }
 
+            DetailsScroller.IsVisible = false;
             UpdateActions();
-            Control<ScrollViewer>("DetailsPanel").IsVisible = false;
         };
         foreach (var key in "abcdefghijklmnopqrstuvwxyz0123456789")
         {
@@ -74,6 +78,10 @@ public sealed partial class FullscreenLibraryWindow : Window
     }
 
     internal Task OperationTask { get; private set; } = Task.CompletedTask;
+
+    internal bool PluginLibraryChanged { get; private set; }
+
+    internal bool PluginSlotsChanged { get; private set; }
 
     internal async Task RunAsync(Window owner)
     {
@@ -190,15 +198,21 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        ShowPage();
+        SetStatus(model.Rows.Count == 0 ? "No games in the library." : "");
+    });
+
+    private void ShowPage(Guid? selectedId = null)
+    {
+        var selected = selectedId is null ? null : model.Rows.FirstOrDefault(row => row.Id == selectedId);
         games.ItemsSource = model.Rows;
-        games.SelectedIndex = model.Rows.Count == 0 ? -1 : 0;
+        games.SelectedItem = selected ?? model.Rows.FirstOrDefault();
         if (games.SelectedIndex >= 0)
         {
             games.ScrollIntoView(games.SelectedIndex);
         }
         this.FindControl<TextBlock>("PageText")!.Text = model.PageIndicator;
-        SetStatus(model.Rows.Count == 0 ? "No games in the library." : "");
-    });
+    }
 
     private Task PlayAsync()
     {
@@ -373,7 +387,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             && (!row.HasTrackedPlayAction || sessions is not null || row.SteamPlayAppId is not null || row.HeroicPlayUri is not null || row.PluginPlayUri is not null);
         Control<Button>("SearchButton").IsEnabled = !busy;
         Control<Button>("FilterButton").IsEnabled = !busy;
-        Control<Button>("DetailsButton").IsEnabled = !busy && games.SelectedIndex >= 0;
+        Control<Button>("DetailsButton").IsEnabled = games.SelectedIndex >= 0 && (!busy || DetailsScroller.IsVisible);
         this.FindControl<Button>("PreviousButton")!.IsEnabled = !busy && model.CanGoPrevious;
         this.FindControl<Button>("NextButton")!.IsEnabled = !busy && model.CanGoNext;
     }
@@ -443,35 +457,187 @@ public sealed partial class FullscreenLibraryWindow : Window
         games.Focus();
     }
 
+    private ScrollViewer DetailsScroller => Control<ScrollViewer>("DetailsPanel");
+
     private async void OnDetails(object? sender, RoutedEventArgs args)
     {
-        var panel = Control<ScrollViewer>("DetailsPanel");
-        if (panel.IsVisible)
+        if (DetailsScroller.IsVisible)
         {
-            panel.IsVisible = false;
+            Back();
             return;
         }
 
-        if (games.SelectedItem is not LibraryRow row)
+        if (busy || games.SelectedItem is not LibraryRow row)
+        {
+            return;
+        }
+
+        DetailsScroller.Offset = default;
+        DetailsScroller.IsVisible = true;
+        Control<TextBlock>("DetailsText").Text = row.Name;
+        Control<TextBlock>("DetailsDescription").IsVisible = false;
+        Control<WrapPanel>("DetailsPluginActions").IsVisible = false;
+        Control<WrapPanel>("DetailsPluginBadges").IsVisible = false;
+        Control<StackPanel>("DetailsPluginSections").IsVisible = false;
+        Control<Button>("DetailsButton").Focus();
+        await StartOperation(() => LoadDetailsAsync(row));
+    }
+
+    private bool IsShowingDetails(Guid id) =>
+        !lifetime.IsCancellationRequested && DetailsScroller.IsVisible
+        && games.SelectedItem is LibraryRow row && row.Id == id;
+
+    private async Task LoadDetailsAsync(LibraryRow row)
+    {
+        await model.SelectAsync(row, lifetime.Token);
+        if (!IsShowingDetails(row.Id) || model.Selected is not { } detail)
+        {
+            return;
+        }
+
+        Control<TextBlock>("DetailsText").Text =
+            $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.PlayCountDisplay}";
+        var description = Control<TextBlock>("DetailsDescription");
+        description.Text = detail.Description;
+        description.IsVisible = !string.IsNullOrWhiteSpace(detail.Description);
+        var actions = Control<WrapPanel>("DetailsPluginActions");
+        actions.Children.Clear();
+        var commands = model.Plugins.GetCommands(PluginCommandPlacement.GameContext, activateLazy: true, PluginSurface.Fullscreen);
+        foreach (var command in commands.Where(detail.MatchesPluginCommand)
+            .OrderBy(command => command.Label, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(command => command.Id, StringComparer.Ordinal).Take(32))
+        {
+            var button = new Button { Content = command.Label, Tag = command.Id };
+            button.Click += async (_, _) => await RunPluginCommandAsync(detail, command);
+            actions.Children.Add(button);
+        }
+        actions.IsVisible = actions.Children.Count > 0;
+
+        await LoadPluginSlotsAsync(detail);
+    }
+
+    private async Task RunPluginCommandAsync(LibraryRow game, PluginCommandDescriptor command)
+    {
+        if (!IsShowingDetails(game.Id))
         {
             return;
         }
 
         await StartOperation(async () =>
         {
-            await model.SelectAsync(row, lifetime.Token);
-            if (!lifetime.IsCancellationRequested && games.SelectedItem is LibraryRow selected && selected.Id == row.Id && model.Selected is { } detail)
+            SetStatus($"Running {command.Label}…");
+            var context = new PluginCommandContext(game.Id, Game: game.ToPluginSnapshot(), DatabasePath: model.DatabasePath);
+            var result = await model.Plugins.ExecuteCommandAsync(command.Id, context, PluginSurface.Fullscreen, lifetime.Token);
+            PluginLibraryChanged |= result.RefreshLibrary;
+            PluginSlotsChanged |= result.RefreshSlots;
+            lifetime.Token.ThrowIfCancellationRequested();
+            SetStatus(result.Message);
+
+            if (result.RefreshLibrary)
             {
-                Control<TextBlock>("DetailsText").Text =
-                    $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.PlayCountDisplay}\n{detail.Description}";
-                panel.Offset = default;
-                panel.IsVisible = true;
+                await model.ReloadCurrentPageAsync(lifetime.Token);
+                lifetime.Token.ThrowIfCancellationRequested();
+                var wasShowingDetails = IsShowingDetails(game.Id);
+                var selectedId = (games.SelectedItem as LibraryRow)?.Id;
+                ShowPage(selectedId);
+                if (wasShowingDetails && games.SelectedItem is LibraryRow current && current.Id == game.Id)
+                {
+                    DetailsScroller.IsVisible = true;
+                    UpdateActions();
+                    Control<Button>("DetailsButton").Focus();
+                    await LoadDetailsAsync(current);
+                    if (IsShowingDetails(current.Id) && FocusManager?.GetFocusedElement() == Control<Button>("DetailsButton"))
+                    {
+                        Control<WrapPanel>("DetailsPluginActions").Children.OfType<Button>()
+                            .FirstOrDefault(button => Equals(button.Tag, command.Id))?.Focus();
+                    }
+                }
+                else if (wasShowingDetails)
+                {
+                    games.Focus();
+                }
+            }
+            else if (result.RefreshSlots && IsShowingDetails(game.Id))
+            {
+                await LoadPluginSlotsAsync(game);
             }
         });
-        if (IsVisible)
+    }
+
+    private async Task LoadPluginSlotsAsync(LibraryRow game)
+    {
+        var snapshot = game.ToPluginSnapshot();
+        var badges = model.Plugins.ResolveUiSlotAsync(PluginUiSlots.DetailsBadges, snapshot, PluginSurface.Fullscreen, lifetime.Token);
+        var sections = model.Plugins.ResolveUiSlotAsync(PluginUiSlots.DetailsSection, snapshot, PluginSurface.Fullscreen, lifetime.Token);
+        var slots = await Task.WhenAll(badges, sections);
+        if (!IsShowingDetails(game.Id))
         {
-            Control<Button>("DetailsButton").Focus();
+            return;
         }
+
+        var badgePanel = Control<WrapPanel>("DetailsPluginBadges");
+        badgePanel.Children.Clear();
+        foreach (var badge in slots[0].SelectMany(contribution => contribution.Badges ?? []).Take(8))
+        {
+            var styled = new LibraryPluginBadgeItem(badge.Id, badge.Label, badge.Tone, badge.Tooltip, badge.LinkUrl);
+            var label = new TextBlock { Text = badge.Label, Foreground = styled.Foreground, TextWrapping = TextWrapping.Wrap };
+            Control control = badge.LinkUrl is { } url
+                ? CreatePluginLink(game, label, url)
+                : new Border { Child = label, Padding = new Thickness(8, 4) };
+            if (control is Button button)
+            {
+                button.Background = styled.Background;
+                button.BorderBrush = styled.BorderBrush;
+            }
+            else if (control is Border border)
+            {
+                border.Background = styled.Background;
+            }
+            ToolTip.SetTip(control, badge.Tooltip);
+            badgePanel.Children.Add(control);
+        }
+        badgePanel.IsVisible = badgePanel.Children.Count > 0;
+
+        var sectionPanel = Control<StackPanel>("DetailsPluginSections");
+        sectionPanel.Children.Clear();
+        foreach (var section in slots[1].SelectMany(contribution => contribution.Sections ?? []).Take(4))
+        {
+            var body = new StackPanel { Spacing = 4 };
+            body.Children.Add(new TextBlock { Text = section.Title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+            if (section.Summary is { } summary)
+            {
+                body.Children.Add(new TextBlock { Text = summary, TextWrapping = TextWrapping.Wrap });
+            }
+            foreach (var field in section.Fields ?? [])
+            {
+                body.Children.Add(new TextBlock { Text = $"{field.Label}: {field.Value}", TextWrapping = TextWrapping.Wrap });
+            }
+            if (section.LinkUrl is { } url && section.LinkLabel is { } label)
+            {
+                body.Children.Add(CreatePluginLink(game, new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, url));
+            }
+            sectionPanel.Children.Add(body);
+        }
+        sectionPanel.IsVisible = sectionPanel.Children.Count > 0;
+    }
+
+    private Button CreatePluginLink(LibraryRow game, TextBlock label, string url)
+    {
+        var link = new Button { Content = label };
+        AutomationProperties.SetName(link, label.Text);
+        link.Click += async (_, _) =>
+        {
+            if (IsShowingDetails(game.Id))
+            {
+                await StartOperation(async () =>
+                {
+                    var status = await steamPlay.OpenExternalUriAsync(url, httpsOnly: true, label.Text ?? game.Name, lifetime.Token);
+                    lifetime.Token.ThrowIfCancellationRequested();
+                    SetStatus(status);
+                });
+            }
+        };
+        return link;
     }
 
     private void Back()
@@ -480,9 +646,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             OnCancelSearch(null, new RoutedEventArgs());
         }
-        else if (Control<ScrollViewer>("DetailsPanel").IsVisible)
+        else if (DetailsScroller.IsVisible)
         {
-            Control<ScrollViewer>("DetailsPanel").IsVisible = false;
+            DetailsScroller.IsVisible = false;
+            UpdateActions();
             games.Focus();
         }
         else if (!trackedLaunch)
@@ -522,7 +689,9 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
 
             status.Text = input.ConnectedCount > 0
-                ? "D-pad Navigate · A Select · B Back · LB/RB Page"
+                ? DetailsScroller.IsVisible
+                    ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
+                    : "D-pad Navigate · A Select · B Back · LB/RB Page"
                 : "Connect a controller.";
         };
         controllerTimer.Start();
@@ -555,11 +724,9 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
-        var details = Control<ScrollViewer>("DetailsPanel");
-        if (details.IsVisible && button is GamepadButton.Up or GamepadButton.Down)
+        if (DetailsScroller.IsVisible)
         {
-            var offset = button == GamepadButton.Up ? -48 : 48;
-            details.Offset = details.Offset.WithY(Math.Clamp(details.Offset.Y + offset, 0, Math.Max(0, details.Extent.Height - details.Viewport.Height)));
+            NavigateDetails(button, focused);
             return;
         }
 
@@ -581,6 +748,30 @@ public sealed partial class FullscreenLibraryWindow : Window
             if (!inGrid || button is GamepadButton.Up or GamepadButton.Down)
             {
                 MoveFocus(order, inGrid ? games : focused, button);
+            }
+        }
+    }
+
+    private void NavigateDetails(GamepadButton button, IInputElement? focused)
+    {
+        var panel = DetailsScroller;
+        Control[] order = [Control<Button>("DetailsButton"),
+            .. panel.GetLogicalDescendants().OfType<Button>().Where(action => action.IsEffectivelyVisible)];
+        if (button == GamepadButton.Accept && focused is Button action && order.Contains(action))
+        {
+            ClickControllerButton(action);
+        }
+        else if (button is GamepadButton.Up or GamepadButton.Down)
+        {
+            var offset = button == GamepadButton.Up ? -48 : 48;
+            panel.Offset = panel.Offset.WithY(Math.Clamp(panel.Offset.Y + offset, 0, Math.Max(0, panel.Extent.Height - panel.Viewport.Height)));
+        }
+        else if (button is GamepadButton.Left or GamepadButton.Right)
+        {
+            MoveFocus(order, focused, button);
+            if (FocusManager?.GetFocusedElement() is Control next && next != order[0])
+            {
+                next.BringIntoView();
             }
         }
     }
