@@ -17,6 +17,7 @@
     </DockPanel>
     <StackPanel Grid.Row="1" Spacing="8">
       <WrapPanel>
+        <Button x:Name="LibraryActionsButton" Content="Library actions" Click="OnLibraryActions" />
         <Button x:Name="SearchButton" Content="Search" Click="OnSearch" />
         <Button x:Name="FilterButton" Content="Filter: All" Click="OnFilter" />
         <Button x:Name="DetailsButton" Content="Game details" Click="OnDetails" />
@@ -74,5 +75,23 @@
                 Click="OnNext" IsEnabled="False" />
       </StackPanel>
     </DockPanel>
+    <Border x:Name="LibraryActionsMenu" Grid.RowSpan="6" IsVisible="False"
+            Background="{DynamicResource PlayniteSurfaceBrush}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Library actions">
+      <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top" Spacing="4">
+          <TextBlock Text="Library actions" Classes="h1" />
+          <TextBlock Text="D-pad or Tab: choose an action" TextWrapping="Wrap" />
+        </StackPanel>
+        <Button x:Name="CloseLibraryActionsButton" DockPanel.Dock="Bottom" Content="Back to library"
+                Classes="secondary-cta" Click="OnCloseLibraryActions" />
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" Focusable="False">
+          <StackPanel Spacing="8">
+            <TextBlock x:Name="NoLibraryActionsText" Text="No library plugin actions available." TextWrapping="Wrap" />
+            <StackPanel x:Name="LibraryPluginActions" Spacing="4" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
   </Grid>
 </Window>

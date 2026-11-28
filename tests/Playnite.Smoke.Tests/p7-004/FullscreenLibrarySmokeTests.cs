@@ -603,6 +603,120 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Fact]
+    public async Task Controller_syncs_Steam_from_library_actions_and_keeps_the_filtered_grid_selection()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-fullscreen-steam-sync-");
+        try
+        {
+            var steam = Path.Combine(directory.FullName, "steam");
+            var steamApps = Path.Combine(steam, "steamapps");
+            Directory.CreateDirectory(Path.Combine(steamApps, "common", "Half-Life 2"));
+            await File.WriteAllTextAsync(Path.Combine(steamApps, "libraryfolders.vdf"),
+                $$""" "libraryfolders" { "0" { "path" "{{steam}}" "apps" { "220" "123456789" } } } """, token);
+            File.Copy(Path.Combine(RepositoryRoot(), "tests", "fixtures", "steam", "basic", "steamapps", "appmanifest_220.acf"),
+                Path.Combine(steamApps, "appmanifest_220.acf"));
+
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var selected = new Game(Guid.NewGuid(), "selected", "Selected game") { IsInstalled = true };
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(selected));
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "offline", "Offline game")));
+                return true;
+            }, token);
+
+            var releaseSync = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var host = new PluginHost(PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin(onSyncCompleted: (_, _) => releaseSync.Task)));
+            Assert.True(host.RegisterBuiltIn(new HeroicPlugin()));
+            Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin()));
+            host.SettingsStore.Set(SteamPlugin.PluginId, "steamRootOverride", steam);
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await session.Dispatch(async () =>
+            {
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var filter = fullscreen.FindControl<Button>("FilterButton")!;
+                    Click(filter);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Filter: Installed", filter.Content);
+                    Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Id);
+
+                    fullscreen.HandleController(GamepadButton.Up);
+                    for (var step = 0; step < 4; step++)
+                    {
+                        fullscreen.HandleController(GamepadButton.Left);
+                    }
+                    fullscreen.HandleController(GamepadButton.Accept);
+
+                    var menu = fullscreen.FindControl<Border>("LibraryActionsMenu")!;
+                    Assert.True(menu.IsVisible);
+                    var actions = fullscreen.FindControl<StackPanel>("LibraryPluginActions")!.Children.OfType<Button>().ToArray();
+                    Assert.Equal([ProtonDbPlugin.ClearCacheCommandId, HeroicPlugin.SyncCommandId, SteamPlugin.SyncCommandId],
+                        actions.Select(button => Assert.IsType<string>(button.Tag)));
+                    Assert.Same(actions[0], fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Down);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(actions[2], fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+
+                    var status = fullscreen.FindControl<TextBlock>("StatusText")!;
+                    Assert.False(menu.IsVisible);
+                    Assert.Equal("Running Sync Steam Library…", status.Text);
+                    var libraryActions = fullscreen.FindControl<Button>("LibraryActionsButton")!;
+                    Assert.False(libraryActions.IsEnabled);
+                    releaseSync.SetResult();
+                    await fullscreen.OperationTask;
+                    Assert.Contains("Steam sync complete: 1 added", status.Text);
+                    Assert.Equal(["Half-Life 2", "Selected game"], games.Items.Cast<LibraryRow>().Select(row => row.Name));
+                    Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal("Filter: Installed", filter.Content);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    Click(libraryActions);
+                    Assert.True(menu.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(menu.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    releaseSync.TrySetResult();
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static string RepositoryRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "Playnite.slnx")))
+            {
+                return directory.FullName;
+            }
+        }
+        throw new InvalidOperationException("Cannot locate Playnite.slnx.");
+    }
+
     private static void Click(Button button)
     {
         Assert.True(button.IsEnabled);
