@@ -152,7 +152,7 @@ src/Playnite.Desktop/App.cs	p2-004	34af4f0fb6430fbc585d3b76ce85094390a26467	pull
 src/Playnite.Desktop/App.cs	p7-009	5885aaa432ef880c5d900b1b5a7bf19a01f2f1f6	pull/229
 src/Playnite.Desktop/AssemblyMarker.cs	p2-001	9afd818ae8a695e921bb98f386bfceb83d0059db	pull/29
 src/Playnite.Desktop/AssemblyMarker.cs	p2-002	abdb82bedd0bcadfe93c1fc6f11937c55b116b7c	pull/37
-src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml	p7-004	93daa30982bd4cc5bf5f55f2f09935d8e1f1267d	pull/250
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml	p7-004	c1104e679a922a2755d3c3d91b28cbbc83f0011c	pull/274
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
 src/Playnite.Desktop/Integration/SteamPlayRequest.cs	p7-004	6c8e1374ca543ca3cb9d4134071a5842328ac1b3	pull/242
 src/Playnite.Desktop/MainWindow.axaml	p2-004	34af4f0fb6430fbc585d3b76ce85094390a26467	pull/34
