@@ -53,6 +53,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         DesktopGameSessionManager? sessions = null, HeroicPlayRequest? heroicPlay = null, LunaPlayRequest? lunaPlay = null)
     {
         this.model = model;
+        this.model.UseContinuousListing();
         this.steamPlay = steamPlay;
         this.lunaPlay = lunaPlay ?? LunaPlayRequest.CreateDefault();
         this.sessions = sessions;
@@ -68,6 +69,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
 
             SetDetailsVisible(false);
+            UpdateLibraryCount();
             UpdateShowcase();
         };
         foreach (var key in "abcdefghijklmnopqrstuvwxyz0123456789")
@@ -146,7 +148,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private async void OnGridKeyDown(object? sender, KeyEventArgs args)
     {
-        if (args.KeyModifiers != KeyModifiers.None || games.SelectedIndex < 0)
+        if (busy || args.KeyModifiers != KeyModifiers.None || games.SelectedIndex < 0)
         {
             return;
         }
@@ -155,6 +157,20 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             args.Handled = true;
             await PlayAsync();
+            return;
+        }
+
+        if (args.Key is Key.PageUp or Key.PageDown)
+        {
+            args.Handled = true;
+            JumpInGrid(args.Key == Key.PageUp ? GamepadButton.LeftShoulder : GamepadButton.RightShoulder);
+            return;
+        }
+
+        if (args.Key is Key.Home or Key.End)
+        {
+            args.Handled = true;
+            SelectInGrid(args.Key == Key.Home ? 0 : games.ItemCount - 1);
             return;
         }
 
@@ -176,22 +192,31 @@ public sealed partial class FullscreenLibraryWindow : Window
     private bool MoveInGrid(GamepadButton button)
     {
         var index = games.SelectedIndex;
-        var next = theme.Move(index, button);
-        if (index < 0 || next < 0 || next >= games.ItemCount)
+        return index >= 0 && SelectInGrid(theme.Move(index, button));
+    }
+
+    private bool JumpInGrid(GamepadButton button) =>
+        SelectInGrid(theme.Jump(games.SelectedIndex, games.ItemCount, button));
+
+    private bool SelectInGrid(int next)
+    {
+        if (next < 0 || next >= games.ItemCount)
         {
             return false;
         }
 
-        games.SelectedIndex = next;
+        if (games.SelectedIndex != next)
+        {
+            games.SelectedIndex = next;
+        }
+
         games.ScrollIntoView(next);
+        if (!ReferenceEquals(FocusManager?.GetFocusedElement(), games))
+        {
+            games.Focus();
+        }
         return true;
     }
-
-    private async void OnPrevious(object? sender, RoutedEventArgs args) =>
-        await LoadPageAsync(() => model.PreviousPageAsync(lifetime.Token));
-
-    private async void OnNext(object? sender, RoutedEventArgs args) =>
-        await LoadPageAsync(() => model.NextPageAsync(lifetime.Token));
 
     private async void OnPlay(object? sender, RoutedEventArgs args) => await PlayAsync();
 
@@ -217,7 +242,20 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             games.ScrollIntoView(games.SelectedIndex);
         }
-        this.FindControl<TextBlock>("PageText")!.Text = model.PageIndicator;
+        UpdateLibraryCount();
+    }
+
+    private void UpdateLibraryCount()
+    {
+        var total = games.ItemCount;
+        Control<TextBlock>("LibraryCountText").Text = total switch
+        {
+            0 => "0 games",
+            1 when games.SelectedIndex >= 0 => "1 of 1 game",
+            1 => "1 game",
+            _ when games.SelectedIndex >= 0 => $"{games.SelectedIndex + 1} of {total} games",
+            _ => $"{total} games",
+        };
     }
 
     private Task PlayAsync()
@@ -425,8 +463,6 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Button>("FilterButton").IsEnabled = !busy;
         Control<Button>("LibraryActionsButton").IsEnabled = !busy;
         Control<Button>("DetailsButton").IsEnabled = games.SelectedIndex >= 0 && (!busy || DetailsScroller.IsVisible);
-        this.FindControl<Button>("PreviousButton")!.IsEnabled = !busy && model.CanGoPrevious;
-        this.FindControl<Button>("NextButton")!.IsEnabled = !busy && model.CanGoNext;
     }
 
     private T Control<T>(string name) where T : Control => this.FindControl<T>(name)!;
@@ -955,7 +991,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             status.Text = input.ConnectedCount > 0
                 ? DetailsScroller.IsVisible
                     ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
-                    : "D-pad Navigate · A Select · B Back · LB/RB Page"
+                    : "D-pad Navigate · A Select · B Back · LB/RB Jump"
                 : "Connect a controller.";
         };
         controllerTimer.Start();
@@ -1007,14 +1043,14 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
         else if (button is GamepadButton.LeftShoulder or GamepadButton.RightShoulder)
         {
-            ClickControllerButton(Control<Button>(button == GamepadButton.LeftShoulder ? "PreviousButton" : "NextButton"));
+            JumpInGrid(button);
             games.Focus();
         }
         else if (!inGrid || !MoveInGrid(button))
         {
             Control[] order = [Control<Button>("ThemeButton"), Control<Button>("LibraryActionsButton"), Control<Button>("SearchButton"), Control<Button>("FilterButton"),
                 Control<Button>("DetailsButton"), Control<Button>("ExitButton"), games,
-                Control<Button>("PreviousButton"), Control<Button>("NextButton"), Control<Button>("PlayButton")];
+                Control<Button>("PlayButton")];
             if (!inGrid || button is GamepadButton.Up or GamepadButton.Down)
             {
                 MoveFocus(order, inGrid ? games : focused, button);

@@ -9,6 +9,9 @@ internal sealed record FullscreenTheme(
 {
     internal const string Ps5ishId = "Playnite_builtin_PS5ish";
     public const int GridColumnCount = 4;
+    internal const int CarouselJumpStride = 5;
+
+    internal int JumpStride => GridColumns is int columns ? columns * 2 : CarouselJumpStride;
 
     internal static FullscreenTheme Grid { get; } =
         new(ThemePackDefaults.DefaultFullscreenThemeId, "Grid", "FullscreenGridPanel", "FullscreenGridTile", GridColumnCount);
@@ -33,4 +36,20 @@ internal sealed record FullscreenTheme(
         GamepadButton.Down when GridColumns is int columns => index + columns,
         _ => -1,
     };
+
+    internal int Jump(int index, int count, GamepadButton direction)
+    {
+        if (count <= 0)
+        {
+            return -1;
+        }
+
+        var current = index < 0 ? 0 : index;
+        return direction switch
+        {
+            GamepadButton.LeftShoulder => Math.Max(0, current - JumpStride),
+            GamepadButton.RightShoulder => Math.Min(count - 1, current + JumpStride),
+            _ => -1,
+        };
+    }
 }

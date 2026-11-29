@@ -5,17 +5,21 @@ The v10 references are
 `legacy/source/Playnite.FullscreenApp/Windows/MainWindow.xaml` and
 `legacy/source/Playnite.FullscreenApp/Themes/Fullscreen/Default/Views/Main.xaml`.
 
-Use the arrow keys to move between games, **Previous** and **Next** to change
-pages, and **Enter** or **Play** to launch the selected game. Use **Escape**
+Use the arrow keys to scroll continuously across all matching games, **PageUp**/
+**PageDown** to jump by a fixed stride, **Home**/**End** to jump to the first or
+last game, and **Enter** or **Play** to launch the selected game. Use **Escape**
 or **Back to desktop** to return to the desktop library and its previous
 selection.
 
 ## Living-room controls
 
-Open **Fullscreen** from the desktop library. Use the D-pad to move through
-games and controls, A to select, B to go back, and the shoulder buttons to
-change pages. In **Game details**, use Up and Down to scroll. **Search** opens
-a controller keyboard and also accepts text from a physical keyboard.
+Open **Fullscreen** from the desktop library. Use the D-pad to scroll smoothly
+through all games and controls without pagination, A to select, B to go back,
+and the LB/RB shoulder buttons to jump by a fixed stride (5 games in the PS5ish
+carousel, 2 rows / 8 games in the Grid). The footer shows the selected position
+and total count beside **Play**. In **Game details**, use Up and Down to scroll.
+**Search** opens a controller keyboard and also accepts text from a physical
+keyboard.
 
 Game details also shows badges, sections, and game actions from enabled
 plugins that declare fullscreen support. Use Left and Right to focus an
@@ -28,8 +32,8 @@ Open **Library actions** to run library-wide commands from enabled fullscreen
 plugins, including **Sync Steam Library** and **Sync Heroic Libraries**. Use the
 D-pad or Tab to choose an action. Press B or Escape to dismiss the menu without
 running a command. When a command runs, its progress and result appear below the
-grid. A sync refreshes the current page with the same search and filter, keeps
-the selected game if it is still on that page, and returns focus to the grid.
+grid. A sync refreshes the full filtered list with the same search and filter,
+keeps the selected game if it is still in the list, and returns focus to the grid.
 The v10 reference for starting an update from fullscreen is
 `legacy/source/Playnite.FullscreenApp/ViewModels/MainMenuViewModel.cs`.
 
@@ -45,10 +49,10 @@ restores the launched game when the window regains focus.
 ## PS5ish port: first slices
 
 In fullscreen, choose **Theme: Grid** to switch to **PS5ish**. The theme shows
-a horizontal cover carousel and puts the selected game's artwork behind the
-library, with the title and launch controls below. Left/Right selects a game,
-and the shoulder buttons still change pages. Games without artwork show their
-titles over the theme's background.
+a continuous horizontal cover carousel and puts the selected game's artwork
+behind the library, with the title and launch controls below. Left/Right scrolls
+smoothly across the whole library without pages, and LB/RB jump 5 games at a
+time. Games without artwork show their titles over the theme's background.
 
 Selecting **Game details** in **PS5ish** opens a dedicated full-window Game
 Details screen over the selected game's artwork, hiding the library header and

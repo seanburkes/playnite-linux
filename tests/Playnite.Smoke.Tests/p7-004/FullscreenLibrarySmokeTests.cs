@@ -288,15 +288,27 @@ public sealed class FullscreenLibrarySmokeTests
                     await fullscreen.OperationTask;
                     Assert.Equal(["steam://rungameid/224"], Assert.Single(opener.Requests).Arguments);
 
-                    var next = fullscreen.FindControl<Button>("NextButton")!;
-                    var previous = fullscreen.FindControl<Button>("PreviousButton")!;
-                    Click(next);
-                    await fullscreen.OperationTask;
+                    Assert.Null(fullscreen.FindControl<Button>("NextButton"));
+                    Assert.Null(fullscreen.FindControl<Button>("PreviousButton"));
+                    Assert.Null(fullscreen.FindControl<TextBlock>("PageText"));
+                    var countText = fullscreen.FindControl<TextBlock>("LibraryCountText")!;
+                    Assert.Equal(LibraryViewModel.PageSize + 1, games.ItemCount);
+                    Assert.Equal("5 of 51 games", countText.Text);
+
+                    for (var step = 0; step < 6; step++)
+                    {
+                        fullscreen.HandleController(GamepadButton.RightShoulder);
+                    }
                     Assert.Equal("Game 50", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
-                    Assert.False(next.IsEnabled);
-                    Click(previous);
-                    await fullscreen.OperationTask;
+                    Assert.Equal("51 of 51 games", countText.Text);
+
+                    for (var step = 0; step < 7; step++)
+                    {
+                        fullscreen.HandleController(GamepadButton.LeftShoulder);
+                    }
                     Assert.Equal("Game 00", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    Assert.Equal("1 of 51 games", countText.Text);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
 
                     fullscreen.HandleController(GamepadButton.Down);
                     Assert.Equal("Game 04", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
@@ -1132,6 +1144,181 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.True(games.IsEffectivelyVisible);
                     Assert.Equal(keptGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
                     Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Ps5ish_scrolls_continuously_past_desktop_page_size_without_pagination()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-ps5ish-scroll-");
+        try
+        {
+            var artFixture = Path.Combine(RepositoryRoot(), "tests", "fixtures", "v10-assets", "files",
+                "10000000-0000-0000-0000-000000000001");
+            File.Copy(Path.Combine(artFixture, "discord.png"), Path.Combine(directory.FullName, "hero.png"));
+            File.Copy(Path.Combine(artFixture, "reddit.png"), Path.Combine(directory.FullName, "cover.png"));
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+
+            var totalGames = 65;
+            var featuredId = Guid.Empty;
+            await database.WriteAsync(async session =>
+            {
+                for (var index = 0; index < totalGames; index++)
+                {
+                    var game = new Game(Guid.NewGuid(), index == 55 ? "220" : $"local-{index}", $"Game {index:D2}");
+                    if (index == 55)
+                    {
+                        game.PluginId = StoreCatalog.SteamPluginId;
+                        game.IsInstalled = true;
+                        game.CoverImage = "cover.png";
+                        game.BackgroundImage = "hero.png";
+                        featuredId = game.Id;
+                    }
+                    await session.Games.AddAsync(new StoredGame(game));
+                }
+                return true;
+            }, token);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            // Desktop model retains bounded 50-item paging while fullscreen switches to continuous scrolling.
+            var desktopModel = new LibraryViewModel(path, host, ownsPlugins: false);
+            try
+            {
+                await desktopModel.LoadAsync(token);
+                Assert.Equal(LibraryViewModel.PageSize, desktopModel.Rows.Count);
+                Assert.Equal(totalGames, desktopModel.TotalCount);
+                Assert.True(desktopModel.CanGoNext);
+            }
+            finally
+            {
+                desktopModel.Dispose();
+            }
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await session.Dispatch(async () =>
+            {
+                var opener = new Opener();
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(opener));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var countText = fullscreen.FindControl<TextBlock>("LibraryCountText")!;
+                    var backdrop = fullscreen.FindControl<Image>("ShowcaseBackgroundImage")!;
+
+                    Assert.Null(fullscreen.FindControl<Button>("PreviousButton"));
+                    Assert.Null(fullscreen.FindControl<Button>("NextButton"));
+                    Assert.Null(fullscreen.FindControl<TextBlock>("PageText"));
+                    Assert.Equal(totalGames, games.ItemCount);
+                    Assert.Equal(0, games.SelectedIndex);
+                    Assert.Equal("1 of 65 games", countText.Text);
+
+                    fullscreen.UpdateLayout();
+                    Assert.InRange(games.GetVisualDescendants().OfType<ListBoxItem>().Count(), 1, totalGames - 1);
+
+                    // Jump continuously past index 50 via RB (carousel stride = 5) to Game 55.
+                    for (var step = 0; step < 11; step++)
+                    {
+                        fullscreen.HandleController(GamepadButton.RightShoulder);
+                    }
+                    Assert.Equal(55, games.SelectedIndex);
+                    Assert.Equal(featuredId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal("56 of 65 games", countText.Text);
+                    await fullscreen.BackdropTask;
+                    Assert.IsType<Bitmap>(backdrop.Source);
+
+                    // Arrow keys cross the old 50-item page boundary continuously without page flips.
+                    for (var step = 0; step < 6; step++)
+                    {
+                        fullscreen.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, "");
+                    }
+                    Assert.Equal(49, games.SelectedIndex);
+                    Assert.Equal("Game 49", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    fullscreen.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, "");
+                    Assert.Equal(50, games.SelectedIndex);
+                    Assert.Equal("Game 50", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    fullscreen.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, "");
+                    Assert.Equal(51, games.SelectedIndex);
+                    Assert.Equal("Game 51", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+
+                    // End/Home and PageDown/PageUp navigate the full continuous list.
+                    fullscreen.KeyPress(Key.End, RawInputModifiers.None, PhysicalKey.End, "");
+                    Assert.Equal(totalGames - 1, games.SelectedIndex);
+                    Assert.Equal("65 of 65 games", countText.Text);
+                    fullscreen.KeyPress(Key.Home, RawInputModifiers.None, PhysicalKey.Home, "");
+                    Assert.Equal(0, games.SelectedIndex);
+                    Assert.Equal("1 of 65 games", countText.Text);
+                    for (var step = 0; step < 11; step++)
+                    {
+                        fullscreen.KeyPress(Key.PageDown, RawInputModifiers.None, PhysicalKey.PageDown, "");
+                    }
+                    Assert.Equal(55, games.SelectedIndex);
+                    fullscreen.KeyPress(Key.PageUp, RawInputModifiers.None, PhysicalKey.PageUp, "");
+                    Assert.Equal(50, games.SelectedIndex);
+                    fullscreen.KeyPress(Key.PageDown, RawInputModifiers.None, PhysicalKey.PageDown, "");
+                    Assert.Equal(55, games.SelectedIndex);
+                    await fullscreen.BackdropTask;
+
+                    // Open dedicated Game Details on Game 55, launch Steam, and return to the same selection.
+                    Click(fullscreen.FindControl<Button>("DetailsButton")!);
+                    await fullscreen.OperationTask;
+                    var detailsPlay = fullscreen.FindControl<Button>("DetailsPlayButton")!;
+                    Assert.Same(detailsPlay, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(["steam://rungameid/220"], Assert.Single(opener.Requests).Arguments);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.Equal(featuredId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Switch to Grid while on Game 55: selection and full continuous list stay intact.
+                    Click(fullscreen.FindControl<Button>("ThemeButton")!);
+                    Assert.Equal("Theme: Grid", fullscreen.FindControl<Button>("ThemeButton")!.Content);
+                    Assert.Equal(totalGames, games.ItemCount);
+                    Assert.Equal(55, games.SelectedIndex);
+                    Assert.Equal("56 of 65 games", countText.Text);
+
+                    // Unmatched search shows "0 games", single match shows "1 of 1 game", and clearing restores all 65 games.
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "zzz-nomatch";
+                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, games.ItemCount);
+                    Assert.Equal("0 games", countText.Text);
+
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "Game 55";
+                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(1, games.ItemCount);
+                    Assert.Equal("1 of 1 game", countText.Text);
+
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Click(fullscreen.FindControl<Button>("ClearButton")!);
+                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(totalGames, games.ItemCount);
+                    Assert.Equal("1 of 65 games", countText.Text);
                 }
                 finally
                 {
