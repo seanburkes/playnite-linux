@@ -348,6 +348,16 @@ public sealed class LibraryViewModel
 
     internal void UseContinuousListing() => pageLimit = null;
 
+    internal void UseInitialFilter(LibraryFilterMode mode)
+    {
+        if (!Enum.IsDefined(mode))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+
+        FilterMode = mode;
+    }
+
     public int PageCount => pageLimit is int limit ? (TotalCount == 0 ? 1 : (TotalCount + limit - 1) / limit) : 1;
 
     public int CurrentPage => pageLimit is int limit ? pageOffset / limit + 1 : 1;
@@ -370,6 +380,11 @@ public sealed class LibraryViewModel
         lifetimeCts?.Dispose();
         lifetimeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         lifetimeToken = lifetimeCts.Token;
+        await HeroicLibrarySyncRunner.RepairPlaceholderGogTitlesAsync(
+            database,
+            TimeProvider.System.GetUtcNow().UtcDateTime,
+            lifetimeToken).ConfigureAwait(false);
+        lifetimeToken.ThrowIfCancellationRequested();
         await LoadPageAsync(0, lifetimeToken).ConfigureAwait(false);
     }
 

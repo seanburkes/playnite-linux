@@ -32,6 +32,8 @@ namespace Playnite.Desktop.Shell;
 public sealed partial class LibraryGridView : UserControl
 {
     private const string SearchSmokeFlag = "--search-filter-sort-smoke";
+    private const string LibrarySmokeFlag = "--library-smoke";
+    private const string GameEditSmokeFlag = "--game-edit-smoke";
     private const int CoverDecodeWidth = 320;
     private const int HeroDecodeWidth = 640;
 
@@ -140,6 +142,8 @@ public sealed partial class LibraryGridView : UserControl
     private volatile bool sessionAcceptingUpdates;
     private bool stopPending;
     private bool editorPending;
+    private readonly bool defaultInstalledFilter;
+    private bool initialFilterApplied;
     private bool listView;
     private bool updatingQueryControls;
     private bool rebuildingRows;
@@ -153,9 +157,15 @@ public sealed partial class LibraryGridView : UserControl
         null,
         null,
         null,
-        null)
+        null,
+        defaultInstalledFilter: !IsSmokeRun(Environment.GetCommandLineArgs()))
     {
     }
+
+    private static bool IsSmokeRun(string[] args) =>
+        args.Contains(LibrarySmokeFlag, StringComparer.Ordinal)
+        || args.Contains(SearchSmokeFlag, StringComparer.Ordinal)
+        || args.Contains(GameEditSmokeFlag, StringComparer.Ordinal);
 
     internal LibraryGridView(SteamPlayRequest steamPlay, bool fullscreenPreview = false)
         : this(steamPlay, fullscreenPreview, null, null, null, null)
@@ -181,8 +191,10 @@ public sealed partial class LibraryGridView : UserControl
         ILibraryHeroicSync? heroicSync = null,
         HeroicPlayRequest? heroicPlay = null,
         LunaPlayRequest? lunaPlay = null,
-        string? externalThemesRoot = null)
+        string? externalThemesRoot = null,
+        bool defaultInstalledFilter = false)
     {
+        this.defaultInstalledFilter = defaultInstalledFilter;
         this.steamPlay = steamPlay;
         this.lunaPlay = lunaPlay ?? LunaPlayRequest.CreateDefault();
         this.heroicPlay = heroicPlay ?? new HeroicPlayRequest(new SteamPlayRequest.DesktopOpener());
@@ -355,6 +367,18 @@ public sealed partial class LibraryGridView : UserControl
         syncStatus.Text = string.Empty;
         model = viewModel;
         AttachThemeManager(viewModel);
+        if (defaultInstalledFilter && !initialFilterApplied
+            && viewModel.Status != "unloaded"
+            && viewModel.FilterMode == LibraryFilterMode.All
+            && !viewModel.HasActiveFilters)
+        {
+            initialFilterApplied = true;
+            var query = viewModel.SetFilterAsync(LibraryFilterMode.Installed);
+            Refresh();
+            StartQuery(query, viewModel.QueryToken);
+            return;
+        }
+
         RebuildRows();
         Refresh();
         if (searchSmoke)

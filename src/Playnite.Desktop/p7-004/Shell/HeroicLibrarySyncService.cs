@@ -269,7 +269,13 @@ internal sealed class HeroicLibrarySyncRunner(
         var candidateLimitExceeded = candidates.Count > MaxGogFallbackProductsPerSync;
         if (candidateLimitExceeded)
         {
-            candidates = candidates.Take(MaxGogFallbackProductsPerSync).ToList();
+            var now = timeProvider.GetUtcNow();
+            candidates = candidates
+                .OrderBy(game => gogFallbackRetryAfter.TryGetValue(game.GameId, out var retryAfter) && retryAfter > now)
+                .ThenByDescending(game => game.IsInstalled)
+                .ThenByDescending(HasFallbackName)
+                .Take(MaxGogFallbackProductsPerSync)
+                .ToList();
         }
 
         using var concurrency = new SemaphoreSlim(4, 4);
@@ -877,7 +883,8 @@ internal sealed class HeroicLibrarySyncRunner(
                             CoverImage: cover));
                     }
                 }
-                else
+                else if (libDoc.RootElement.ValueKind != JsonValueKind.Object
+                    || libDoc.RootElement.EnumerateObject().Any())
                 {
                     issues.Add(HeroicSyncIssues.GogParseError);
                 }
@@ -1059,6 +1066,8 @@ internal sealed class HeroicLibrarySyncRunner(
                 }
             }
 
+            var unchangedIds = new HashSet<Guid>();
+            var changedIds = new HashSet<Guid>();
             foreach (var item in discovery.Games.Values)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -1087,7 +1096,10 @@ internal sealed class HeroicLibrarySyncRunner(
                 foreach (var existing in matches)
                 {
                     var game = existing.Value;
-                    var changed = await session.Titles.ObserveAsync(game, item.Name, isNew: false, titlePreference,
+                    var treatAsNew = item.PluginId == StoreCatalog.GogPluginId
+                        && string.Equals(game.Name, game.GameId, StringComparison.Ordinal)
+                        && await session.Titles.GetAsync(game.Id).ConfigureAwait(false) is null;
+                    var changed = await session.Titles.ObserveAsync(game, item.Name, isNew: treatAsNew, titlePreference,
                         isFallback: item.PluginId == StoreCatalog.GogPluginId && HasFallbackName(item)).ConfigureAwait(false);
                     observedTitles.Add(game.Id);
                     var becameUninstalled = false;
@@ -1138,6 +1150,7 @@ internal sealed class HeroicLibrarySyncRunner(
 
                     if (changed)
                     {
+                        changedIds.Add(game.Id);
                         game.Modified = utcNow;
                         await session.Games.UpdateAsync(new StoredGame(game, existing.LegacyJson)).ConfigureAwait(false);
                         if (becameUninstalled)
@@ -1151,6 +1164,7 @@ internal sealed class HeroicLibrarySyncRunner(
                     }
                     else
                     {
+                        unchangedIds.Add(game.Id);
                         unchanged++;
                     }
                 }
@@ -1181,8 +1195,24 @@ internal sealed class HeroicLibrarySyncRunner(
                     game.InstallDirectory = null;
                     game.Version = null;
                     game.Modified = utcNow;
+                    changedIds.Add(game.Id);
                     await session.Games.UpdateAsync(new StoredGame(game, existing.LegacyJson)).ConfigureAwait(false);
                     uninstalled++;
+                }
+            }
+
+            var repairedIds = await RepairPlaceholderGogTitlesCoreAsync(session, utcNow, cancellationToken).ConfigureAwait(false);
+            foreach (var repairedId in repairedIds)
+            {
+                observedTitles.Add(repairedId);
+                if (unchangedIds.Remove(repairedId))
+                {
+                    unchanged--;
+                    updated++;
+                }
+                else if (!changedIds.Contains(repairedId))
+                {
+                    updated++;
                 }
             }
 
@@ -1199,6 +1229,88 @@ internal sealed class HeroicLibrarySyncRunner(
             discovery.Issues,
             Reconciled: true,
             RootFound: true) { LinkedTitlesUpdated = linkedTitlesUpdated };
+    }
+
+    internal static async Task<int> RepairPlaceholderGogTitlesAsync(
+        LibraryDatabase database,
+        DateTime utcNow,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        cancellationToken.ThrowIfCancellationRequested();
+        var candidates = await database.ReadAsync(
+            session => FindPlaceholderGogTitlesAsync(session, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        if (candidates.Count == 0)
+        {
+            return 0;
+        }
+
+        var repairedCount = 0;
+        await database.WriteAsync(async session =>
+        {
+            var repaired = await RepairPlaceholderGogTitlesCoreAsync(session, utcNow, cancellationToken).ConfigureAwait(false);
+            if (repaired.Count > 0)
+            {
+                var preference = await session.Titles.GetLibraryPreferenceAsync().ConfigureAwait(false);
+                await session.Titles.RefreshLinkedTitlesAsync(repaired, preference, utcNow).ConfigureAwait(false);
+                repairedCount = repaired.Count;
+            }
+
+            return repaired.Count > 0;
+        }, cancellationToken).ConfigureAwait(false);
+        return repairedCount;
+    }
+
+    private static async Task<List<(Guid GameId, string ProviderTitle)>> FindPlaceholderGogTitlesAsync(
+        LibrarySession session,
+        CancellationToken cancellationToken)
+    {
+        var matches = new List<(Guid GameId, string ProviderTitle)>();
+        foreach (var stored in await session.Games.GetAllAsync().ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var game = stored.Value;
+            if (game.PluginId != StoreCatalog.GogPluginId
+                || string.IsNullOrWhiteSpace(game.GameId)
+                || !string.Equals(game.Name, game.GameId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var title = await session.Titles.GetAsync(game.Id).ConfigureAwait(false);
+            if (title is { Preference: null }
+                && string.Equals(title.PersonalTitle, game.GameId, StringComparison.Ordinal)
+                && string.Equals(title.AppliedTitle, game.GameId, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(title.ProviderTitle)
+                && !string.Equals(title.ProviderTitle, game.GameId, StringComparison.Ordinal))
+            {
+                matches.Add((game.Id, title.ProviderTitle));
+            }
+        }
+
+        return matches;
+    }
+
+    private static async Task<List<Guid>> RepairPlaceholderGogTitlesCoreAsync(
+        LibrarySession session,
+        DateTime utcNow,
+        CancellationToken cancellationToken)
+    {
+        var matches = await FindPlaceholderGogTitlesAsync(session, cancellationToken).ConfigureAwait(false);
+        var repaired = new List<Guid>(matches.Count);
+        foreach (var (id, providerTitle) in matches)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await session.Titles.SetGamePreferenceAsync(
+                id,
+                providerId: null,
+                utcNow,
+                personalTitle: providerTitle).ConfigureAwait(false);
+            repaired.Add(id);
+        }
+
+        return repaired;
     }
 
     internal static Guid GameIdFor(Guid pluginId, string gameId)

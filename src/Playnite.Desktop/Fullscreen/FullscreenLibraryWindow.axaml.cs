@@ -21,6 +21,15 @@ namespace Playnite.Desktop.Fullscreen;
 
 public sealed partial class FullscreenLibraryWindow : Window
 {
+    private static readonly LibraryFilterMode[] FilterCycle =
+    [
+        LibraryFilterMode.Installed,
+        LibraryFilterMode.All,
+        LibraryFilterMode.Uninstalled,
+        LibraryFilterMode.Hidden,
+        LibraryFilterMode.Favorite,
+    ];
+
     private readonly LibraryViewModel model;
     private readonly SteamPlayRequest steamPlay;
     private readonly CancellationTokenSource lifetime = new();
@@ -35,7 +44,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     private FullscreenArtwork? showcaseBackground;
     private SdlGamepad? controller;
     private DispatcherTimer? controllerTimer;
-    private LibraryFilterMode filter;
+    private LibraryFilterMode filter = LibraryFilterMode.Installed;
     private Guid? returnGame;
     private bool trackedLaunch;
     private bool launchPending;
@@ -54,6 +63,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         this.model = model;
         this.model.UseContinuousListing();
+        this.model.UseInitialFilter(LibraryFilterMode.Installed);
         this.steamPlay = steamPlay;
         this.lunaPlay = lunaPlay ?? LunaPlayRequest.CreateDefault();
         this.sessions = sessions;
@@ -629,7 +639,10 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         SearchControls.IsVisible = false;
         await LoadPageAsync(() => model.SetSearchTermAsync(SearchEditor.Text ?? "", lifetime.Token));
-        games.Focus();
+        if (!lifetime.IsCancellationRequested)
+        {
+            games.Focus();
+        }
     }
 
     private void OnCancelSearch(object? sender, RoutedEventArgs args)
@@ -640,8 +653,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private async void OnFilter(object? sender, RoutedEventArgs args)
     {
-        var filters = Enum.GetValues<LibraryFilterMode>();
-        var next = filters[(Array.IndexOf(filters, filter) + 1) % filters.Length];
+        var next = FilterCycle[(Array.IndexOf(FilterCycle, filter) + 1) % FilterCycle.Length];
         await LoadPageAsync(async () =>
         {
             await model.SetFilterAsync(next, lifetime.Token);
@@ -651,7 +663,10 @@ public sealed partial class FullscreenLibraryWindow : Window
                 Control<Button>("FilterButton").Content = $"Filter: {filter}";
             }
         });
-        games.Focus();
+        if (!lifetime.IsCancellationRequested)
+        {
+            games.Focus();
+        }
     }
 
     private ScrollViewer DetailsScroller => Control<ScrollViewer>("DetailsPanel");
@@ -696,6 +711,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         PopulatePluginActions(LibraryActionButtons, PluginCommandPlacement.LibraryToolbar);
         Control<TextBlock>("NoLibraryActionsText").IsVisible = LibraryActionButtons.Children.Count == 0;
         LibraryActionsPanel.IsVisible = true;
+        if (IsVisible)
+        {
+            UpdateLayout();
+        }
         (LibraryActionButtons.Children.FirstOrDefault() ?? Control<Button>("CloseLibraryActionsButton")).Focus();
     }
 
@@ -704,7 +723,10 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void CloseLibraryActions()
     {
         LibraryActionsPanel.IsVisible = false;
-        games.Focus();
+        if (!lifetime.IsCancellationRequested)
+        {
+            games.Focus();
+        }
     }
 
     private async void OnDetails(object? sender, RoutedEventArgs args)
