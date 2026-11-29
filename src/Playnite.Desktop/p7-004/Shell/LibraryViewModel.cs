@@ -44,6 +44,8 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
 
     internal bool HasEmulatorPlayAction { get; init; }
 
+    internal bool CanBrowseFileActions { get; init; }
+
     internal PluginLaunchKind LaunchKind { get; init; }
 
     internal string? PluginSourceDisplay { get; init; }
@@ -187,6 +189,8 @@ public enum LibraryFilterMode
     Hidden,
     Favorite,
 }
+
+internal readonly record struct GameFlagToggleResult(bool Found, bool NewValue);
 
 /// <summary>
 /// Instance-owned library state for the ContentHost pilot. The database destination is the new
@@ -770,6 +774,46 @@ public sealed class LibraryViewModel
         return true;
     }
 
+    internal Task<GameFlagToggleResult> ToggleFavoriteAsync(Guid gameId, CancellationToken cancellationToken = default) =>
+        ToggleGameFlagAsync(gameId, static game => game.Favorite = !game.Favorite, cancellationToken);
+
+    internal Task<GameFlagToggleResult> ToggleHiddenAsync(Guid gameId, CancellationToken cancellationToken = default) =>
+        ToggleGameFlagAsync(gameId, static game => game.Hidden = !game.Hidden, cancellationToken);
+
+    private async Task<GameFlagToggleResult> ToggleGameFlagAsync(
+        Guid gameId,
+        Func<Game, bool> toggle,
+        CancellationToken cancellationToken)
+    {
+        if (service is null)
+        {
+            throw new InvalidOperationException("The library has not been opened.");
+        }
+
+        var db = database ?? await LibraryDatabase.OpenAsync(databasePath, cancellationToken).ConfigureAwait(false);
+        var result = await db.WriteAsync(async session =>
+        {
+            var existing = await session.Games.GetAsync(gameId).ConfigureAwait(false);
+            if (existing is null)
+            {
+                return new GameFlagToggleResult(false, false);
+            }
+
+            var game = existing.Value;
+            var newValue = toggle(game);
+            game.Modified = TimeProvider.System.GetUtcNow().UtcDateTime;
+            await session.Games.UpdateAsync(new StoredGame(game, existing.LegacyJson)).ConfigureAwait(false);
+            return new GameFlagToggleResult(true, newValue);
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (result.Found)
+        {
+            await ReloadCurrentPageAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
     internal async Task<Guid> AddCustomGameAsync(
         GameLaunchEditorResult input,
         Func<string, string?>? toolResolver = null,
@@ -1047,8 +1091,9 @@ public sealed class LibraryViewModel
             ? uri
             : null;
         var hasPluginTracked = pluginLaunch is { Kind: PluginLaunchKind.TrackedProcess, CanLaunch: true };
-        var hasFilePlay = !isCloudStreaming
-            && pluginLaunch is not { Kind: PluginLaunchKind.BrowserHandoff }
+        var canBrowseFileActions = !isCloudStreaming
+            && pluginLaunch is not { Kind: PluginLaunchKind.BrowserHandoff };
+        var hasFilePlay = canBrowseFileActions
             && GameLaunchPlanner.FindFilePlayAction(game) is not null;
         var launchTarget = pluginLaunch is not null
             && (pluginLaunch.Kind is PluginLaunchKind.TrackedProcess or PluginLaunchKind.BrowserHandoff || !hasFilePlay)
@@ -1071,6 +1116,7 @@ public sealed class LibraryViewModel
             PluginPlayUri = pluginPlayUri,
             HasFilePlayAction = hasFilePlay,
             HasEmulatorPlayAction = hasPluginTracked,
+            CanBrowseFileActions = canBrowseFileActions,
             LaunchKind = pluginLaunch is { CanLaunch: true } ? pluginLaunch.Kind : PluginLaunchKind.None,
             PluginSourceDisplay = sourceDisplay,
             PluginStatusLabel = statusLabel,

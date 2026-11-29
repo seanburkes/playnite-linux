@@ -350,6 +350,19 @@ internal static class GameLaunchPlanner
             && !string.IsNullOrWhiteSpace(action.Path));
     }
 
+    internal static IReadOnlyList<GameAction> FindExecutableFileActions(Game game)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        if (game.GameActions is null || game.GameActions.Count == 0)
+        {
+            return [];
+        }
+
+        return game.GameActions
+            .Where(action => action is not null && action.Type == GameActionType.File && !string.IsNullOrWhiteSpace(action.Path))
+            .ToList();
+    }
+
     public static LaunchPlanResult TryBuildLaunchRequest(Game game, Func<string, string?>? toolResolver = null) =>
         TryBuildLaunchRequest(game, toolResolver, DesktopPluginHostFactory.DefaultBuiltInHost);
 
@@ -416,9 +429,46 @@ internal static class GameLaunchPlanner
         }
 
         var action = FindFilePlayAction(game);
-        if (action is null)
+        return action is null
+            ? new LaunchPlanResult(null, $"'{game.Name}' has no executable play action configured.")
+            : TryBuildFileActionRequest(game, action, host);
+    }
+
+    internal static LaunchPlanResult TryBuildFileActionRequest(
+        Game game,
+        GameAction action,
+        PluginHost? pluginHost = null)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(action);
+        if (game.PluginId != Guid.Empty)
         {
-            return new LaunchPlanResult(null, $"'{game.Name}' has no executable play action configured.");
+            var host = pluginHost ?? DesktopPluginHostFactory.DefaultBuiltInHost;
+            if (host.TryGetSource(game.PluginId, out var sourceInfo) && sourceInfo.IsCloudStreaming)
+            {
+                return new LaunchPlanResult(null, $"'{game.Name}' uses cloud streaming and cannot run as a tracked process.");
+            }
+
+            if (host.TryGetLaunchProvider(game.PluginId, out var launchProvider))
+            {
+                try
+                {
+                    var pluginSpec = launchProvider.DescribeLaunch(game);
+                    if (pluginSpec.Kind == PluginLaunchKind.BrowserHandoff)
+                    {
+                        return new LaunchPlanResult(null, $"'{game.Name}' uses {pluginSpec.Kind} and cannot run as a tracked process.");
+                    }
+                }
+                catch (Exception exception)
+                {
+                    return new LaunchPlanResult(null, $"Plugin launch resolution failed: {exception.Message}");
+                }
+            }
+        }
+
+        if (action.Type != GameActionType.File || string.IsNullOrWhiteSpace(action.Path))
+        {
+            return new LaunchPlanResult(null, $"'{game.Name}' action has no executable configured.");
         }
 
         if (!TryParseArguments(action.Arguments, out var parsedArgs, out var argError))

@@ -167,6 +167,24 @@
       <Setter Property="FontSize" Value="16" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <Style Selector="Window.showcase-theme Button#GameMenuButton">
+      <Setter Property="CornerRadius" Value="22" />
+      <Setter Property="Padding" Value="18,10" />
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.overlay-menu-item">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="16,12" />
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="ContentTemplate">
+        <DataTemplate>
+          <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+        </DataTemplate>
+      </Setter>
+    </Style>
     <Style Selector="Window.immersive-details :is(Control).library-chrome">
       <Setter Property="IsVisible" Value="False" />
     </Style>
@@ -271,6 +289,8 @@
                   Content="Play" Click="OnPlay" IsEnabled="False" />
           <Button x:Name="ShowcaseDetailsButton" Classes="secondary-cta" Content="•••"
                   IsVisible="False" Click="OnDetails" AutomationProperties.Name="Game details" />
+          <Button x:Name="GameMenuButton" Classes="secondary-cta" Content="Game menu"
+                  IsVisible="False" Click="OnGameMenu" AutomationProperties.Name="Game menu" />
         </StackPanel>
         <TextBlock x:Name="LibraryCountText" Classes="muted" VerticalAlignment="Center" />
       </DockPanel>
@@ -315,6 +335,43 @@
           </StackPanel>
         </ScrollViewer>
       </DockPanel>
+    </Border>
+    <Border x:Name="GameMenuOverlay" Grid.RowSpan="6" IsVisible="False" Background="#B0080D1A"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Game menu">
+      <Border Width="420" MaxHeight="600" Margin="32" HorizontalAlignment="Center" VerticalAlignment="Center"
+              CornerRadius="12" Padding="24" Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <DockPanel LastChildFill="True">
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16" Spacing="4">
+            <TextBlock Classes="section-label" Text="GAME OPTIONS" />
+            <TextBlock x:Name="GameMenuTitle" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock x:Name="GameMenuSubtitle" Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+          <Button x:Name="CloseGameMenuButton" DockPanel.Dock="Bottom" Margin="0,16,0,0"
+                  Classes="secondary-cta overlay-menu-item" Content="Close" Click="OnCloseGameMenu" />
+          <ScrollViewer HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel x:Name="GameMenuActions" Spacing="8" />
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Border>
+    <Border x:Name="ActionSelectionOverlay" Grid.RowSpan="6" IsVisible="False" Background="#B0080D1A"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Choose play action">
+      <Border Width="420" MaxHeight="600" Margin="32" HorizontalAlignment="Center" VerticalAlignment="Center"
+              CornerRadius="12" Padding="24" Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <DockPanel LastChildFill="True">
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16" Spacing="4">
+            <TextBlock Classes="section-label" Text="CHOOSE PLAY ACTION" />
+            <TextBlock x:Name="ActionSelectionGameName" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
+          </StackPanel>
+          <Button x:Name="CloseActionSelectionButton" DockPanel.Dock="Bottom" Margin="0,16,0,0"
+                  Classes="secondary-cta overlay-menu-item" Content="Back" Click="OnCloseActionSelection" />
+          <ScrollViewer HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel x:Name="ActionSelectionButtons" Spacing="8" />
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
     </Border>
   </Grid>
 </Window>
