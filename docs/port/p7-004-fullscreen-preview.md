@@ -50,8 +50,7 @@ restores the launched game when the window regains focus.
 ## PS5ish port: first slices
 
 In fullscreen, choose **Theme: Grid** to switch to **PS5ish**. The theme shows
-a continuous horizontal cover carousel and puts the selected game's artwork
-behind the library, with the title and launch controls below. Left/Right scrolls
+a continuous horizontal cover carousel with scaled selected-tile emphasis, a top filter preset bar (**Installed**, **All**, **Favorites**) alongside the local clock, the selected game's artwork backdrop with quick metadata stats (playtime, last played, release year), primary **Play** / **`•••` Game details** controls, and a contextual controller hint bar. Left/Right scrolls
 smoothly across the whole library without pages, and LB/RB jump 5 games at a
 time. Games without artwork show their titles over the theme's background.
 
@@ -72,8 +71,8 @@ and v10's `legacy/source/Playnite.FullscreenApp/Themes/Fullscreen/Default/Views/
 It uses the repository's Avalonia controls, fonts, and library artwork. The
 upstream [MIT license](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/LICENSE)
 covers its source; this slice does not include upstream images, fonts, or audio.
-Additional navigation and settings views, video/ambient audio, and extra
-metadata/trophy integrations have not been ported.
+Additional navigation menus, dedicated filter/sort/game-menu drawers, video/ambient
+audio, and extra metadata/trophy integrations have not been ported.
 
 ### Adding another native fullscreen theme
 
