@@ -11,6 +11,8 @@ using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Playnite.Core.Database;
+using Playnite.Core.Models;
 using Playnite.Core.Plugins;
 using Playnite.Desktop.Integration;
 using Playnite.Desktop.Shell;
@@ -46,6 +48,9 @@ public sealed partial class FullscreenLibraryWindow : Window
     private DispatcherTimer? controllerTimer;
     private DispatcherTimer? clockTimer;
     private LibraryFilterMode filter = LibraryFilterMode.Installed;
+    private bool actionSelectionReturnToGameMenu;
+    private LibraryRow? actionSelectionRow;
+    private Game? actionSelectionGame;
     private Guid? returnGame;
     private bool trackedLaunch;
     private bool launchPending;
@@ -79,6 +84,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                 returnGame = null;
             }
 
+            DismissMenus();
             SetDetailsVisible(false);
             UpdateLibraryCount();
             UpdateShowcase();
@@ -156,10 +162,27 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs args)
     {
-        if (args.Key == Key.Escape && args.KeyModifiers == KeyModifiers.None)
+        if (args.KeyModifiers != KeyModifiers.None)
+        {
+            return;
+        }
+
+        if (args.Key == Key.Escape)
         {
             args.Handled = true;
             Back();
+        }
+        else if (args.Key is Key.M or Key.Apps
+            && !busy
+            && !SearchControls.IsVisible
+            && !LibraryActionsPanel.IsVisible
+            && !GameMenuPanel.IsVisible
+            && !ActionSelectionPanel.IsVisible
+            && !DetailsScroller.IsVisible
+            && games.SelectedIndex >= 0)
+        {
+            args.Handled = true;
+            OnGameMenu(null, new RoutedEventArgs());
         }
     }
 
@@ -282,8 +305,34 @@ public sealed partial class FullscreenLibraryWindow : Window
             return Task.CompletedTask;
         }
 
+        IReadOnlyList<GameAction>? deferredActions = null;
+        Game? deferredGame = null;
         return StartOperation(async () =>
         {
+            if (game.HasTrackedPlayAction && !game.HasEmulatorPlayAction && sessions is not null)
+            {
+                var stored = await model.GetStoredGameAsync(game.Id, lifetime.Token);
+                if (stored is null)
+                {
+                    SetStatus($"Could not load {game.Name}.");
+                    return;
+                }
+
+                var playFileActions = GameLaunchPlanner.FindExecutableFileActions(stored.Value)
+                    .Where(action => action.IsPlayAction)
+                    .ToList();
+                if (playFileActions.Count > 1)
+                {
+                    deferredGame = stored.Value;
+                    deferredActions = playFileActions;
+                    SetStatus(string.Empty);
+                    return;
+                }
+
+                await ExecuteTrackedLaunchAsync(game, stored.Value, explicitAction: null);
+                return;
+            }
+
             returnGame = game.Id;
             launchPending = true;
             handedOffFocus = false;
@@ -327,7 +376,61 @@ public sealed partial class FullscreenLibraryWindow : Window
             {
                 launchPending = false;
             }
-        }, RestoreGameFocus);
+        }, () =>
+        {
+            if (deferredActions is not null && deferredGame is not null
+                && !lifetime.IsCancellationRequested
+                && games.SelectedItem is LibraryRow current
+                && current.Id == game.Id)
+            {
+                OpenActionSelection(current, deferredGame, deferredActions, returnToGameMenu: false);
+                return;
+            }
+
+            RestoreGameFocus(requireActive: waitForFocusReturn);
+        });
+    }
+
+    private Task PlayFileActionAsync(LibraryRow game, Game storedGame, GameAction action)
+    {
+        if (sessions is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return StartOperation(
+            () => ExecuteTrackedLaunchAsync(game, storedGame, action),
+            () => RestoreGameFocus(requireActive: false));
+    }
+
+    private async Task ExecuteTrackedLaunchAsync(LibraryRow game, Game storedGame, GameAction? explicitAction)
+    {
+        returnGame = game.Id;
+        launchPending = true;
+        handedOffFocus = false;
+        waitForFocusReturn = false;
+        SetStatus($"Starting {game.Name}…");
+        try
+        {
+            var plan = explicitAction is null
+                ? GameLaunchPlanner.TryBuildLaunchRequest(storedGame, null, model.Plugins)
+                : GameLaunchPlanner.TryBuildFileActionRequest(storedGame, explicitAction, model.Plugins);
+            var (result, returnToDetails) = await TrackPlanAsync(game, plan);
+            if (!lifetime.IsCancellationRequested)
+            {
+                SetStatus(result);
+                if (returnToDetails && model.Rows.FirstOrDefault(row => row.Id == game.Id) is { } updated)
+                {
+                    games.SelectedItem = updated;
+                    SetDetailsVisible(true, updated);
+                    await LoadDetailsAsync(updated);
+                }
+            }
+        }
+        finally
+        {
+            launchPending = false;
+        }
     }
 
     private async Task<string> RequestLunaPlayAsync(string url, string name)
@@ -350,6 +453,11 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         var plan = GameLaunchPlanner.TryBuildLaunchRequest(stored.Value, null, model.Plugins);
+        return await TrackPlanAsync(game, plan);
+    }
+
+    private async Task<(string Status, bool ReturnToDetails)> TrackPlanAsync(LibraryRow game, LaunchPlanResult plan)
+    {
         if (plan.Request is null)
         {
             return (plan.Error ?? $"Could not launch {game.Name}.", false);
@@ -380,7 +488,8 @@ public sealed partial class FullscreenLibraryWindow : Window
 
             await model.ReloadCurrentPageAsync(lifetime.Token);
             var keepDetailsOpen = IsShowingDetails(game.Id);
-            games.ItemsSource = model.Rows;
+            ShowPage(game.Id);
+            UpdateShowcase();
             return (completed.StatusMessage, keepDetailsOpen);
         }
         finally
@@ -397,9 +506,14 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     });
 
-    private void RestoreGameFocus()
+    private void RestoreGameFocus(bool requireActive = true)
     {
-        if (!IsActive || LibraryActionsPanel.IsVisible || launchPending || returnGame is not Guid id)
+        if ((requireActive && !IsActive)
+            || LibraryActionsPanel.IsVisible
+            || GameMenuPanel.IsVisible
+            || ActionSelectionPanel.IsVisible
+            || launchPending
+            || returnGame is not Guid id)
         {
             return;
         }
@@ -473,9 +587,12 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void UpdateActions()
     {
         var canPlay = !busy && CanPlaySelectedGame();
-        this.FindControl<Button>("PlayButton")!.IsEnabled = canPlay;
+        Control<Button>("PlayButton").IsEnabled = canPlay;
         Control<Button>("DetailsPlayButton").IsEnabled = canPlay;
         Control<Button>("ShowcaseDetailsButton").IsEnabled = !busy && games.SelectedIndex >= 0;
+        var gameMenuButton = Control<Button>("GameMenuButton");
+        gameMenuButton.IsVisible = games.SelectedIndex >= 0;
+        gameMenuButton.IsEnabled = !busy && games.SelectedIndex >= 0;
         Control<Button>("InstalledPresetButton").IsEnabled = !busy;
         Control<Button>("AllPresetButton").IsEnabled = !busy;
         Control<Button>("FavoritesPresetButton").IsEnabled = !busy;
@@ -526,7 +643,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             Resources.MergedDictionaries.Add(showcasePalette);
         }
 
-        SearchControls.IsVisible = false;
+        DismissMenus();
 
         var detailsLayout = Control<ContentControl>("DetailsLayout");
         if (theme.DetailsTemplateKey is { } detailsTemplateKey)
@@ -671,7 +788,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
-        SearchControls.IsVisible = false;
+        DismissMenus();
         UpdateControllerHints();
         await LoadPageAsync(() => model.SetSearchTermAsync(SearchEditor.Text ?? "", lifetime.Token));
         if (!lifetime.IsCancellationRequested)
@@ -682,7 +799,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void OnCancelSearch(object? sender, RoutedEventArgs args)
     {
-        SearchControls.IsVisible = false;
+        DismissMenus();
         UpdateControllerHints();
         Control<Button>("SearchButton").Focus();
     }
@@ -703,7 +820,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private async Task ApplyFilterAsync(LibraryFilterMode next)
     {
-        SearchControls.IsVisible = false;
+        DismissMenus();
         if (next == filter)
         {
             UpdateControllerHints();
@@ -749,6 +866,40 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private StackPanel LibraryActionButtons => Control<StackPanel>("LibraryPluginActions");
 
+    private Border GameMenuPanel => Control<Border>("GameMenuOverlay");
+
+    private StackPanel GameMenuActionButtons => Control<StackPanel>("GameMenuActions");
+
+    private Border ActionSelectionPanel => Control<Border>("ActionSelectionOverlay");
+
+    private StackPanel ActionSelectionActionButtons => Control<StackPanel>("ActionSelectionButtons");
+
+    private void DismissMenus()
+    {
+        var hadMenu = SearchControls.IsVisible
+            || LibraryActionsPanel.IsVisible
+            || GameMenuPanel.IsVisible
+            || ActionSelectionPanel.IsVisible;
+        SearchControls.IsVisible = false;
+        LibraryActionsPanel.IsVisible = false;
+        GameMenuPanel.IsVisible = false;
+        GameMenuActionButtons.Children.Clear();
+        ClearActionSelectionState();
+        if (hadMenu)
+        {
+            UpdateControllerHints();
+        }
+    }
+
+    private void ClearActionSelectionState()
+    {
+        ActionSelectionPanel.IsVisible = false;
+        ActionSelectionActionButtons.Children.Clear();
+        actionSelectionReturnToGameMenu = false;
+        actionSelectionRow = null;
+        actionSelectionGame = null;
+    }
+
     private void SetDetailsVisible(bool visible, LibraryRow? row = null)
     {
         var immersive = visible && HasDedicatedDetails;
@@ -777,7 +928,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
-        SearchControls.IsVisible = false;
+        DismissMenus();
         SetDetailsVisible(false);
         PopulatePluginActions(LibraryActionButtons, PluginCommandPlacement.LibraryToolbar);
         Control<TextBlock>("NoLibraryActionsText").IsVisible = LibraryActionButtons.Children.Count == 0;
@@ -802,6 +953,264 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     }
 
+    private async void OnGameMenu(object? sender, RoutedEventArgs args)
+    {
+        if (busy || GameMenuPanel.IsVisible || ActionSelectionPanel.IsVisible || games.SelectedItem is not LibraryRow row)
+        {
+            return;
+        }
+
+        DismissMenus();
+        SetDetailsVisible(false);
+        StoredGame? stored = null;
+        var loaded = false;
+        await StartOperation(
+            async () =>
+            {
+                stored = await model.GetStoredGameAsync(row.Id, lifetime.Token);
+                loaded = true;
+            },
+            () =>
+            {
+                if (loaded
+                    && !lifetime.IsCancellationRequested
+                    && games.SelectedItem is LibraryRow current
+                    && current.Id == row.Id)
+                {
+                    OpenGameMenu(current, stored?.Value);
+                }
+            });
+    }
+
+    private void OpenGameMenu(LibraryRow row, Game? game)
+    {
+        Control<TextBlock>("GameMenuTitle").Text = row.Name;
+        Control<TextBlock>("GameMenuSubtitle").Text = $"{row.SourceDisplay} · {row.StatusLabel}";
+        var actions = GameMenuActionButtons;
+        actions.Children.Clear();
+
+        void AddMenuButton(string label, string tag, Func<Task> onClick)
+        {
+            var button = new Button { Content = label, Tag = tag };
+            button.Classes.Add("overlay-menu-item");
+            button.Click += async (_, _) =>
+            {
+                if (busy || !GameMenuPanel.IsVisible)
+                {
+                    return;
+                }
+
+                await onClick();
+            };
+            actions.Children.Add(button);
+        }
+
+        void AddSyncMenuButton(string label, string tag, Action onClick) =>
+            AddMenuButton(label, tag, () =>
+            {
+                onClick();
+                return Task.CompletedTask;
+            });
+
+        var canBrowseFileActions = game is not null
+            && sessions is not null
+            && row.CanBrowseFileActions;
+        var fileActions = canBrowseFileActions ? GameLaunchPlanner.FindExecutableFileActions(game!) : [];
+        var playFileActions = fileActions.Where(action => action.IsPlayAction).ToList();
+        var extraFileActions = fileActions.Where(action => !action.IsPlayAction).Take(8).ToList();
+
+        if (CanPlaySelectedGame())
+        {
+            if (!row.HasEmulatorPlayAction && playFileActions.Count > 1)
+            {
+                AddSyncMenuButton("Play…", "game-menu.play-select", () =>
+                    OpenActionSelection(row, game!, playFileActions, returnToGameMenu: true));
+            }
+            else
+            {
+                AddMenuButton("Play", "game-menu.play", async () =>
+                {
+                    CloseGameMenu(restoreFocus: false);
+                    await PlayAsync();
+                });
+            }
+        }
+
+        for (var index = 0; index < extraFileActions.Count; index++)
+        {
+            var action = extraFileActions[index];
+            AddMenuButton(FormatGameActionLabel(action, $"Action {index + 1}"), $"game-menu.action.{index}", async () =>
+            {
+                CloseGameMenu(restoreFocus: false);
+                await PlayFileActionAsync(row, game!, action);
+            });
+        }
+
+        AddSyncMenuButton("Game details", "game-menu.details", () =>
+        {
+            CloseGameMenu(restoreFocus: false);
+            OnDetails(null, new RoutedEventArgs());
+        });
+
+        AddMenuButton(
+            row.Favorite ? "Remove from favorites" : "Add to favorites",
+            "game-menu.favorite",
+            () => ToggleGameFlagAsync(row, favorite: true));
+
+        AddMenuButton(
+            row.Hidden ? "Unhide game" : "Hide game",
+            "game-menu.hidden",
+            () => ToggleGameFlagAsync(row, favorite: false));
+
+        var pluginCommands = model.Plugins.GetCommands(PluginCommandPlacement.GameContext, activateLazy: true, PluginSurface.Fullscreen);
+        foreach (var command in pluginCommands.Where(row.MatchesPluginCommand)
+            .OrderBy(command => command.Label, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(command => command.Id, StringComparer.Ordinal).Take(16))
+        {
+            AddMenuButton(command.Label, command.Id, () => RunPluginCommandAsync(command, row, fromGameMenu: true));
+        }
+
+        GameMenuPanel.IsVisible = true;
+        UpdateControllerHints();
+        if (IsVisible)
+        {
+            UpdateLayout();
+        }
+        (actions.Children.FirstOrDefault() ?? Control<Button>("CloseGameMenuButton")).Focus(NavigationMethod.Directional);
+    }
+
+    private void OnCloseGameMenu(object? sender, RoutedEventArgs args) => CloseGameMenu();
+
+    private void CloseGameMenu(bool restoreFocus = true)
+    {
+        GameMenuPanel.IsVisible = false;
+        GameMenuActionButtons.Children.Clear();
+        UpdateControllerHints();
+        if (restoreFocus && !lifetime.IsCancellationRequested)
+        {
+            games.Focus();
+        }
+    }
+
+    private void OpenActionSelection(LibraryRow row, Game game, IReadOnlyList<GameAction> actions, bool returnToGameMenu)
+    {
+        GameMenuPanel.IsVisible = false;
+        GameMenuActionButtons.Children.Clear();
+        actionSelectionReturnToGameMenu = returnToGameMenu;
+        actionSelectionRow = row;
+        actionSelectionGame = game;
+        Control<TextBlock>("ActionSelectionGameName").Text = row.Name;
+        var container = ActionSelectionActionButtons;
+        container.Children.Clear();
+        for (var index = 0; index < actions.Count; index++)
+        {
+            var action = actions[index];
+            var button = new Button
+            {
+                Content = FormatGameActionLabel(action, $"Play action {index + 1}"),
+                Tag = index,
+            };
+            button.Classes.Add("overlay-menu-item");
+            button.Click += async (_, _) =>
+            {
+                if (busy || !ActionSelectionPanel.IsVisible)
+                {
+                    return;
+                }
+
+                CloseActionSelection(restoreFocus: false, returnToMenu: false);
+                await PlayFileActionAsync(row, game, action);
+            };
+            container.Children.Add(button);
+        }
+
+        ActionSelectionPanel.IsVisible = true;
+        UpdateControllerHints();
+        if (IsVisible)
+        {
+            UpdateLayout();
+        }
+        (container.Children.FirstOrDefault() ?? Control<Button>("CloseActionSelectionButton")).Focus(NavigationMethod.Directional);
+    }
+
+    private void OnCloseActionSelection(object? sender, RoutedEventArgs args) => CloseActionSelection();
+
+    private void CloseActionSelection(bool restoreFocus = true, bool returnToMenu = true)
+    {
+        var reopenMenu = returnToMenu && actionSelectionReturnToGameMenu;
+        var menuRow = actionSelectionRow;
+        var menuGame = actionSelectionGame;
+        ClearActionSelectionState();
+        if (reopenMenu && menuRow is not null)
+        {
+            OpenGameMenu(menuRow, menuGame);
+            return;
+        }
+
+        UpdateControllerHints();
+        if (restoreFocus && !lifetime.IsCancellationRequested)
+        {
+            if (DetailsScroller.IsVisible)
+            {
+                FocusDetailsEntry();
+            }
+            else
+            {
+                games.Focus();
+            }
+        }
+    }
+
+    private async Task ToggleGameFlagAsync(LibraryRow row, bool favorite)
+    {
+        if (busy || !GameMenuPanel.IsVisible)
+        {
+            return;
+        }
+
+        CloseGameMenu(restoreFocus: false);
+        await StartOperation(async () =>
+        {
+            var result = favorite
+                ? await model.ToggleFavoriteAsync(row.Id, lifetime.Token)
+                : await model.ToggleHiddenAsync(row.Id, lifetime.Token);
+            if (lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!result.Found)
+            {
+                SetStatus($"Could not update {row.Name}.");
+                return;
+            }
+
+            PluginLibraryChanged = true;
+            ShowPage(row.Id);
+            UpdateShowcase();
+            SetStatus(favorite
+                ? result.NewValue ? $"Added {row.Name} to favorites." : $"Removed {row.Name} from favorites."
+                : result.NewValue ? $"Hid {row.Name}." : $"Unhid {row.Name}.");
+        }, () =>
+        {
+            if (!lifetime.IsCancellationRequested)
+            {
+                games.Focus();
+            }
+        });
+    }
+
+    private static string FormatGameActionLabel(GameAction action, string fallback)
+    {
+        if (!string.IsNullOrWhiteSpace(action.Name))
+        {
+            return action.Name.Trim();
+        }
+
+        var fileName = Path.GetFileName(action.Path?.Trim() ?? string.Empty);
+        return string.IsNullOrWhiteSpace(fileName) ? fallback : fileName;
+    }
+
     private async void OnDetails(object? sender, RoutedEventArgs args)
     {
         if (DetailsScroller.IsVisible)
@@ -816,7 +1225,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         DetailsScroller.Offset = default;
-        SearchControls.IsVisible = false;
+        DismissMenus();
         Control<TextBlock>("DetailsText").Text = row.Name;
         Control<TextBlock>("DetailsStatusText").Text = string.Empty;
         Control<TextBlock>("DetailsDescription").IsVisible = false;
@@ -885,14 +1294,18 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     }
 
-    private async Task RunPluginCommandAsync(PluginCommandDescriptor command, LibraryRow? game)
+    private async Task RunPluginCommandAsync(PluginCommandDescriptor command, LibraryRow? game, bool fromGameMenu = false)
     {
-        if (game is null ? !LibraryActionsPanel.IsVisible : !IsShowingDetails(game.Id))
+        if (game is null
+            ? !LibraryActionsPanel.IsVisible
+            : fromGameMenu
+                ? !GameMenuPanel.IsVisible
+                : !IsShowingDetails(game.Id))
         {
             return;
         }
 
-        var restoreFocus = game is null
+        var restoreFocus = game is null || fromGameMenu
             ? null
             : Control<WrapPanel>("DetailsPluginActions").Children.OfType<Button>()
                 .FirstOrDefault(button => Equals(button.Tag, command.Id));
@@ -901,6 +1314,10 @@ public sealed partial class FullscreenLibraryWindow : Window
             if (game is null)
             {
                 CloseLibraryActions();
+            }
+            else if (fromGameMenu)
+            {
+                CloseGameMenu(restoreFocus: false);
             }
 
             SetStatus($"Running {command.Label}…");
@@ -916,8 +1333,9 @@ public sealed partial class FullscreenLibraryWindow : Window
                 await model.ReloadCurrentPageAsync(lifetime.Token);
                 lifetime.Token.ThrowIfCancellationRequested();
                 var selectedId = (games.SelectedItem as LibraryRow)?.Id;
-                var wasShowingDetails = game is not null && IsShowingDetails(game.Id);
+                var wasShowingDetails = !fromGameMenu && game is not null && IsShowingDetails(game.Id);
                 ShowPage(selectedId);
+                UpdateShowcase();
                 if (wasShowingDetails && games.SelectedItem is LibraryRow current && current.Id == game?.Id)
                 {
                     SetDetailsVisible(true, current);
@@ -928,18 +1346,27 @@ public sealed partial class FullscreenLibraryWindow : Window
                             .FirstOrDefault(button => Equals(button.Tag, command.Id))
                         : null;
                 }
-                else if (game is null || wasShowingDetails)
+                else if (game is null || fromGameMenu || wasShowingDetails)
                 {
                     restoreFocus = null;
                     games.Focus();
                 }
             }
-            else if (result.RefreshSlots && game is not null && IsShowingDetails(game.Id))
+            else if (result.RefreshSlots && !fromGameMenu && game is not null && IsShowingDetails(game.Id))
             {
                 await LoadPluginSlotsAsync(game);
             }
         }, () =>
         {
+            if (fromGameMenu)
+            {
+                if (!lifetime.IsCancellationRequested)
+                {
+                    games.Focus();
+                }
+                return;
+            }
+
             if (game is null || !IsShowingDetails(game.Id))
             {
                 return;
@@ -1034,7 +1461,15 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void Back()
     {
-        if (LibraryActionsPanel.IsVisible)
+        if (ActionSelectionPanel.IsVisible)
+        {
+            CloseActionSelection();
+        }
+        else if (GameMenuPanel.IsVisible)
+        {
+            CloseGameMenu();
+        }
+        else if (LibraryActionsPanel.IsVisible)
         {
             CloseLibraryActions();
         }
@@ -1084,9 +1519,11 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
 
             status.Text = input.ConnectedCount > 0
-                ? DetailsScroller.IsVisible
-                    ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
-                    : "D-pad Navigate · A Select · B Back · LB/RB Jump"
+                ? ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
+                    ? "D-pad Navigate · A Select · B Back"
+                    : DetailsScroller.IsVisible
+                        ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
+                        : "D-pad Navigate · A Select · B Back · LB/RB Jump"
                 : "Connect a controller.";
         };
         controllerTimer.Start();
@@ -1112,13 +1549,17 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void UpdateControllerHints()
     {
-        Control<TextBlock>("ControllerHintText").Text = LibraryActionsPanel.IsVisible
-            ? "D-Pad / Tab: Choose action · A / Enter: Run · B / Esc: Back"
-            : SearchControls.IsVisible
-                ? "D-Pad: Type · A / Enter: Apply · B / Esc: Cancel"
-                : DetailsScroller.IsVisible
-                    ? "Left / Right: Choose action · Up / Down: Scroll · A / Enter: Select · B / Esc: Back"
-                    : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · B / Esc: Exit";
+        Control<TextBlock>("ControllerHintText").Text = ActionSelectionPanel.IsVisible
+            ? "D-Pad / Tab: Choose play action · A / Enter: Launch · B / Esc: Back"
+            : GameMenuPanel.IsVisible
+                ? "D-Pad / Tab: Choose option · A / Enter: Select · B / Esc: Close"
+                : LibraryActionsPanel.IsVisible
+                    ? "D-Pad / Tab: Choose action · A / Enter: Run · B / Esc: Back"
+                    : SearchControls.IsVisible
+                        ? "D-Pad: Type · A / Enter: Apply · B / Esc: Cancel"
+                        : DetailsScroller.IsVisible
+                            ? "Left / Right: Choose action · Up / Down: Scroll · A / Enter: Select · B / Esc: Back"
+                            : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · M: Game menu · B / Esc: Exit";
     }
 
     private void StopController()
@@ -1142,9 +1583,21 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         var focused = FocusManager?.GetFocusedElement();
+        if (ActionSelectionPanel.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused, ActionSelectionActionButtons, Control<Button>("CloseActionSelectionButton"));
+            return;
+        }
+
+        if (GameMenuPanel.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused, GameMenuActionButtons, Control<Button>("CloseGameMenuButton"));
+            return;
+        }
+
         if (LibraryActionsPanel.IsVisible)
         {
-            NavigateLibraryActions(button, focused);
+            NavigateOverlayMenu(button, focused, LibraryActionButtons, Control<Button>("CloseLibraryActionsButton"));
             return;
         }
 
@@ -1173,6 +1626,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         else if (!inGrid || !MoveInGrid(button))
         {
             var detailsCta = Control<Button>("ShowcaseDetailsButton");
+            var gameMenuCta = Control<Button>("GameMenuButton");
             Control[] order = theme.HasShowcaseChrome
                 ? [
                     Control<Button>("InstalledPresetButton"),
@@ -1187,6 +1641,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                     games,
                     Control<Button>("PlayButton"),
                     .. (detailsCta.IsVisible ? [detailsCta] : Array.Empty<Control>()),
+                    .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
                 ]
                 : [
                     Control<Button>("ThemeButton"),
@@ -1197,6 +1652,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                     Control<Button>("ExitButton"),
                     games,
                     Control<Button>("PlayButton"),
+                    .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
                 ];
             if (!inGrid || button is GamepadButton.Up or GamepadButton.Down)
             {
@@ -1205,9 +1661,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     }
 
-    private void NavigateLibraryActions(GamepadButton button, IInputElement? focused)
+    private void NavigateOverlayMenu(GamepadButton button, IInputElement? focused, StackPanel items, Button closeButton)
     {
-        Control[] order = [.. LibraryActionButtons.Children, Control<Button>("CloseLibraryActionsButton")];
+        Control[] order = [.. items.Children, closeButton];
         if (button == GamepadButton.Accept && focused is Button action && order.Contains(action))
         {
             ClickControllerButton(action);

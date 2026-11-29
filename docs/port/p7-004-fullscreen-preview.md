@@ -66,13 +66,24 @@ independently of the desktop theme.
 
 This layout is based on [David Griggs' PS5ish 5.0.3](https://github.com/davidkgriggs/PS5ish/tree/c0659d82058f22b98d4df0545a38904c8a2530fa)
 (`source/Views/Main.xaml`, `source/DerivedStyles/ListGameItemTemplate.xaml`,
-[`source/Views/GameDetails.xaml`](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/source/Views/GameDetails.xaml))
-and v10's `legacy/source/Playnite.FullscreenApp/Themes/Fullscreen/Default/Views/GameDetails.xaml`.
+[`source/Views/GameDetails.xaml`](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/source/Views/GameDetails.xaml),
+[`source/Views/GameMenu.xaml`](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/source/Views/GameMenu.xaml),
+[`source/Views/ActionSelection.xaml`](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/source/Views/ActionSelection.xaml))
+and v10's `legacy/source/Playnite.FullscreenApp/Themes/Fullscreen/Default/Views/GameDetails.xaml`
+and `legacy/source/Playnite.FullscreenApp/ViewModels/GameMenuViewModel.cs`.
 It uses the repository's Avalonia controls, fonts, and library artwork. The
 upstream [MIT license](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/LICENSE)
 covers its source; this slice does not include upstream images, fonts, or audio.
-Additional navigation menus, dedicated filter/sort/game-menu drawers, video/ambient
-audio, and extra metadata/trophy integrations have not been ported.
+
+Press **Game menu** (or **M** / **Menu** on a selected game in either **Grid** or
+**PS5ish**) to open the centered Game Options sheet offering **Play** (or **Play…**
+and any custom non-play file actions), **Game details**, **Add/Remove from
+favorites**, **Hide/Unhide game**, and source-matched game plugin commands.
+When a game defines multiple executable play actions, choosing **Play** or **Play…**
+opens the Action Selection sheet so you can pick the action to run; **B** or
+**Escape** returns cleanly to Game Menu or the game list. Additional filter/sort
+drawers, video/ambient audio, and extra metadata/trophy integrations have not been
+ported.
 
 ### Adding another native fullscreen theme
 

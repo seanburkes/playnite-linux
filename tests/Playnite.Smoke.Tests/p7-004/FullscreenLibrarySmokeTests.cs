@@ -14,6 +14,7 @@ using Playnite.Desktop.Fullscreen;
 using Playnite.Desktop.Integration;
 using Playnite.Desktop.Plugins;
 using Playnite.Desktop.Shell;
+using Playnite.Platform.DesktopIntegration;
 using Playnite.Platform.Linux;
 using Playnite.Platform.Sessions;
 using Playnite.Steam;
@@ -1585,6 +1586,443 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Fact]
+    public async Task Ps5ish_game_menu_supports_favorite_hide_details_and_plugin_commands()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-ps5ish-game-menu-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var steamGame = new Game(Guid.NewGuid(), "220", "Half-Life 2")
+            {
+                PluginId = StoreCatalog.SteamPluginId,
+                IsInstalled = true,
+                Favorite = false,
+                Hidden = false,
+            };
+            var localGame = new Game(Guid.NewGuid(), "local-alpha", "Local Alpha")
+            {
+                IsInstalled = true,
+                Favorite = false,
+                Hidden = false,
+            };
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(steamGame));
+                await session.Games.AddAsync(new StoredGame(localGame));
+                return true;
+            }, token);
+
+            var handler = new ProtonDbHandler();
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
+            Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
+            host.SettingsStore.Set(ProtonDbPlugin.PluginId, ProtonDbPlugin.OnlineLookupSettingKey, "true");
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    await fullscreen.BackdropTask;
+
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var playButton = fullscreen.FindControl<Button>("PlayButton")!;
+                    var showcaseDetails = fullscreen.FindControl<Button>("ShowcaseDetailsButton")!;
+                    var gameMenuButton = fullscreen.FindControl<Button>("GameMenuButton")!;
+                    var gameMenuOverlay = fullscreen.FindControl<Border>("GameMenuOverlay")!;
+                    var gameMenuTitle = fullscreen.FindControl<TextBlock>("GameMenuTitle")!;
+                    var gameMenuSubtitle = fullscreen.FindControl<TextBlock>("GameMenuSubtitle")!;
+                    var gameMenuActions = fullscreen.FindControl<StackPanel>("GameMenuActions")!;
+                    var closeGameMenu = fullscreen.FindControl<Button>("CloseGameMenuButton")!;
+                    var statusText = fullscreen.FindControl<TextBlock>("StatusText")!;
+                    var hintText = fullscreen.FindControl<TextBlock>("ControllerHintText")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var installedPreset = fullscreen.FindControl<Button>("InstalledPresetButton")!;
+                    var favoritesPreset = fullscreen.FindControl<Button>("FavoritesPresetButton")!;
+                    var filterButton = fullscreen.FindControl<Button>("FilterButton")!;
+                    var themeButton = fullscreen.FindControl<Button>("ThemeButton")!;
+
+                    Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.True(gameMenuButton.IsVisible);
+                    Assert.True(gameMenuButton.IsEnabled);
+
+                    // Controller reaches GameMenuButton after ShowcaseDetailsButton and opens Game Menu.
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(playButton, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(showcaseDetails, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(gameMenuButton, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.True(gameMenuOverlay.IsVisible);
+                    Assert.Equal("Half-Life 2", gameMenuTitle.Text);
+                    Assert.Contains("Steam", gameMenuSubtitle.Text);
+                    Assert.Contains("Installed", gameMenuSubtitle.Text);
+                    Assert.Contains("Choose option", hintText.Text);
+                    Assert.Equal(
+                        ["Play", "Game details", "Add to favorites", "Hide game", "Refresh ProtonDB Rating"],
+                        gameMenuActions.Children.OfType<Button>().Select(b => Assert.IsType<string>(b.Content)));
+                    Assert.Same(gameMenuActions.Children[0], fullscreen.FocusManager.GetFocusedElement());
+
+                    // Back dismisses Game Menu and restores controller hints and focus to GameList.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.Contains("Browse", hintText.Text);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Keyboard M opens Game Menu; Escape closes it cleanly.
+                    fullscreen.KeyPress(Key.M, RawInputModifiers.None, PhysicalKey.M, "m");
+                    await fullscreen.OperationTask;
+                    Assert.True(gameMenuOverlay.IsVisible);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Add to favorites via controller D-pad persists to SQLite, marks desktop dirty, and filters under Favorites.
+                    Click(gameMenuButton);
+                    await fullscreen.OperationTask;
+                    fullscreen.HandleController(GamepadButton.Down);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Equal("Add to favorites", Assert.IsType<Button>(fullscreen.FocusManager.GetFocusedElement()).Content);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.True(fullscreen.PluginLibraryChanged);
+                    Assert.Equal("Added Half-Life 2 to favorites.", statusText.Text);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    var storedHl2 = (await database.ReadAsync(db => db.Games.GetAsync(steamGame.Id), token))!.Value;
+                    Assert.True(storedHl2.Favorite);
+
+                    Click(favoritesPreset);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Id);
+
+                    Click(gameMenuButton);
+                    await fullscreen.OperationTask;
+                    var unfavoriteBtn = Assert.Single(gameMenuActions.Children.OfType<Button>(), b => Equals(b.Tag, "game-menu.favorite"));
+                    Assert.Equal("Remove from favorites", unfavoriteBtn.Content);
+                    Click(unfavoriteBtn);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Removed Half-Life 2 from favorites.", statusText.Text);
+                    Assert.Empty(games.Items);
+                    storedHl2 = (await database.ReadAsync(db => db.Games.GetAsync(steamGame.Id), token))!.Value;
+                    Assert.False(storedHl2.Favorite);
+
+                    // Hiding Local Alpha removes it from Installed, surfaces it under Hidden, and unhiding restores it.
+                    Click(installedPreset);
+                    await fullscreen.OperationTask;
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Equal(localGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+
+                    Click(gameMenuButton);
+                    await fullscreen.OperationTask;
+                    var hideBtn = Assert.Single(gameMenuActions.Children.OfType<Button>(), b => Equals(b.Tag, "game-menu.hidden"));
+                    Assert.Equal("Hide game", hideBtn.Content);
+                    Click(hideBtn);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Hid Local Alpha.", statusText.Text);
+                    Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Id);
+                    var storedLocal = (await database.ReadAsync(db => db.Games.GetAsync(localGame.Id), token))!.Value;
+                    Assert.True(storedLocal.Hidden);
+
+                    for (var step = 0; step < 3; step++)
+                    {
+                        Click(filterButton);
+                        await fullscreen.OperationTask;
+                    }
+                    Assert.Equal("Filter: Hidden", filterButton.Content);
+                    Assert.Equal(localGame.Id, Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Id);
+
+                    Click(gameMenuButton);
+                    await fullscreen.OperationTask;
+                    var unhideBtn = Assert.Single(gameMenuActions.Children.OfType<Button>(), b => Equals(b.Tag, "game-menu.hidden"));
+                    Assert.Equal("Unhide game", unhideBtn.Content);
+                    Click(unhideBtn);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Unhid Local Alpha.", statusText.Text);
+                    Assert.Empty(games.Items);
+                    storedLocal = (await database.ReadAsync(db => db.Games.GetAsync(localGame.Id), token))!.Value;
+                    Assert.False(storedLocal.Hidden);
+
+                    for (var step = 0; step < 2; step++)
+                    {
+                        Click(filterButton);
+                        await fullscreen.OperationTask;
+                    }
+                    Assert.Equal("Filter: Installed", filterButton.Content);
+                    Assert.Equal(2, games.ItemCount);
+                    Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+
+                    // Run game-scoped plugin command directly from Game Menu without opening Game Details.
+                    Click(gameMenuButton);
+                    await fullscreen.OperationTask;
+                    var refreshBtn = Assert.Single(gameMenuActions.Children.OfType<Button>(), b => Equals(b.Content, "Refresh ProtonDB Rating"));
+                    Click(refreshBtn);
+                    await fullscreen.OperationTask;
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.Equal("ProtonDB rating refreshed: Gold.", statusText.Text);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Open dedicated Game Details from Game Menu.
+                    Click(gameMenuButton);
+                    await fullscreen.OperationTask;
+                    var detailsBtn = Assert.Single(gameMenuActions.Children.OfType<Button>(), b => Equals(b.Tag, "game-menu.details"));
+                    Click(detailsBtn);
+                    await fullscreen.OperationTask;
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.True(details.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+
+                    // Grid theme also exposes GameMenuButton and closes via CloseGameMenuButton.
+                    Click(themeButton);
+                    Assert.Equal("Theme: Grid", themeButton.Content);
+                    Assert.True(gameMenuButton.IsVisible);
+                    Click(gameMenuButton);
+                    await fullscreen.OperationTask;
+                    Assert.True(gameMenuOverlay.IsVisible);
+                    Click(closeGameMenu);
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Fullscreen_action_selection_picks_among_multiple_play_actions_and_runs_custom_actions()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-action-selection-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var multiActionGame = new Game(Guid.NewGuid(), "multi-action", "Multi Action Game")
+            {
+                IsInstalled = true,
+                GameActions =
+                [
+                    new GameAction
+                    {
+                        Name = "Standard",
+                        Type = GameActionType.File,
+                        IsPlayAction = true,
+                        Path = "/usr/bin/sleep",
+                        Arguments = "1 --standard",
+                    },
+                    new GameAction
+                    {
+                        Name = "Vulkan",
+                        Type = GameActionType.File,
+                        IsPlayAction = true,
+                        Path = "/usr/bin/sleep",
+                        Arguments = "1 --vulkan",
+                    },
+                    new GameAction
+                    {
+                        Name = "Configure",
+                        Type = GameActionType.File,
+                        IsPlayAction = false,
+                        Path = "/usr/bin/sleep",
+                        Arguments = "1 --configure",
+                    },
+                    new GameAction
+                    {
+                        Name = "Homepage",
+                        Type = GameActionType.URL,
+                        IsPlayAction = false,
+                        Path = "https://example.com",
+                    },
+                ],
+            };
+            Assert.Equal(["Standard", "Vulkan", "Configure"], GameLaunchPlanner.FindExecutableFileActions(multiActionGame).Select(a => a.Name));
+
+            var lunaCloudGame = new Game(Guid.NewGuid(), "luna-cloud", "Cloud Game")
+            {
+                PluginId = StoreCatalog.LunaPluginId,
+                IsInstalled = false,
+                GameActions =
+                [
+                    new GameAction
+                    {
+                        Name = "Bogus Local",
+                        Type = GameActionType.File,
+                        IsPlayAction = true,
+                        Path = "/usr/bin/sleep",
+                        Arguments = "1",
+                    },
+                ],
+            };
+            var cloudPlan = GameLaunchPlanner.TryBuildFileActionRequest(lunaCloudGame, lunaCloudGame.GameActions[0]);
+            Assert.Null(cloudPlan.Request);
+            Assert.Contains("cloud streaming", cloudPlan.Error, StringComparison.OrdinalIgnoreCase);
+
+            var shellPlan = GameLaunchPlanner.TryBuildFileActionRequest(
+                multiActionGame,
+                new GameAction { Name = "Shell", Type = GameActionType.File, Path = "/bin/sh", Arguments = "-c true" });
+            Assert.Null(shellPlan.Request);
+
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(multiActionGame));
+                return true;
+            }, token);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            var sessionRig = new CapturingActionSessionRig(new ProcessIdentity(99001, 100001, 99001));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var sleepInhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    sessionRig,
+                    sessionRig,
+                    sessionDelay: null,
+                    TimeProvider.System,
+                    sleepInhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false),
+                    new SteamPlayRequest(new Opener()),
+                    sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var playButton = fullscreen.FindControl<Button>("PlayButton")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var detailsPlay = fullscreen.FindControl<Button>("DetailsPlayButton")!;
+                    var gameMenuButton = fullscreen.FindControl<Button>("GameMenuButton")!;
+                    var gameMenuOverlay = fullscreen.FindControl<Border>("GameMenuOverlay")!;
+                    var gameMenuActions = fullscreen.FindControl<StackPanel>("GameMenuActions")!;
+                    var actionOverlay = fullscreen.FindControl<Border>("ActionSelectionOverlay")!;
+                    var actionTitle = fullscreen.FindControl<TextBlock>("ActionSelectionGameName")!;
+                    var actionButtons = fullscreen.FindControl<StackPanel>("ActionSelectionButtons")!;
+                    var hintText = fullscreen.FindControl<TextBlock>("ControllerHintText")!;
+
+                    // Game Menu shows Play… (multi-play) and custom non-play File action Configure (URL omitted).
+                    Click(gameMenuButton);
+                    await fullscreen.OperationTask;
+                    Assert.True(gameMenuOverlay.IsVisible);
+                    Assert.Equal(
+                        ["Play…", "Configure", "Game details", "Add to favorites", "Hide game"],
+                        gameMenuActions.Children.OfType<Button>().Select(b => Assert.IsType<string>(b.Content)));
+
+                    // Play… opens ActionSelectionOverlay; Back returns to GameMenuOverlay.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.True(actionOverlay.IsVisible);
+                    Assert.Equal("Multi Action Game", actionTitle.Text);
+                    Assert.Contains("Choose play action", hintText.Text);
+                    Assert.Equal(["Standard", "Vulkan"], actionButtons.Children.OfType<Button>().Select(b => Assert.IsType<string>(b.Content)));
+                    Assert.Same(actionButtons.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(actionOverlay.IsVisible);
+                    Assert.True(gameMenuOverlay.IsVisible);
+                    Assert.Same(gameMenuActions.Children[0], fullscreen.FocusManager.GetFocusedElement());
+
+                    // Reopen Play…, choose Vulkan via D-pad Down + Accept, and verify Vulkan specifically launched.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.True(actionOverlay.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(actionButtons.Children[1], fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.False(actionOverlay.IsVisible);
+                    Assert.Single(sessionRig.Launched);
+                    Assert.Equal(["1", "--vulkan"], sessionRig.Launched[0].Arguments);
+                    Assert.Equal(1UL, Assert.IsType<LibraryRow>(games.SelectedItem).PlayCount);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Direct Play on a multi-action game opens ActionSelectionOverlay directly; Back returns straight to GameList.
+                    Click(playButton);
+                    await fullscreen.OperationTask;
+                    Assert.True(actionOverlay.IsVisible);
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(actionOverlay.IsVisible);
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Play from dedicated Game Details opens ActionSelectionOverlay; Back restores Details focus without losing immersive mode.
+                    Click(fullscreen.FindControl<Button>("ShowcaseDetailsButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.True(details.IsVisible);
+                    Assert.Same(detailsPlay, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.True(actionOverlay.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(actionOverlay.IsVisible);
+                    Assert.True(details.IsVisible);
+                    Assert.Same(detailsPlay, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+
+                    // M opens Game Menu even when PlayButton (rather than GameList) is focused; run Configure custom action.
+                    playButton.Focus();
+                    fullscreen.KeyPress(Key.M, RawInputModifiers.None, PhysicalKey.M, "m");
+                    await fullscreen.OperationTask;
+                    Assert.True(gameMenuOverlay.IsVisible);
+                    var configureBtn = Assert.Single(gameMenuActions.Children.OfType<Button>(), b => Equals(b.Content, "Configure"));
+                    Click(configureBtn);
+                    await fullscreen.OperationTask;
+
+                    Assert.False(gameMenuOverlay.IsVisible);
+                    Assert.Equal(2, sessionRig.Launched.Count);
+                    Assert.Equal(["1", "--configure"], sessionRig.Launched[1].Arguments);
+                    Assert.Equal(2UL, Assert.IsType<LibraryRow>(games.SelectedItem).PlayCount);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static Task DispatchAsync(HeadlessUnitTestSession session, Func<Task> action, CancellationToken token) =>
         session.Dispatch(async () =>
         {
@@ -1691,6 +2129,59 @@ public sealed class FullscreenLibrarySmokeTests
                 ? """{"tier":"gold","confidence":"strong","total":12}"""
                 : """{"tier":"platinum","confidence":"strong","total":13}""";
             return new HttpResponseMessage { Content = new StringContent(body) };
+        }
+    }
+
+    private sealed class CapturingActionSessionRig(ProcessIdentity identity) : IProcessLauncher, IProcessObserver
+    {
+        private int snapshotStep;
+
+        public List<LaunchRequest> Launched { get; } = [];
+
+        public Task<IGameProcess> StartAsync(LaunchRequest request, CancellationToken cancellationToken)
+        {
+            Launched.Add(request);
+            Interlocked.Exchange(ref snapshotStep, 0);
+            return Task.FromResult<IGameProcess>(new FakeGameProcess(identity, DateTimeOffset.UtcNow));
+        }
+
+        public Task<bool> IsRunningAsync(IGameProcess process, CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public Task StopAsync(IGameProcess process, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(
+            IGameProcess process, IReadOnlyCollection<ProcessIdentity> trackedProcesses, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        public Task<ProcessSnapshot> SnapshotAsync(CancellationToken cancellationToken)
+        {
+            var step = Interlocked.Increment(ref snapshotStep);
+            return Task.FromResult(step == 1
+                ? new ProcessSnapshot([new ProcessEntry(identity, 1, true)], IsComplete: true)
+                : new ProcessSnapshot([], IsComplete: true));
+        }
+
+        private sealed class FakeGameProcess(ProcessIdentity identity, DateTimeOffset startedAt) : IGameProcess
+        {
+            public ProcessIdentity Identity { get; } = identity;
+            public DateTimeOffset StartedAt { get; } = startedAt;
+        }
+    }
+
+    private sealed class NoopSleepInhibition : ISleepInhibitionService
+    {
+        public Task<SleepInhibitionLease> InhibitAsync(SleepInhibitionRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(SleepInhibitionLease.Held(
+                DesktopCapability.Available(DesktopFacility.SleepInhibition, "noop-inhibit", "test lease"),
+                new FakeHandle()));
+
+        private sealed class FakeHandle : ISleepInhibitorHandle
+        {
+            public string Mechanism => "noop-inhibit";
+            public bool IsHeld => false;
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
 }
