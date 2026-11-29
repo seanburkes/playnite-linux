@@ -101,17 +101,22 @@ public sealed class FullscreenLibrarySmokeTests
         {
             var path = Path.Combine(directory.FullName, "library.sqlite");
             var database = await LibraryDatabase.OpenAsync(path, token);
-            var steamGame = new Game(Guid.NewGuid(), "220", "Half-Life 2") { PluginId = StoreCatalog.SteamPluginId };
+            var steamGame = new Game(Guid.NewGuid(), "220", "Half-Life 2")
+            {
+                PluginId = StoreCatalog.SteamPluginId,
+                IsInstalled = true,
+            };
             await database.WriteAsync(async session =>
             {
                 await session.Games.AddAsync(new StoredGame(steamGame));
-                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "local", "Local game")));
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "local", "Local game") { IsInstalled = true }));
                 return true;
             }, token);
 
             var handler = new ProtonDbHandler();
             using var client = new HttpClient(handler);
             using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
             Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
             host.SettingsStore.Set(ProtonDbPlugin.PluginId, ProtonDbPlugin.OnlineLookupSettingKey, "true");
             var desktopOnlyActivations = 0;
@@ -126,7 +131,7 @@ public sealed class FullscreenLibrarySmokeTests
                 });
 
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 var opener = new Opener();
                 var owner = new Window { Width = 1280, Height = 720 };
@@ -256,7 +261,7 @@ public sealed class FullscreenLibrarySmokeTests
             }, token);
 
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 var opener = new Opener();
                 var model = new LibraryViewModel(path);
@@ -277,6 +282,12 @@ public sealed class FullscreenLibrarySmokeTests
                     await fullscreen.OperationTask;
                     Assert.Equal(WindowState.FullScreen, fullscreen.WindowState);
                     var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var filter = fullscreen.FindControl<Button>("FilterButton")!;
+                    Assert.Equal("Filter: Installed", filter.Content);
+                    Assert.Equal(["Game 04", "Game 08"], games.Items.Cast<LibraryRow>().Select(row => row.Name));
+                    Click(filter);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Filter: All", filter.Content);
                     var play = fullscreen.FindControl<Button>("PlayButton")!;
                     Assert.Equal(0, games.SelectedIndex);
                     Assert.False(play.IsEnabled);
@@ -334,9 +345,18 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
 
+                    // Cycle from All through Uninstalled -> Hidden -> Favorite -> Installed via controller on FilterButton.
                     fullscreen.HandleController(GamepadButton.Right);
-                    fullscreen.HandleController(GamepadButton.Accept);
-                    await fullscreen.OperationTask;
+                    for (var step = 0; step < 4; step++)
+                    {
+                        if (step > 0)
+                        {
+                            filter.Focus();
+                        }
+                        fullscreen.HandleController(GamepadButton.Accept);
+                        await fullscreen.OperationTask;
+                    }
+                    Assert.Equal("Filter: Installed", filter.Content);
                     Assert.Equal(["Game 04", "Game 08"], games.Items.Cast<LibraryRow>().Select(row => row.Name));
                     fullscreen.FindControl<Button>("DetailsButton")!.Focus();
                     fullscreen.HandleController(GamepadButton.Accept);
@@ -390,7 +410,7 @@ public sealed class FullscreenLibrarySmokeTests
         {
             var path = Path.Combine(directory.FullName, "library.sqlite");
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 var opener = new Opener();
                 var browserRequests = new List<LaunchRequest>();
@@ -460,9 +480,16 @@ public sealed class FullscreenLibrarySmokeTests
                     try
                     {
                         await fullscreen.OperationTask;
+                        var games = fullscreen.FindControl<ListBox>("GameList")!;
+                        var filter = fullscreen.FindControl<Button>("FilterButton")!;
+                        Assert.Equal("Filter: Installed", filter.Content);
+                        Assert.Empty(games.Items);
+                        Click(filter);
+                        await fullscreen.OperationTask;
+                        Assert.Equal("Filter: All", filter.Content);
                         fullscreen.HandleController(GamepadButton.Accept);
                         await fullscreen.OperationTask;
-                        var returned = Assert.IsType<LibraryRow>(fullscreen.FindControl<ListBox>("GameList")!.SelectedItem);
+                        var returned = Assert.IsType<LibraryRow>(games.SelectedItem);
                         Assert.Equal(selected.Id, returned.Id);
                         Assert.Equal("Fortnite Festival", returned.Name);
                         Assert.Equal(2, browserRequests.Count);
@@ -553,12 +580,12 @@ public sealed class FullscreenLibrarySmokeTests
         {
             var path = Path.Combine(directory.FullName, "library.sqlite");
             var database = await LibraryDatabase.OpenAsync(path, token);
-            var removed = new Game(Guid.NewGuid(), "remove", "A Remove");
-            var kept = new Game(Guid.NewGuid(), "keep", "C Keep");
+            var removed = new Game(Guid.NewGuid(), "remove", "A Remove") { IsInstalled = true };
+            var kept = new Game(Guid.NewGuid(), "keep", "C Keep") { IsInstalled = true };
             await database.WriteAsync(async session =>
             {
                 await session.Games.AddAsync(new StoredGame(removed));
-                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "other", "B Other")));
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "other", "B Other") { IsInstalled = true }));
                 await session.Games.AddAsync(new StoredGame(kept));
                 return true;
             }, token);
@@ -566,7 +593,7 @@ public sealed class FullscreenLibrarySmokeTests
             using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
             Assert.True(host.RegisterBuiltIn(new RemoveGamePlugin(database)));
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 var model = new LibraryViewModel(path, host, ownsPlugins: false);
                 var desktop = new LibraryGridView(new SteamPlayRequest(new Opener()), fullscreenPreview: true);
@@ -651,7 +678,7 @@ public sealed class FullscreenLibrarySmokeTests
             host.SettingsStore.Set(SteamPlugin.PluginId, "steamRootOverride", steam);
 
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 var owner = new Window { Width = 1280, Height = 720 };
                 var fullscreen = new FullscreenLibraryWindow(
@@ -663,8 +690,6 @@ public sealed class FullscreenLibrarySmokeTests
                     await fullscreen.OperationTask;
                     var games = fullscreen.FindControl<ListBox>("GameList")!;
                     var filter = fullscreen.FindControl<Button>("FilterButton")!;
-                    Click(filter);
-                    await fullscreen.OperationTask;
                     Assert.Equal("Filter: Installed", filter.Content);
                     Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Id);
 
@@ -744,15 +769,15 @@ public sealed class FullscreenLibrarySmokeTests
             {
                 for (var index = 0; index < 12; index++)
                 {
-                    await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), $"other-{index}", $"0 Game {index:D2}")));
+                    await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), $"other-{index}", $"0 Game {index:D2}") { IsInstalled = true }));
                 }
-                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "local", "A No artwork")));
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "local", "A No artwork") { IsInstalled = true }));
                 await session.Games.AddAsync(new StoredGame(featured));
                 return true;
             }, token);
 
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 var opener = new Opener();
                 var owner = new Window { Width = 1280, Height = 720 };
@@ -879,7 +904,7 @@ public sealed class FullscreenLibrarySmokeTests
                 CoverImage = "cover.png",
                 BackgroundImage = "hero.png",
             };
-            var localGame = new Game(Guid.NewGuid(), "local", "Unplayable Local");
+            var localGame = new Game(Guid.NewGuid(), "local", "Unplayable Local") { IsInstalled = true };
             await database.WriteAsync(async session =>
             {
                 await session.Games.AddAsync(new StoredGame(steamGame));
@@ -890,12 +915,13 @@ public sealed class FullscreenLibrarySmokeTests
             var handler = new ProtonDbHandler();
             using var client = new HttpClient(handler);
             using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
             Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
             host.SettingsStore.Set(ProtonDbPlugin.PluginId, ProtonDbPlugin.OnlineLookupSettingKey, "true");
             Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
 
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 var opener = new Opener();
                 var owner = new Window { Width = 1280, Height = 720 };
@@ -979,9 +1005,11 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("ProtonDB: Platinum", Assert.IsType<TextBlock>(Assert.IsType<Button>(Assert.Single(badges.Children)).Content).Text);
                     Assert.Same(refresh, fullscreen.FocusManager.GetFocusedElement());
 
-                    // Navigate past badge link to DetailsBackButton and activate to return to the carousel.
+                    // Navigate past badge and section links to DetailsBackButton and activate to return to the carousel.
                     fullscreen.HandleController(GamepadButton.Right);
                     Assert.NotSame(refresh, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Equal("View on ProtonDB", Assert.IsType<TextBlock>(Assert.IsType<Button>(fullscreen.FocusManager.GetFocusedElement()).Content).Text);
                     fullscreen.HandleController(GamepadButton.Right);
                     Assert.Same(detailsBack, fullscreen.FocusManager.GetFocusedElement());
                     fullscreen.HandleController(GamepadButton.Accept);
@@ -1077,7 +1105,7 @@ public sealed class FullscreenLibrarySmokeTests
                     },
                 ],
             };
-            var keptGame = new Game(Guid.NewGuid(), "kept", "B Kept Game");
+            var keptGame = new Game(Guid.NewGuid(), "kept", "B Kept Game") { IsInstalled = true };
             await database.WriteAsync(async session =>
             {
                 await session.Games.AddAsync(new StoredGame(trackedGame));
@@ -1090,7 +1118,7 @@ public sealed class FullscreenLibrarySmokeTests
             Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
 
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 await using var sessions = new DesktopGameSessionManager();
                 var owner = new Window { Width = 1280, Height = 720 };
@@ -1194,6 +1222,7 @@ public sealed class FullscreenLibrarySmokeTests
             }, token);
 
             using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
             Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
 
             // Desktop model retains bounded 50-item paging while fullscreen switches to continuous scrolling.
@@ -1211,7 +1240,7 @@ public sealed class FullscreenLibrarySmokeTests
             }
 
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
-            await session.Dispatch(async () =>
+            await DispatchAsync(session, async () =>
             {
                 var opener = new Opener();
                 var owner = new Window { Width = 1280, Height = 720 };
@@ -1225,6 +1254,16 @@ public sealed class FullscreenLibrarySmokeTests
                     var games = fullscreen.FindControl<ListBox>("GameList")!;
                     var countText = fullscreen.FindControl<TextBlock>("LibraryCountText")!;
                     var backdrop = fullscreen.FindControl<Image>("ShowcaseBackgroundImage")!;
+                    var filter = fullscreen.FindControl<Button>("FilterButton")!;
+
+                    Assert.Equal("Filter: Installed", filter.Content);
+                    Assert.Equal(1, games.ItemCount);
+                    Assert.Equal(featuredId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal("1 of 1 game", countText.Text);
+
+                    Click(filter);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Filter: All", filter.Content);
 
                     Assert.Null(fullscreen.FindControl<Button>("PreviousButton"));
                     Assert.Null(fullscreen.FindControl<Button>("NextButton"));
@@ -1307,7 +1346,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("0 games", countText.Text);
 
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "Game 55";
+                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "55";
                     Click(fullscreen.FindControl<Button>("ApplyButton")!);
                     await fullscreen.OperationTask;
                     Assert.Equal(1, games.ItemCount);
@@ -1333,6 +1372,13 @@ public sealed class FullscreenLibrarySmokeTests
             directory.Delete(recursive: true);
         }
     }
+
+    private static Task DispatchAsync(HeadlessUnitTestSession session, Func<Task> action, CancellationToken token) =>
+        session.Dispatch(async () =>
+        {
+            await action();
+            return true;
+        }, token);
 
     private static string RepositoryRoot()
     {

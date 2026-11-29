@@ -145,7 +145,7 @@
         <Button x:Name="ThemeButton" Content="Theme: Grid" Click="OnChangeTheme" />
         <Button x:Name="LibraryActionsButton" Content="Library actions" Click="OnLibraryActions" />
         <Button x:Name="SearchButton" Content="Search" Click="OnSearch" />
-        <Button x:Name="FilterButton" Content="Filter: All" Click="OnFilter" />
+        <Button x:Name="FilterButton" Content="Filter: Installed" Click="OnFilter" />
         <Button x:Name="DetailsButton" Content="Game details" Click="OnDetails" />
       </WrapPanel>
       <TextBlock x:Name="ControllerText" AutomationProperties.LiveSetting="Polite" />

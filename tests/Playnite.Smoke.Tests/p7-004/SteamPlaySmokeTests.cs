@@ -123,6 +123,7 @@ public sealed class SteamPlaySmokeTests
                     model.Dispose();
                     window.Close();
                 }
+                return true;
             }, TestContext.Current.CancellationToken);
         }
         finally

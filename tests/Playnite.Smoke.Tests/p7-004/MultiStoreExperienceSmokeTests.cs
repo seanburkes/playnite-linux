@@ -8,6 +8,7 @@ using System.Net;
 using Playnite.Core;
 using Playnite.Core.Database;
 using Playnite.Core.Models;
+using Playnite.Desktop;
 using Playnite.Desktop.Integration;
 using Playnite.Desktop.Shell;
 using Playnite.Platform.DesktopIntegration;
@@ -468,6 +469,14 @@ public sealed class MultiStoreExperienceSmokeTests
                 try
                 {
                     view.Apply(model);
+                    await view.QueryTask;
+                    Assert.Equal(LibraryFilterMode.Installed, model.FilterMode);
+                    Assert.Equal(0, view.FindControl<ListBox>("GameList")!.ItemCount);
+                    view.FindControl<Button>("AllFilterButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await view.QueryTask;
+                    Assert.Equal(LibraryFilterMode.All, model.FilterMode);
+                    Assert.Equal(2, view.FindControl<ListBox>("GameList")!.ItemCount);
+
                     var choose = view.FindControl<Button>("GameTitleButton")!;
                     choose.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     PumpUntil(() => owner.OwnedWindows.OfType<TitlePreferenceWindow>().Any(), token);
@@ -1055,6 +1064,345 @@ public sealed class MultiStoreExperienceSmokeTests
         {
             temp.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task HeroicGog_repairs_placeholder_numeric_titles_on_load_and_sync_without_overwriting_user_edits()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("playnite-p7-004-gog-title-repair-");
+        try
+        {
+            var xdgConfig = Path.Combine(temp.FullName, "xdg");
+            var gogStore = Path.Combine(xdgConfig, "heroic", "gog_store");
+            Directory.CreateDirectory(gogStore);
+            var databasePath = Path.Combine(temp.FullName, "db", "library.sqlite");
+            Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
+
+            var poisonedId = HeroicLibrarySyncRunner.GameIdFor(StoreCatalog.GogPluginId, "1083619800");
+            var editedId = HeroicLibrarySyncRunner.GameIdFor(StoreCatalog.GogPluginId, "1207658924");
+            var legacyUnprovenancedId = HeroicLibrarySyncRunner.GameIdFor(StoreCatalog.GogPluginId, "1441096928");
+
+            var database = await LibraryDatabase.OpenAsync(databasePath, token);
+            await database.WriteAsync(async session =>
+            {
+                var poisoned = new Game(poisonedId, "1083619800", "1083619800")
+                {
+                    PluginId = StoreCatalog.GogPluginId,
+                    IsInstalled = true,
+                };
+                await session.Games.AddAsync(new StoredGame(poisoned));
+                await session.Titles.ObserveAsync(poisoned, "The Evil Within 2", isNew: false, Guid.Empty);
+                // Match legacy database state where first sync poisoned PersonalTitle with the numeric ID.
+                Assert.Equal("1083619800", (await session.Games.GetAsync(poisonedId))!.Value.Name);
+
+                var userEdited = new Game(editedId, "1207658924", "My GOG Custom Title")
+                {
+                    PluginId = StoreCatalog.GogPluginId,
+                    IsInstalled = true,
+                };
+                await session.Games.AddAsync(new StoredGame(userEdited));
+                await session.Titles.ObserveAsync(userEdited, "The Witcher 2", isNew: false, Guid.Empty);
+                await session.Titles.SetGamePreferenceAsync(editedId, Guid.Empty, DateTime.UtcNow, "My GOG Custom Title");
+
+                var unprovenanced = new Game(legacyUnprovenancedId, "1441096928", "1441096928")
+                {
+                    PluginId = StoreCatalog.GogPluginId,
+                    IsInstalled = true,
+                };
+                await session.Games.AddAsync(new StoredGame(unprovenanced));
+                return true;
+            }, token);
+
+            var model = new LibraryViewModel(databasePath);
+            try
+            {
+                await model.LoadAsync(token);
+                var repairedRow = Assert.Single(model.Rows, row => row.Id == poisonedId);
+                Assert.Equal("The Evil Within 2", repairedRow.Name);
+                var preservedRow = Assert.Single(model.Rows, row => row.Id == editedId);
+                Assert.Equal("My GOG Custom Title", preservedRow.Name);
+                var waitingSyncRow = Assert.Single(model.Rows, row => row.Id == legacyUnprovenancedId);
+                Assert.Equal("1441096928", waitingSyncRow.Name);
+            }
+            finally
+            {
+                model.Dispose();
+            }
+
+            var afterLoadDb = await LibraryDatabase.OpenAsync(databasePath, token);
+            var repairedProv = await afterLoadDb.ReadAsync(session => session.Titles.GetAsync(poisonedId), token);
+            Assert.NotNull(repairedProv);
+            Assert.Equal("The Evil Within 2", repairedProv.PersonalTitle);
+            Assert.Null(repairedProv.Preference);
+            await afterLoadDb.WriteAsync(async session =>
+            {
+                await session.Titles.SetGamePreferenceAsync(poisonedId, providerId: null, DateTime.UtcNow);
+                return true;
+            }, token);
+            Assert.Equal("The Evil Within 2",
+                (await afterLoadDb.ReadAsync(session => session.Games.GetAsync(poisonedId), token))!.Value.Name);
+
+            await File.WriteAllTextAsync(
+                Path.Combine(gogStore, "installed.json"),
+                "{\"installed\":[{\"appName\":\"1441096928\",\"title\":\"D&D Stronghold: Kingdom Simulator\"}]}",
+                token);
+            using var metadataClient = CreateGogNotFoundClient();
+            var runner = new HeroicLibrarySyncRunner(new FakeEnvironment(temp.FullName, xdgConfig), gogMetadataClient: metadataClient);
+            var sync = await runner.SyncAsync(databasePath, token);
+            Assert.True(sync.Reconciled);
+
+            var reopened = await LibraryDatabase.OpenAsync(databasePath, token);
+            var synced = (await reopened.ReadAsync(session => session.Games.GetAsync(legacyUnprovenancedId), token))!.Value;
+            Assert.Equal("D&D Stronghold: Kingdom Simulator", synced.Name);
+            var prov = await reopened.ReadAsync(session => session.Titles.GetAsync(legacyUnprovenancedId), token);
+            Assert.NotNull(prov);
+            Assert.Null(prov.PersonalTitle);
+
+            var preservedUserGame = (await reopened.ReadAsync(session => session.Games.GetAsync(editedId), token))!.Value;
+            Assert.Equal("My GOG Custom Title", preservedUserGame.Name);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task HeroicGog_empty_library_cache_object_does_not_report_parse_error()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("playnite-p7-004-gog-empty-cache-");
+        try
+        {
+            var xdgConfig = Path.Combine(temp.FullName, "xdg");
+            var heroicRoot = Path.Combine(xdgConfig, "heroic");
+            Directory.CreateDirectory(Path.Combine(heroicRoot, "gog_store"));
+            Directory.CreateDirectory(Path.Combine(heroicRoot, "store_cache"));
+            await File.WriteAllTextAsync(
+                Path.Combine(heroicRoot, "gog_store", "installed.json"),
+                "{\"installed\":[{\"appName\":\"1441096928\",\"title\":\"D&D Stronghold\"}]}",
+                token);
+            await File.WriteAllTextAsync(Path.Combine(heroicRoot, "store_cache", "gog_library.json"), "{}", token);
+
+            using var metadataClient = CreateGogNotFoundClient();
+            var runner = new HeroicLibrarySyncRunner(new FakeEnvironment(temp.FullName, xdgConfig), gogMetadataClient: metadataClient);
+            var result = await runner.SyncAsync(Path.Combine(temp.FullName, "db", "library.sqlite"), token);
+
+            Assert.True(result.Reconciled);
+            Assert.DoesNotContain(HeroicSyncIssues.GogParseError, result.Issues);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task HeroicGog_fallback_prioritizes_installed_games_before_uninstalled_entries()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("playnite-p7-004-gog-priority-");
+        try
+        {
+            var xdgConfig = Path.Combine(temp.FullName, "xdg");
+            var heroicRoot = Path.Combine(xdgConfig, "heroic");
+            Directory.CreateDirectory(Path.Combine(heroicRoot, "gog_store"));
+            Directory.CreateDirectory(Path.Combine(heroicRoot, "store_cache"));
+
+            var libraryEntries = Enumerable.Range(1, 30)
+                .Select(i => $"{{\"app_name\":\"{2000000 + i}\",\"title\":\"Catalog Game {i:D2}\"}}");
+            await File.WriteAllTextAsync(
+                Path.Combine(heroicRoot, "store_cache", "gog_library.json"),
+                $"{{\"games\":[{string.Join(',', libraryEntries)}]}}",
+                token);
+            await File.WriteAllTextAsync(
+                Path.Combine(heroicRoot, "gog_store", "installed.json"),
+                "{\"installed\":[{\"appName\":\"1441096928\",\"install_path\":\"/games/Stronghold\"}]}",
+                token);
+
+            var requestedIds = new List<string>();
+            using var metadataClient = new HttpClient(new RecordingHttpMessageHandler((request, _) =>
+            {
+                if (request.RequestUri?.Host == "api.gog.com")
+                {
+                    var idSegment = request.RequestUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+                    lock (requestedIds)
+                    {
+                        requestedIds.Add(idSegment);
+                    }
+                    if (idSegment == "1441096928")
+                    {
+                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent(
+                                "{\"id\":1441096928,\"title\":\"D&D Stronghold: Kingdom Simulator\"}",
+                                Encoding.UTF8,
+                                "application/json"),
+                        });
+                    }
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }));
+
+            var runner = new HeroicLibrarySyncRunner(new FakeEnvironment(temp.FullName, xdgConfig), gogMetadataClient: metadataClient);
+            var databasePath = Path.Combine(temp.FullName, "db", "library.sqlite");
+            var result = await runner.SyncAsync(databasePath, token);
+
+            Assert.True(result.Reconciled);
+            Assert.Contains("1441096928", requestedIds);
+            var database = await LibraryDatabase.OpenAsync(databasePath, token);
+            var installedGame = (await database.ReadAsync(
+                session => session.Games.GetAsync(HeroicLibrarySyncRunner.GameIdFor(StoreCatalog.GogPluginId, "1441096928")),
+                token))!.Value;
+            Assert.Equal("D&D Stronghold: Kingdom Simulator", installedGame.Name);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Desktop_defaults_to_Installed_filter_switches_to_All_on_clear_and_keeps_sidebar_spacing()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("playnite-p7-004-desktop-installed-");
+        string[] xdgKeys = ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HOME"];
+        var previous = new Dictionary<string, string?>(StringComparer.Ordinal);
+        try
+        {
+            var mapping = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["XDG_CONFIG_HOME"] = Path.Combine(temp.FullName, "config"),
+                ["XDG_STATE_HOME"] = Path.Combine(temp.FullName, "state"),
+                ["XDG_DATA_HOME"] = Path.Combine(temp.FullName, "data"),
+                ["XDG_CACHE_HOME"] = Path.Combine(temp.FullName, "cache"),
+                ["XDG_RUNTIME_DIR"] = Path.Combine(temp.FullName, "runtime"),
+                ["HOME"] = Path.Combine(temp.FullName, "home"),
+            };
+            foreach (var key in xdgKeys)
+            {
+                previous[key] = Environment.GetEnvironmentVariable(key);
+                Directory.CreateDirectory(mapping[key]);
+                Environment.SetEnvironmentVariable(key, mapping[key]);
+            }
+
+            var configPlaynite = Path.Combine(mapping["XDG_CONFIG_HOME"], "playnite");
+            var dataPlaynite = Path.Combine(mapping["XDG_DATA_HOME"], "playnite");
+            Directory.CreateDirectory(configPlaynite);
+            Directory.CreateDirectory(dataPlaynite);
+            await File.WriteAllTextAsync(Path.Combine(configPlaynite, "welcome-acknowledged"), "acknowledged\n", token);
+
+            var dbPath = Path.Combine(dataPlaynite, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(dbPath, token);
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "installed-1", "Installed Game") { IsInstalled = true }));
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "uninstalled-1", "Uninstalled Game") { IsInstalled = false }));
+                return true;
+            }, token);
+
+            await WithHeadlessUiAsync(async () =>
+            {
+                var window = new MainWindow { Width = 1280, Height = 720 };
+                try
+                {
+                    window.Show();
+                    LibraryGridView? library = null;
+                    ShellView? shell = null;
+                    PumpUntil(() =>
+                    {
+                        shell = window.FindControl<ShellView>("ShellRoot");
+                        library = shell is null ? null : FindVisualDescendant<LibraryGridView>(shell);
+                        return library is { QueryTask.IsCompletedSuccessfully: true }
+                            && library.FindControl<ListBox>("GameList")!.ItemCount == 1;
+                    }, token);
+
+                    Assert.NotNull(shell);
+                    Assert.NotNull(library);
+                    var list = library.FindControl<ListBox>("GameList")!;
+                    Assert.Equal(["Installed Game"], RowNames(list));
+                    Assert.True(library.FindControl<Button>("InstalledFilterButton")!.Classes.Contains("active"));
+                    Assert.True(shell.FindControl<Button>("InstalledButton")!.Classes.Contains("active"));
+
+                    var rootGrid = Assert.IsType<Grid>(library.Content);
+                    Assert.True(rootGrid.Margin.Left >= 16);
+
+                    var allFilter = library.FindControl<Button>("AllFilterButton")!;
+                    allFilter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await library.QueryTask;
+                    Assert.Equal(["Installed Game", "Uninstalled Game"], RowNames(list));
+                    Assert.True(shell.FindControl<Button>("AllButton")!.Classes.Contains("active"));
+                }
+                finally
+                {
+                    window.Close();
+                }
+
+                // When 0 games are installed, desktop still starts on Installed and Clear filters switches to All.
+                var emptyInstalledDir = Path.Combine(temp.FullName, "empty-installed-db");
+                Directory.CreateDirectory(emptyInstalledDir);
+                var emptyDbPath = Path.Combine(emptyInstalledDir, "library.sqlite");
+                var emptyDb = await LibraryDatabase.OpenAsync(emptyDbPath, token);
+                await emptyDb.WriteAsync(async session =>
+                {
+                    await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "uninstalled-only", "Cloud Game") { IsInstalled = false }));
+                    return true;
+                }, token);
+
+                var model = new LibraryViewModel(emptyDbPath);
+                await model.LoadAsync(token);
+                var grid = new LibraryGridView();
+                var owner = new Window { Content = grid, Width = 1000, Height = 720 };
+                try
+                {
+                    owner.Show();
+                    grid.Apply(model);
+                    await grid.QueryTask;
+                    Assert.Equal(LibraryFilterMode.Installed, model.FilterMode);
+                    Assert.True(grid.FindControl<Border>("EmptyState")!.IsVisible);
+                    Assert.Equal(0, grid.FindControl<ListBox>("GameList")!.ItemCount);
+
+                    grid.FindControl<Button>("ClearFiltersButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await grid.QueryTask;
+                    Assert.Equal(LibraryFilterMode.All, model.FilterMode);
+                    Assert.False(grid.FindControl<Border>("EmptyState")!.IsVisible);
+                    Assert.Equal(["Cloud Game"], RowNames(grid.FindControl<ListBox>("GameList")!));
+                }
+                finally
+                {
+                    owner.Close();
+                    model.Dispose();
+                }
+            }, token);
+        }
+        finally
+        {
+            foreach (var (key, value) in previous)
+            {
+                Environment.SetEnvironmentVariable(key, value);
+            }
+            temp.Delete(recursive: true);
+        }
+    }
+
+    private static T? FindVisualDescendant<T>(Control root) where T : Control
+    {
+        foreach (var child in Avalonia.VisualTree.VisualExtensions.GetVisualChildren(root))
+        {
+            if (child is T match)
+            {
+                return match;
+            }
+
+            if (child is Control childControl && FindVisualDescendant<T>(childControl) is T found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static HttpClient CreateGogNotFoundClient() => new(new RecordingHttpMessageHandler((_, _) =>

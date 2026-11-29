@@ -20,7 +20,7 @@
       <Setter Property="Margin" Value="0,0,4,4" />
     </Style>
   </UserControl.Styles>
-  <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8" ColumnSpacing="12">
+  <Grid Margin="16,12" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8" ColumnSpacing="12">
     <WrapPanel Grid.Row="0" Grid.ColumnSpan="2" Orientation="Horizontal" ItemSpacing="8" LineSpacing="4">
       <Button x:Name="AddGameButton" Classes="secondary-cta"
               Content="Add Game" AutomationProperties.Name="Add custom game" />

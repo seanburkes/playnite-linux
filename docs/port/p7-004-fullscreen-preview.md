@@ -1,7 +1,8 @@
 # Fullscreen library preview
 
-The desktop library exposes **Fullscreen** alongside its usual library controls.
-The v10 references are
+The desktop library exposes **Fullscreen** alongside its usual library controls. Fullscreen
+starts on **Filter: Installed** and switches to **Filter: All** on the first press of
+**Filter**. The v10 references are
 `legacy/source/Playnite.FullscreenApp/Windows/MainWindow.xaml` and
 `legacy/source/Playnite.FullscreenApp/Themes/Fullscreen/Default/Views/Main.xaml`.
 
