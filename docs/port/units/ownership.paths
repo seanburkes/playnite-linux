@@ -588,7 +588,7 @@ tests/Playnite.Smoke.Tests/p7-004/PluginArchitectureIntegrationTests.cs	p7-004	f
 tests/Playnite.Smoke.Tests/p7-004/SteamPlaySmokeTests.cs	p7-004	6c8e1374ca543ca3cb9d4134071a5842328ac1b3	pull/242
 tests/Playnite.Smoke.Tests/p7-004/ThemePackIntegrationTests.cs	p7-004	a5202d6807a5fdf014fc95e31a749691d3dc9566	pull/276
 tests/Playnite.Smoke.Tests/p7-007/TrayProtocolKeyboardTests.cs	p7-007	1b31e11d19bbd402d54cca05d5cb3f3de9f4463e	pull/233
-tests/Playnite.Smoke.Tests/p7-008/ScreenBaselineTests.cs	p7-008	b59f838d9158260091370ef9d7b6afa8274f726d	pull/238
+tests/Playnite.Smoke.Tests/p7-008/ScreenBaselineTests.cs	p7-008	e9f0442336544cc45d99173a994928f8fc3bcd72	pull/280
 tests/Playnite.Smoke.Tests/p7-009/FirstTimeSetupSmokeTests.cs	p7-009	724ba6c7f22cba17fcbc4e08b575e316086d84b8	pull/240
 tests/Playnite.Smoke.Tests/p8-003/DesktopPerfSoakSmokeTests.cs	p8-003	b7816031b804d05bf90252e128e40cfb542095f0	pull/244
 tests/README.md	p2-review-model	3497640ecdc76144381f168913785fe17b24fe73	pull/49
