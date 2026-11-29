@@ -174,13 +174,7 @@
       <DockPanel>
         <Button x:Name="PlayButton" DockPanel.Dock="Right" Classes="primary-cta"
                 Content="Play" Click="OnPlay" IsEnabled="False" />
-        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <Button x:Name="PreviousButton" Classes="secondary-cta" Content="Previous"
-                  Click="OnPrevious" IsEnabled="False" />
-          <TextBlock x:Name="PageText" VerticalAlignment="Center" />
-          <Button x:Name="NextButton" Classes="secondary-cta" Content="Next"
-                  Click="OnNext" IsEnabled="False" />
-        </StackPanel>
+        <TextBlock x:Name="LibraryCountText" Classes="muted" VerticalAlignment="Center" />
       </DockPanel>
     </StackPanel>
     <ScrollViewer x:Name="DetailsPanel" Classes="game-details" IsVisible="False" Focusable="False"

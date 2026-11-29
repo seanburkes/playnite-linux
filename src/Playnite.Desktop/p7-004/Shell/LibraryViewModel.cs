@@ -206,6 +206,7 @@ public sealed class LibraryViewModel
     private LibraryDatabase? database;
     private LibraryService? service;
     private int pageOffset;
+    private int? pageLimit = PageSize;
     private CancellationToken lifetimeToken;
     private CancellationTokenSource? lifetimeCts;
     private CancellationToken currentQueryToken;
@@ -345,13 +346,15 @@ public sealed class LibraryViewModel
         }
     }
 
-    public int PageCount => TotalCount == 0 ? 1 : (TotalCount + PageSize - 1) / PageSize;
+    internal void UseContinuousListing() => pageLimit = null;
 
-    public int CurrentPage => pageOffset / PageSize + 1;
+    public int PageCount => pageLimit is int limit ? (TotalCount == 0 ? 1 : (TotalCount + limit - 1) / limit) : 1;
 
-    public bool CanGoPrevious => CurrentPage > 1;
+    public int CurrentPage => pageLimit is int limit ? pageOffset / limit + 1 : 1;
 
-    public bool CanGoNext => CurrentPage < PageCount;
+    public bool CanGoPrevious => pageLimit is not null && CurrentPage > 1;
+
+    public bool CanGoNext => pageLimit is not null && CurrentPage < PageCount;
 
     public string PageIndicator => $"Page {CurrentPage} / {PageCount}";
 
@@ -391,13 +394,14 @@ public sealed class LibraryViewModel
             effectiveSourceLabel = null;
         }
 
+        var effectiveOffset = pageLimit is null ? 0 : offset;
         var query = new LibraryQuery(
             Filter: CreateFilter(collectionId, effectiveSourcePluginId, effectiveSourceFilter),
             SortBy: SortBy,
             Descending: Descending,
             GroupBy: GroupBy,
-            Offset: offset,
-            Limit: PageSize);
+            Offset: effectiveOffset,
+            Limit: pageLimit);
 
         var page = await QueryPageAsync(service, query, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
@@ -435,7 +439,7 @@ public sealed class LibraryViewModel
             Collections = collections;
         }
 
-        pageOffset = offset;
+        pageOffset = effectiveOffset;
         TotalCount = page.TotalCount;
         Groups = page.Groups;
         Rows = rows;
@@ -561,9 +565,9 @@ public sealed class LibraryViewModel
     public async Task ReloadCurrentPageAsync(CancellationToken cancellationToken = default)
     {
         await LoadPageAsync(pageOffset, cancellationToken).ConfigureAwait(false);
-        if (pageOffset > 0 && Rows.Count == 0 && TotalCount > 0)
+        if (pageLimit is int limit && pageOffset > 0 && Rows.Count == 0 && TotalCount > 0)
         {
-            var lastValidOffset = ((TotalCount - 1) / PageSize) * PageSize;
+            var lastValidOffset = ((TotalCount - 1) / limit) * limit;
             await LoadPageAsync(lastValidOffset, cancellationToken).ConfigureAwait(false);
         }
     }
@@ -583,22 +587,22 @@ public sealed class LibraryViewModel
 
     public async Task NextPageAsync(CancellationToken cancellationToken = default)
     {
-        if (!CanGoNext)
+        if (!CanGoNext || pageLimit is not int limit)
         {
             return;
         }
 
-        await LoadPageAsync(CurrentPage * PageSize, cancellationToken).ConfigureAwait(false);
+        await LoadPageAsync(CurrentPage * limit, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task PreviousPageAsync(CancellationToken cancellationToken = default)
     {
-        if (!CanGoPrevious)
+        if (!CanGoPrevious || pageLimit is not int limit)
         {
             return;
         }
 
-        await LoadPageAsync((CurrentPage - 2) * PageSize, cancellationToken).ConfigureAwait(false);
+        await LoadPageAsync((CurrentPage - 2) * limit, cancellationToken).ConfigureAwait(false);
     }
 
     private LibraryFilter? CreateFilter(Guid? collectionId, Guid? sourcePluginId, LibrarySourceFilter sourceFilter)
