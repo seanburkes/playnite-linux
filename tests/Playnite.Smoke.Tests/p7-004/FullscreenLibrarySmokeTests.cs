@@ -1373,6 +1373,218 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Fact]
+    public async Task Ps5ish_home_chrome_shows_filter_presets_clock_quick_stats_hero_details_and_controller_hints()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-ps5ish-chrome-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var hl2 = new Game(Guid.NewGuid(), "220", "Half-Life 2")
+            {
+                PluginId = StoreCatalog.SteamPluginId,
+                IsInstalled = true,
+                Favorite = true,
+                ReleaseDate = new ReleaseDate(2004, 11, 16),
+                Playtime = 7200,
+                LastActivity = new DateTime(2026, 11, 20, 12, 0, 0, DateTimeKind.Utc),
+            };
+            var installedLocal = new Game(Guid.NewGuid(), "local-1", "Local Installed")
+            {
+                IsInstalled = true,
+            };
+            var uninstalledFavorite = new Game(Guid.NewGuid(), "local-2", "Uninstalled Favorite")
+            {
+                IsInstalled = false,
+                Favorite = true,
+            };
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(hl2));
+                await session.Games.AddAsync(new StoredGame(installedLocal));
+                await session.Games.AddAsync(new StoredGame(uninstalledFavorite));
+                return true;
+            }, token);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var opener = new Opener();
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(opener));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var presets = fullscreen.FindControl<StackPanel>("FilterPresetStrip")!;
+                    var installedPreset = fullscreen.FindControl<Button>("InstalledPresetButton")!;
+                    var allPreset = fullscreen.FindControl<Button>("AllPresetButton")!;
+                    var favoritesPreset = fullscreen.FindControl<Button>("FavoritesPresetButton")!;
+                    var clock = fullscreen.FindControl<TextBlock>("ClockText")!;
+                    var quickStats = fullscreen.FindControl<Border>("ShowcaseQuickStats")!;
+                    var playtime = fullscreen.FindControl<TextBlock>("ShowcasePlaytime")!;
+                    var lastPlayed = fullscreen.FindControl<TextBlock>("ShowcaseLastPlayed")!;
+                    var releaseYear = fullscreen.FindControl<TextBlock>("ShowcaseReleaseYear")!;
+                    var showcaseDetails = fullscreen.FindControl<Button>("ShowcaseDetailsButton")!;
+                    var playButton = fullscreen.FindControl<Button>("PlayButton")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var detailsPlay = fullscreen.FindControl<Button>("DetailsPlayButton")!;
+                    var hintsBar = fullscreen.FindControl<Border>("ControllerHintsBar")!;
+                    var hintText = fullscreen.FindControl<TextBlock>("ControllerHintText")!;
+                    var filter = fullscreen.FindControl<Button>("FilterButton")!;
+                    var themeButton = fullscreen.FindControl<Button>("ThemeButton")!;
+                    var exitButton = fullscreen.FindControl<Button>("ExitButton")!;
+
+                    Assert.Contains("showcase-theme", fullscreen.Classes);
+                    Assert.True(presets.IsVisible);
+                    Assert.True(clock.IsVisible);
+                    Assert.False(string.IsNullOrWhiteSpace(clock.Text));
+                    Assert.True(quickStats.IsVisible);
+                    Assert.True(showcaseDetails.IsVisible);
+                    Assert.True(hintsBar.IsVisible);
+                    Assert.Contains("Browse", hintText.Text);
+                    Assert.Contains("LB / RB", hintText.Text);
+
+                    // Installed preset is initially active and displays installed games + HL2 quick stats.
+                    Assert.True(installedPreset.Classes.Contains("active"));
+                    Assert.False(allPreset.Classes.Contains("active"));
+                    Assert.False(favoritesPreset.Classes.Contains("active"));
+                    Assert.Equal("Filter: Installed", filter.Content);
+                    Assert.Equal(["Half-Life 2", "Local Installed"], games.Items.Cast<LibraryRow>().Select(r => r.Name));
+                    Assert.Equal("2h", playtime.Text);
+                    Assert.Equal("2026-11-20", lastPlayed.Text);
+                    Assert.Equal("2004", releaseYear.Text);
+
+                    // Moving selection to local unplayable game updates hero quick stats to defaults,
+                    // and Down skips disabled PlayButton directly to ShowcaseDetailsButton.
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Equal("Never played", playtime.Text);
+                    Assert.Equal("Never", lastPlayed.Text);
+                    Assert.Equal("Unknown", releaseYear.Text);
+                    Assert.False(playButton.IsEnabled);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(showcaseDetails, fullscreen.FocusManager!.GetFocusedElement());
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Equal(hl2.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+
+                    // Preset tabs switch filters and stay synchronized with FilterButton.
+                    Click(allPreset);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Filter: All", filter.Content);
+                    Assert.False(installedPreset.Classes.Contains("active"));
+                    Assert.True(allPreset.Classes.Contains("active"));
+                    Assert.Equal(3, games.ItemCount);
+
+                    Click(favoritesPreset);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Filter: Favorite", filter.Content);
+                    Assert.True(favoritesPreset.Classes.Contains("active"));
+                    Assert.Equal(["Half-Life 2", "Uninstalled Favorite"], games.Items.Cast<LibraryRow>().Select(r => r.Name));
+
+                    // Cycling FilterButton once moves Favorite -> Installed and re-activates InstalledPresetButton.
+                    Click(filter);
+                    await fullscreen.OperationTask;
+                    Assert.Equal("Filter: Installed", filter.Content);
+                    Assert.True(installedPreset.Classes.Contains("active"));
+                    Assert.False(favoritesPreset.Classes.Contains("active"));
+
+                    // Controller navigation reaches preset strip (Left from ThemeButton), ExitButton, PlayButton, and ShowcaseDetailsButton.
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Same(exitButton, fullscreen.FocusManager!.GetFocusedElement());
+                    games.Focus();
+                    themeButton.Focus();
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Same(favoritesPreset, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Same(allPreset, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Same(installedPreset, fullscreen.FocusManager.GetFocusedElement());
+
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(playButton, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(showcaseDetails, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Activating ShowcaseDetailsButton opens immersive Game Details, hides home chrome, and updates hints.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.True(details.IsVisible);
+                    Assert.Same(detailsPlay, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.False(presets.IsEffectivelyVisible);
+                    Assert.False(clock.IsEffectivelyVisible);
+                    Assert.False(quickStats.IsEffectivelyVisible);
+                    Assert.False(hintsBar.IsEffectivelyVisible);
+                    Assert.Contains("Scroll", hintText.Text);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.True(hintsBar.IsEffectivelyVisible);
+                    Assert.Contains("Browse", hintText.Text);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Search and Library Actions update controller hints and clear back to Browse hints.
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Assert.Contains("Type", hintText.Text);
+                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "zzz-empty";
+                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, games.ItemCount);
+                    Assert.False(quickStats.IsVisible);
+                    Assert.False(showcaseDetails.IsVisible);
+                    Assert.Contains("Browse", hintText.Text);
+
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Click(fullscreen.FindControl<Button>("ClearButton")!);
+                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.True(quickStats.IsVisible);
+                    Assert.True(showcaseDetails.IsVisible);
+
+                    Click(fullscreen.FindControl<Button>("LibraryActionsButton")!);
+                    Assert.Contains("Choose action", hintText.Text);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.Contains("Browse", hintText.Text);
+
+                    // Switching theme dismisses open SearchPanel and hides PS5ish showcase chrome cleanly.
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Assert.True(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Click(themeButton);
+                    Assert.Equal("Theme: Grid", themeButton.Content);
+                    Assert.False(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Assert.DoesNotContain("showcase-theme", fullscreen.Classes);
+                    Assert.False(presets.IsVisible);
+                    Assert.False(clock.IsVisible);
+                    Assert.False(quickStats.IsVisible);
+                    Assert.False(showcaseDetails.IsVisible);
+                    Assert.False(hintsBar.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static Task DispatchAsync(HeadlessUnitTestSession session, Func<Task> action, CancellationToken token) =>
         session.Dispatch(async () =>
         {

@@ -7,7 +7,7 @@
         Title="Playnite Fullscreen" WindowState="FullScreen" ShowInTaskbar="False">
   <Window.Resources>
     <x:Double x:Key="CarouselTileSize">144</x:Double>
-    <x:Double x:Key="CarouselHeight">200</x:Double>
+    <x:Double x:Key="CarouselHeight">220</x:Double>
     <x:Double x:Key="ShowcaseDetailsWidth">680</x:Double>
     <x:Double x:Key="ShowcaseDetailsTitleSize">36</x:Double>
     <ItemsPanelTemplate x:Key="FullscreenGridPanel">
@@ -26,7 +26,7 @@
     <DataTemplate x:Key="FullscreenCarouselTile" x:DataType="shell:LibraryRow">
       <Border Classes="carousel-tile" Width="{StaticResource CarouselTileSize}"
               Height="{StaticResource CarouselTileSize}" Background="{DynamicResource PlayniteSurfaceBrush}"
-              CornerRadius="8" ClipToBounds="True" AutomationProperties.Name="{Binding Name}">
+              ClipToBounds="True" AutomationProperties.Name="{Binding Name}">
         <Grid>
           <TextBlock x:Name="CarouselFallbackTitle" Text="{Binding Name}" Margin="12" TextWrapping="Wrap"
                      IsVisible="{Binding #CarouselCover.Source, Converter={x:Static converters:ObjectConverters.IsNull}}"
@@ -84,11 +84,14 @@
       <SolidColorBrush x:Key="PlayniteAccentHoverBrush" Color="#EEF4FF" />
       <SolidColorBrush x:Key="PlayniteAccentPressedBrush" Color="#A9C8FF" />
       <SolidColorBrush x:Key="ShowcaseDetailsSurfaceBrush" Color="#ED10182C" />
+      <SolidColorBrush x:Key="ShowcaseChromeSurfaceBrush" Color="#990D1426" />
+      <SolidColorBrush x:Key="ShowcaseCardSurfaceBrush" Color="#B810182C" />
     </ResourceDictionary>
     <LinearGradientBrush x:Key="ShowcaseScrim" StartPoint="0%,0%" EndPoint="0%,100%">
-      <GradientStop Color="#C010182C" Offset="0" />
-      <GradientStop Color="#6610182C" Offset="0.5" />
-      <GradientStop Color="#FA10182C" Offset="1" />
+      <GradientStop Color="#D810182C" Offset="0" />
+      <GradientStop Color="#5210182C" Offset="0.32" />
+      <GradientStop Color="#7810182C" Offset="0.62" />
+      <GradientStop Color="#FA0C1222" Offset="1" />
     </LinearGradientBrush>
   </Window.Resources>
   <Window.Styles>
@@ -102,13 +105,67 @@
       <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
       <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
     </Style>
+    <Style Selector="ListBox.carousel ListBoxItem">
+      <Setter Property="Padding" Value="10,16" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
     <Style Selector="Border.carousel-tile">
-      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteBorderBrush}" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="BorderBrush" Value="#44FFFFFF" />
       <Setter Property="BorderThickness" Value="2" />
+      <Setter Property="Opacity" Value="0.82" />
+      <Setter Property="RenderTransform" Value="scale(1)" />
+      <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.15" />
+          <DoubleTransition Property="Opacity" Duration="0:0:0.15" />
+        </Transitions>
+      </Setter>
     </Style>
     <Style Selector="ListBox.carousel ListBoxItem:selected Border.carousel-tile">
+      <Setter Property="Opacity" Value="1" />
+      <Setter Property="RenderTransform" Value="scale(1.12)" />
       <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
-      <Setter Property="BorderThickness" Value="4" />
+      <Setter Property="BorderThickness" Value="3" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="BoxShadow" Value="0 12 28 0 #99000000" />
+    </Style>
+    <Style Selector="Window.showcase-theme StackPanel.grid-title">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Window.showcase-theme Button.preset-tab">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource PlayniteTextMutedBrush}" />
+      <Setter Property="BorderThickness" Value="0,0,0,2" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Window.showcase-theme Button.preset-tab:pointerover, Window.showcase-theme Button.preset-tab:focus-visible">
+      <Setter Property="Foreground" Value="{DynamicResource PlayniteTextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Window.showcase-theme Button.preset-tab.active">
+      <Setter Property="Foreground" Value="{DynamicResource PlayniteTextPrimaryBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+    </Style>
+    <Style Selector="Window.showcase-theme WrapPanel.top-utility-bar > Button">
+      <Setter Property="CornerRadius" Value="18" />
+      <Setter Property="Padding" Value="14,6" />
+    </Style>
+    <Style Selector="Window.showcase-theme Button#PlayButton">
+      <Setter Property="CornerRadius" Value="22" />
+      <Setter Property="Padding" Value="28,10" />
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Window.showcase-theme Button#ShowcaseDetailsButton">
+      <Setter Property="CornerRadius" Value="22" />
+      <Setter Property="Padding" Value="16,10" />
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Window.immersive-details :is(Control).library-chrome">
       <Setter Property="IsVisible" Value="False" />
@@ -132,23 +189,39 @@
       <Image x:Name="ShowcaseBackgroundImage" Stretch="UniformToFill" />
       <Border Background="{StaticResource ShowcaseScrim}" />
     </Grid>
-    <DockPanel Classes="library-chrome" Margin="32,32,32,0">
-      <Button x:Name="ExitButton" DockPanel.Dock="Right" Classes="secondary-cta"
-              Content="Back to desktop" Click="OnExit" />
-      <StackPanel VerticalAlignment="Center" Spacing="4">
-        <TextBlock Text="PLAYNITE" Classes="section-label" />
-        <TextBlock Text="Fullscreen library" Classes="h1" />
+    <DockPanel Classes="library-chrome" Margin="32,28,32,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+        <TextBlock x:Name="ClockText" IsVisible="False" FontSize="24" FontWeight="Light"
+                   VerticalAlignment="Center" AutomationProperties.Name="Current time" />
+        <Button x:Name="ExitButton" Classes="secondary-cta"
+                Content="Back to desktop" Click="OnExit" />
       </StackPanel>
+      <Grid VerticalAlignment="Center">
+        <StackPanel Classes="grid-title" VerticalAlignment="Center" Spacing="4">
+          <TextBlock Text="PLAYNITE" Classes="section-label" />
+          <TextBlock Text="Fullscreen library" Classes="h1" />
+        </StackPanel>
+        <StackPanel x:Name="FilterPresetStrip" Orientation="Horizontal" Spacing="8"
+                    VerticalAlignment="Center" IsVisible="False"
+                    AutomationProperties.Name="Filter presets">
+          <Button x:Name="InstalledPresetButton" Classes="preset-tab active" Content="Installed"
+                  Tag="Installed" Click="OnFilterPresetClicked" />
+          <Button x:Name="AllPresetButton" Classes="preset-tab" Content="All"
+                  Tag="All" Click="OnFilterPresetClicked" />
+          <Button x:Name="FavoritesPresetButton" Classes="preset-tab" Content="Favorites"
+                  Tag="Favorite" Click="OnFilterPresetClicked" />
+        </StackPanel>
+      </Grid>
     </DockPanel>
     <StackPanel Classes="library-chrome" Grid.Row="1" Margin="32,0" Spacing="8">
-      <WrapPanel>
+      <WrapPanel Classes="top-utility-bar" ItemSpacing="8" LineSpacing="6">
         <Button x:Name="ThemeButton" Content="Theme: Grid" Click="OnChangeTheme" />
         <Button x:Name="LibraryActionsButton" Content="Library actions" Click="OnLibraryActions" />
         <Button x:Name="SearchButton" Content="Search" Click="OnSearch" />
         <Button x:Name="FilterButton" Content="Filter: Installed" Click="OnFilter" />
         <Button x:Name="DetailsButton" Content="Game details" Click="OnDetails" />
       </WrapPanel>
-      <TextBlock x:Name="ControllerText" AutomationProperties.LiveSetting="Polite" />
+      <TextBlock x:Name="ControllerText" Classes="muted" AutomationProperties.LiveSetting="Polite" />
       <StackPanel x:Name="SearchPanel" IsVisible="False" Spacing="8">
         <TextBox x:Name="SearchInput" AutomationProperties.Name="Search games" KeyDown="OnSearchKeyDown" />
         <UniformGrid x:Name="SearchKeys" Columns="10" />
@@ -166,16 +239,46 @@
              AutomationProperties.Name="Fullscreen game grid" />
     <TextBlock x:Name="StatusText" Classes="library-chrome" Grid.Row="4" Margin="32,0" TextWrapping="Wrap"
                AutomationProperties.LiveSetting="Polite" />
-    <StackPanel Classes="library-chrome" Grid.Row="5" Margin="32,0,32,32" Spacing="8">
-      <StackPanel x:Name="ShowcaseSummary" IsVisible="False" Spacing="4">
-        <TextBlock x:Name="ShowcaseTitle" Classes="h1" TextWrapping="Wrap" />
-        <TextBlock x:Name="ShowcaseSubtitle" Classes="muted" TextWrapping="Wrap" />
-      </StackPanel>
+    <StackPanel Classes="library-chrome" Grid.Row="5" Margin="32,0,32,28" Spacing="12">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="24" IsVisible="{Binding #ShowcaseSummary.IsVisible}">
+        <StackPanel x:Name="ShowcaseSummary" IsVisible="False" Spacing="6">
+          <TextBlock x:Name="ShowcaseTitle" FontSize="{StaticResource ShowcaseDetailsTitleSize}"
+                     FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock x:Name="ShowcaseSubtitle" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+        <Border x:Name="ShowcaseQuickStats" Grid.Column="1" IsVisible="False" VerticalAlignment="Bottom"
+                CornerRadius="12" Padding="18,12" Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+          <StackPanel Orientation="Horizontal" Spacing="24">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="section-label" Text="PLAYTIME" />
+              <TextBlock x:Name="ShowcasePlaytime" FontWeight="SemiBold" />
+            </StackPanel>
+            <StackPanel Spacing="2">
+              <TextBlock Classes="section-label" Text="LAST PLAYED" />
+              <TextBlock x:Name="ShowcaseLastPlayed" FontWeight="SemiBold" />
+            </StackPanel>
+            <StackPanel Spacing="2">
+              <TextBlock Classes="section-label" Text="RELEASE YEAR" />
+              <TextBlock x:Name="ShowcaseReleaseYear" FontWeight="SemiBold" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Grid>
       <DockPanel>
-        <Button x:Name="PlayButton" DockPanel.Dock="Right" Classes="primary-cta"
-                Content="Play" Click="OnPlay" IsEnabled="False" />
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10">
+          <Button x:Name="PlayButton" Classes="primary-cta"
+                  Content="Play" Click="OnPlay" IsEnabled="False" />
+          <Button x:Name="ShowcaseDetailsButton" Classes="secondary-cta" Content="•••"
+                  IsVisible="False" Click="OnDetails" AutomationProperties.Name="Game details" />
+        </StackPanel>
         <TextBlock x:Name="LibraryCountText" Classes="muted" VerticalAlignment="Center" />
       </DockPanel>
+      <Border x:Name="ControllerHintsBar" IsVisible="False" CornerRadius="8" Padding="14,8"
+              Background="{DynamicResource ShowcaseChromeSurfaceBrush}">
+        <TextBlock x:Name="ControllerHintText" Classes="muted" TextWrapping="Wrap"
+                   AutomationProperties.Name="Controller hints" />
+      </Border>
     </StackPanel>
     <ScrollViewer x:Name="DetailsPanel" Classes="game-details" IsVisible="False" Focusable="False"
                   AutomationProperties.Name="Game details">

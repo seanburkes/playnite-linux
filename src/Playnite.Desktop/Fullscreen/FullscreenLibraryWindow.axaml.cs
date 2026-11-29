@@ -44,6 +44,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     private FullscreenArtwork? showcaseBackground;
     private SdlGamepad? controller;
     private DispatcherTimer? controllerTimer;
+    private DispatcherTimer? clockTimer;
     private LibraryFilterMode filter = LibraryFilterMode.Installed;
     private Guid? returnGame;
     private bool trackedLaunch;
@@ -91,6 +92,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         Closed += (_, _) =>
         {
             StopController();
+            StopClock();
             DisposeArtwork();
         };
         Activated += (_, _) => RestoreGameFocus();
@@ -98,6 +100,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         games.AddHandler(KeyDownEvent, OnGridKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         Opened += OnOpened;
+        UpdateClock();
+        UpdateFilterUi();
+        UpdateControllerHints();
         ApplyTheme(FullscreenTheme.Resolve(model.Plugins.GetActiveFullscreenThemeId()));
     }
 
@@ -128,6 +133,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
 
             StopController();
+            StopClock();
             await lifetime.CancelAsync();
             await OperationTask;
             model.Dispose();
@@ -138,6 +144,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     private async void OnOpened(object? sender, EventArgs args)
     {
         StartController();
+        StartClock();
         await LoadPageAsync(() => model.LoadAsync(lifetime.Token));
         if (!lifetime.IsCancellationRequested)
         {
@@ -468,7 +475,12 @@ public sealed partial class FullscreenLibraryWindow : Window
         var canPlay = !busy && CanPlaySelectedGame();
         this.FindControl<Button>("PlayButton")!.IsEnabled = canPlay;
         Control<Button>("DetailsPlayButton").IsEnabled = canPlay;
+        Control<Button>("ShowcaseDetailsButton").IsEnabled = !busy && games.SelectedIndex >= 0;
+        Control<Button>("InstalledPresetButton").IsEnabled = !busy;
+        Control<Button>("AllPresetButton").IsEnabled = !busy;
+        Control<Button>("FavoritesPresetButton").IsEnabled = !busy;
         Control<Button>("SearchButton").IsEnabled = !busy;
+        Control<Button>("ApplyButton").IsEnabled = !busy;
         Control<Button>("ThemeButton").IsEnabled = !busy;
         Control<Button>("FilterButton").IsEnabled = !busy;
         Control<Button>("LibraryActionsButton").IsEnabled = !busy;
@@ -514,6 +526,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             Resources.MergedDictionaries.Add(showcasePalette);
         }
 
+        SearchControls.IsVisible = false;
+
         var detailsLayout = Control<ContentControl>("DetailsLayout");
         if (theme.DetailsTemplateKey is { } detailsTemplateKey)
         {
@@ -525,7 +539,11 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         RequestedThemeVariant = hasShowcase ? ThemeVariant.Dark : null;
+        Classes.Set("showcase-theme", theme.HasShowcaseChrome);
         Control<Grid>("ShowcaseBackdrop").IsVisible = hasShowcase;
+        Control<StackPanel>("FilterPresetStrip").IsVisible = theme.HasShowcaseChrome;
+        Control<TextBlock>("ClockText").IsVisible = theme.HasShowcaseChrome;
+        Control<Border>("ControllerHintsBar").IsVisible = theme.HasShowcaseChrome;
         Control<Button>("ThemeButton").Content = $"Theme: {theme.Label}";
         games.Classes.Set("carousel", theme.GridColumns is null);
         AutomationProperties.SetName(games, theme.GridColumns is null ? "Fullscreen game carousel" : "Fullscreen game grid");
@@ -542,24 +560,33 @@ public sealed partial class FullscreenLibraryWindow : Window
                 ? selectedModel
                 : game as LibraryRow
             : null;
+        UpdateFilterUi();
         SetDetailsVisible(DetailsScroller.IsVisible, activeDetailsRow);
         UpdateShowcase();
+        UpdateControllerHints();
     }
 
     private LibraryArtworkLoader ArtworkLoader => artworkLoader ??= new LibraryArtworkLoader(model.DatabasePath);
 
     private void UpdateShowcase()
     {
-        var row = theme.ShowcasePaletteKey is not null ? games.SelectedItem as LibraryRow : null;
-        Control<StackPanel>("ShowcaseSummary").IsVisible = row is not null;
+        var row = theme.HasShowcaseChrome ? games.SelectedItem as LibraryRow : null;
+        var visible = row is not null;
+        Control<StackPanel>("ShowcaseSummary").IsVisible = visible;
+        Control<Border>("ShowcaseQuickStats").IsVisible = visible;
+        Control<Button>("ShowcaseDetailsButton").IsVisible = visible;
         Control<TextBlock>("ShowcaseTitle").Text = row?.Name;
         Control<TextBlock>("ShowcaseSubtitle").Text = row is null ? null : $"{row.SourceDisplay} · {row.StatusLabel}";
+        Control<TextBlock>("ShowcasePlaytime").Text = row?.PlaytimeDisplay ?? string.Empty;
+        Control<TextBlock>("ShowcaseLastPlayed").Text = row?.LastPlayedDisplay ?? string.Empty;
+        Control<TextBlock>("ShowcaseReleaseYear").Text = row?.ReleaseYearDisplay ?? string.Empty;
         if (row is not null)
         {
             showcaseBackground ??= new FullscreenArtwork(Control<Image>("ShowcaseBackgroundImage"), ArtworkLoader, ArtworkSlot.Hero, 1280);
         }
 
         BackdropTask = showcaseBackground?.ShowAsync(row) ?? Task.CompletedTask;
+        UpdateActions();
     }
 
     private void OnCarouselCoverLoaded(object? sender, RoutedEventArgs args)
@@ -607,8 +634,10 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void OnSearch(object? sender, RoutedEventArgs args)
     {
+        SetDetailsVisible(false);
         SearchEditor.Text = model.SearchTerm;
         SearchControls.IsVisible = true;
+        UpdateControllerHints();
         Control<UniformGrid>("SearchKeys").Children[0].Focus(NavigationMethod.Directional);
     }
 
@@ -637,7 +666,13 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private async void OnApplySearch(object? sender, RoutedEventArgs args)
     {
+        if (busy)
+        {
+            return;
+        }
+
         SearchControls.IsVisible = false;
+        UpdateControllerHints();
         await LoadPageAsync(() => model.SetSearchTermAsync(SearchEditor.Text ?? "", lifetime.Token));
         if (!lifetime.IsCancellationRequested)
         {
@@ -648,25 +683,60 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void OnCancelSearch(object? sender, RoutedEventArgs args)
     {
         SearchControls.IsVisible = false;
+        UpdateControllerHints();
         Control<Button>("SearchButton").Focus();
     }
 
     private async void OnFilter(object? sender, RoutedEventArgs args)
     {
         var next = FilterCycle[(Array.IndexOf(FilterCycle, filter) + 1) % FilterCycle.Length];
+        await ApplyFilterAsync(next);
+    }
+
+    private async void OnFilterPresetClicked(object? sender, RoutedEventArgs args)
+    {
+        if (sender is Button { Tag: string tag } && Enum.TryParse<LibraryFilterMode>(tag, out var mode))
+        {
+            await ApplyFilterAsync(mode);
+        }
+    }
+
+    private async Task ApplyFilterAsync(LibraryFilterMode next)
+    {
+        SearchControls.IsVisible = false;
+        if (next == filter)
+        {
+            UpdateControllerHints();
+            if (!lifetime.IsCancellationRequested)
+            {
+                games.Focus();
+            }
+
+            return;
+        }
+
         await LoadPageAsync(async () =>
         {
             await model.SetFilterAsync(next, lifetime.Token);
             if (!lifetime.IsCancellationRequested)
             {
                 filter = next;
-                Control<Button>("FilterButton").Content = $"Filter: {filter}";
+                UpdateFilterUi();
             }
         });
+        UpdateControllerHints();
         if (!lifetime.IsCancellationRequested)
         {
             games.Focus();
         }
+    }
+
+    private void UpdateFilterUi()
+    {
+        Control<Button>("FilterButton").Content = $"Filter: {filter}";
+        Control<Button>("InstalledPresetButton").Classes.Set("active", filter == LibraryFilterMode.Installed);
+        Control<Button>("AllPresetButton").Classes.Set("active", filter == LibraryFilterMode.All);
+        Control<Button>("FavoritesPresetButton").Classes.Set("active", filter == LibraryFilterMode.Favorite);
     }
 
     private ScrollViewer DetailsScroller => Control<ScrollViewer>("DetailsPanel");
@@ -693,6 +763,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         var detailsStatus = Control<TextBlock>("DetailsStatusText");
         detailsStatus.IsVisible = immersive && !string.IsNullOrWhiteSpace(detailsStatus.Text);
         UpdateActions();
+        UpdateControllerHints();
         if (visible && IsVisible)
         {
             UpdateLayout();
@@ -711,6 +782,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         PopulatePluginActions(LibraryActionButtons, PluginCommandPlacement.LibraryToolbar);
         Control<TextBlock>("NoLibraryActionsText").IsVisible = LibraryActionButtons.Children.Count == 0;
         LibraryActionsPanel.IsVisible = true;
+        UpdateControllerHints();
         if (IsVisible)
         {
             UpdateLayout();
@@ -723,6 +795,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void CloseLibraryActions()
     {
         LibraryActionsPanel.IsVisible = false;
+        UpdateControllerHints();
         if (!lifetime.IsCancellationRequested)
         {
             games.Focus();
@@ -1019,6 +1092,35 @@ public sealed partial class FullscreenLibraryWindow : Window
         controllerTimer.Start();
     }
 
+    private void StartClock()
+    {
+        StopClock();
+        UpdateClock();
+        clockTimer = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, Dispatcher);
+        clockTimer.Tick += (_, _) => UpdateClock();
+        clockTimer.Start();
+    }
+
+    private void StopClock()
+    {
+        clockTimer?.Stop();
+        clockTimer = null;
+    }
+
+    private void UpdateClock() =>
+        Control<TextBlock>("ClockText").Text = DateTime.Now.ToString("t", CultureInfo.CurrentCulture);
+
+    private void UpdateControllerHints()
+    {
+        Control<TextBlock>("ControllerHintText").Text = LibraryActionsPanel.IsVisible
+            ? "D-Pad / Tab: Choose action · A / Enter: Run · B / Esc: Back"
+            : SearchControls.IsVisible
+                ? "D-Pad: Type · A / Enter: Apply · B / Esc: Cancel"
+                : DetailsScroller.IsVisible
+                    ? "Left / Right: Choose action · Up / Down: Scroll · A / Enter: Select · B / Esc: Back"
+                    : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · B / Esc: Exit";
+    }
+
     private void StopController()
     {
         controllerTimer?.Stop();
@@ -1070,9 +1172,32 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
         else if (!inGrid || !MoveInGrid(button))
         {
-            Control[] order = [Control<Button>("ThemeButton"), Control<Button>("LibraryActionsButton"), Control<Button>("SearchButton"), Control<Button>("FilterButton"),
-                Control<Button>("DetailsButton"), Control<Button>("ExitButton"), games,
-                Control<Button>("PlayButton")];
+            var detailsCta = Control<Button>("ShowcaseDetailsButton");
+            Control[] order = theme.HasShowcaseChrome
+                ? [
+                    Control<Button>("InstalledPresetButton"),
+                    Control<Button>("AllPresetButton"),
+                    Control<Button>("FavoritesPresetButton"),
+                    Control<Button>("ThemeButton"),
+                    Control<Button>("LibraryActionsButton"),
+                    Control<Button>("SearchButton"),
+                    Control<Button>("FilterButton"),
+                    Control<Button>("DetailsButton"),
+                    Control<Button>("ExitButton"),
+                    games,
+                    Control<Button>("PlayButton"),
+                    .. (detailsCta.IsVisible ? [detailsCta] : Array.Empty<Control>()),
+                ]
+                : [
+                    Control<Button>("ThemeButton"),
+                    Control<Button>("LibraryActionsButton"),
+                    Control<Button>("SearchButton"),
+                    Control<Button>("FilterButton"),
+                    Control<Button>("DetailsButton"),
+                    Control<Button>("ExitButton"),
+                    games,
+                    Control<Button>("PlayButton"),
+                ];
             if (!inGrid || button is GamepadButton.Up or GamepadButton.Down)
             {
                 MoveFocus(order, inGrid ? games : focused, button);

@@ -13,6 +13,8 @@ internal sealed record FullscreenTheme(
 
     internal int JumpStride => GridColumns is int columns ? columns * 2 : CarouselJumpStride;
 
+    internal bool HasShowcaseChrome => ShowcasePaletteKey is not null;
+
     internal static FullscreenTheme Grid { get; } =
         new(ThemePackDefaults.DefaultFullscreenThemeId, "Grid", "FullscreenGridPanel", "FullscreenGridTile", GridColumnCount);
 
