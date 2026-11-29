@@ -100,7 +100,14 @@ public sealed class ScreenBaselineTests
                 var list = library.FindControl<ListBox>("GameList")!;
                 var editor = FindDescendant<GameEditView>(window)!;
                 var edit = library.FindControl<Button>("EditGameButton")!;
-                PumpUntil(() => list.ItemCount == 2 && edit.IsEnabled);
+                var shell = window.FindControl<ShellView>("ShellRoot")!;
+                var allRail = shell.FindControl<Button>("AllButton")!;
+                PumpUntil(() => library.QueryTask.IsCompletedSuccessfully && list.ItemCount >= 1 && edit.IsEnabled);
+                allRail.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(() => library.QueryTask.IsCompletedSuccessfully
+                    && list.ItemCount == 2
+                    && allRail.Classes.Contains("active")
+                    && library.FindControl<Button>("AllFilterButton")!.Classes.Contains("active"));
                 Assert.False(editor.IsVisible);
                 list.SelectedIndex = 1;
                 Assert.False(editor.IsVisible);
@@ -110,15 +117,14 @@ public sealed class ScreenBaselineTests
                 list.SelectedIndex = 0;
                 Assert.False(editor.IsVisible);
 
-                var shell = window.FindControl<ShellView>("ShellRoot")!;
                 var installed = shell.FindControl<Button>("InstalledButton")!;
                 installed.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-                PumpUntil(() => list.ItemCount == 1 && installed.Classes.Contains("active"));
+                PumpUntil(() => library.QueryTask.IsCompletedSuccessfully && list.ItemCount == 1 && installed.Classes.Contains("active"));
                 Assert.True(library.FindControl<Button>("InstalledFilterButton")!.Classes.Contains("active"));
 
                 var all = library.FindControl<Button>("AllFilterButton")!;
                 all.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-                PumpUntil(() => list.ItemCount == 2 && shell.FindControl<Button>("AllButton")!.Classes.Contains("active"));
+                PumpUntil(() => library.QueryTask.IsCompletedSuccessfully && list.ItemCount == 2 && allRail.Classes.Contains("active"));
             }
             finally
             {
@@ -148,9 +154,11 @@ public sealed class ScreenBaselineTests
                 {
                     var settingsButton = window.FindControl<ShellView>("ShellRoot")
                         ?.FindControl<Button>("SettingsButton");
-                    var gameList = FindDescendant<LibraryGridView>(window)
-                        ?.FindControl<ListBox>("GameList");
-                    return settingsButton is { IsEnabled: true } && gameList is { ItemCount: 2 };
+                    var library = FindDescendant<LibraryGridView>(window);
+                    var gameList = library?.FindControl<ListBox>("GameList");
+                    return settingsButton is { IsEnabled: true }
+                        && library is { QueryTask.IsCompletedSuccessfully: true }
+                        && gameList is { ItemCount: >= 1 };
                 });
                 Dispatcher.UIThread.RunJobs();
 
