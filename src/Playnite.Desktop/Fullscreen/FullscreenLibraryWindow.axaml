@@ -66,6 +66,78 @@
               <TextBlock x:Name="ShowcaseDetailsLastPlayed" Text="{Binding LastPlayedDisplay}" />
             </StackPanel>
           </WrapPanel>
+          <Border x:Name="ShowcaseDetailsMetadataCard"
+                  IsVisible="{Binding HasRichMetadata}"
+                  Padding="16" CornerRadius="8"
+                  Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                  BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
+                  AutomationProperties.Name="Game metadata">
+            <StackPanel Spacing="8">
+              <Grid x:Name="ShowcaseDetailsPublishersRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasPublishers}">
+                <TextBlock Classes="section-label" Text="PUBLISHERS" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsPublishers" Grid.Column="1" Text="{Binding PublishersDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding PublishersAutomationName}" />
+              </Grid>
+              <Grid x:Name="ShowcaseDetailsDevelopersRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasDevelopers}">
+                <TextBlock Classes="section-label" Text="DEVELOPERS" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsDevelopers" Grid.Column="1" Text="{Binding DevelopersDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding DevelopersAutomationName}" />
+              </Grid>
+              <Grid x:Name="ShowcaseDetailsReleaseDateRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasReleaseDate}">
+                <TextBlock Classes="section-label" Text="RELEASE DATE" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsReleaseDate" Grid.Column="1" Text="{Binding ReleaseDateDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding ReleaseDateAutomationName}" />
+              </Grid>
+              <Grid x:Name="ShowcaseDetailsPlatformsRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasPlatforms}">
+                <TextBlock Classes="section-label" Text="PLATFORMS" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsPlatforms" Grid.Column="1" Text="{Binding PlatformsDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding PlatformsAutomationName}" />
+              </Grid>
+              <Grid x:Name="ShowcaseDetailsGenresRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasGenres}">
+                <TextBlock Classes="section-label" Text="GENRES" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsGenres" Grid.Column="1" Text="{Binding GenresDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding GenresAutomationName}" />
+              </Grid>
+              <Grid x:Name="ShowcaseDetailsSeriesRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasSeries}">
+                <TextBlock Classes="section-label" Text="SERIES" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsSeries" Grid.Column="1" Text="{Binding SeriesDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding SeriesAutomationName}" />
+              </Grid>
+              <Grid x:Name="ShowcaseDetailsTagsRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasTags}">
+                <TextBlock Classes="section-label" Text="TAGS" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsTags" Grid.Column="1" Text="{Binding TagsDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding TagsAutomationName}" />
+              </Grid>
+              <Grid x:Name="ShowcaseDetailsCompletionStatusRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasCompletionStatus}">
+                <TextBlock Classes="section-label" Text="COMPLETION STATUS" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsCompletionStatus" Grid.Column="1" Text="{Binding CompletionStatusDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding CompletionStatusAutomationName}" />
+              </Grid>
+              <Grid x:Name="ShowcaseDetailsScoresRow" ColumnDefinitions="160,*" ColumnSpacing="12"
+                    IsVisible="{Binding HasScores}">
+                <TextBlock Classes="section-label" Text="SCORES" TextWrapping="Wrap" VerticalAlignment="Top"
+                           AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ShowcaseDetailsScores" Grid.Column="1" Text="{Binding ScoresDisplay}"
+                           TextWrapping="Wrap" AutomationProperties.Name="{Binding ScoresAutomationName}" />
+              </Grid>
+            </StackPanel>
+          </Border>
           <ContentPresenter x:Name="PART_ContentPresenter"
                             Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
         </StackPanel>
@@ -282,7 +354,9 @@
         <StackPanel x:Name="ShowcaseSummary" IsVisible="False" Spacing="6">
           <TextBlock x:Name="ShowcaseTitle" FontSize="{StaticResource ShowcaseDetailsTitleSize}"
                      FontWeight="SemiBold" TextWrapping="Wrap" />
-          <TextBlock x:Name="ShowcaseSubtitle" Classes="muted" TextWrapping="Wrap" />
+          <TextBlock x:Name="ShowcaseSubtitle" Classes="muted" TextWrapping="Wrap"
+                     MaxLines="2" TextTrimming="CharacterEllipsis"
+                     AutomationProperties.Name="Game metadata" />
         </StackPanel>
         <Border x:Name="ShowcaseQuickStats" Grid.Column="1" IsVisible="False" VerticalAlignment="Bottom"
                 CornerRadius="12" Padding="18,12" Background="{DynamicResource ShowcaseCardSurfaceBrush}"
@@ -332,7 +406,8 @@
                      AutomationProperties.LiveSetting="Polite" />
           <WrapPanel x:Name="DetailsPluginBadges" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
           <StackPanel x:Name="DetailsPluginSections" IsVisible="False" Spacing="8" />
-          <TextBlock x:Name="DetailsDescription" IsVisible="False" TextWrapping="Wrap" />
+          <TextBlock x:Name="DetailsDescription" IsVisible="False" TextWrapping="Wrap"
+                     AutomationProperties.HelpText="Game description" />
           <Button x:Name="DetailsBackButton" Classes="secondary-cta" HorizontalAlignment="Left"
                   Content="Back to library" Click="OnExit" IsVisible="False" />
         </StackPanel>
