@@ -83,8 +83,8 @@ public sealed class SourcePolicyTests
         var source = """
             class C
             {
-                [System.Runtime.InteropServices.DllImport("SDL3")]
-                static extern System.IntPtr SDL_OpenAudioDeviceStream(uint device, System.IntPtr spec, System.IntPtr callback, System.IntPtr userdata);
+                [System.Runtime.InteropServices.DllImport("SDL3", EntryPoint = "SDL_OpenAudioDeviceStream")]
+                static extern System.IntPtr OpenAudioDeviceStream(uint device, System.IntPtr spec, System.IntPtr callback, System.IntPtr userdata);
             }
             """;
 
@@ -94,7 +94,7 @@ public sealed class SourcePolicyTests
     [Fact]
     public void Rejects_an_SDL_symbol_outside_the_reviewed_audio_allowlist()
     {
-        // Reviewing SDL3 audio does not open the allow-list to neighbouring SDL libraries.
+        // Reviewing SDL3 audio does not admit an unlisted symbol from any SDL library.
         var source = """
             class C
             {
