@@ -12,6 +12,9 @@
     <x:Double x:Key="ShowcaseDetailsTitleSize">36</x:Double>
     <x:Double x:Key="FilterSheetWidth">440</x:Double>
     <SolidColorBrush x:Key="FilterSheetScrim" Color="#B0080D1A" />
+    <SolidColorBrush x:Key="FullscreenGameAccentBrush" Color="#D4E4FF" />
+    <SolidColorBrush x:Key="FullscreenGameAccentForegroundBrush" Color="#111B30" />
+    <SolidColorBrush x:Key="FullscreenGameAccentScrimBrush" Color="Transparent" />
     <ItemsPanelTemplate x:Key="FullscreenGridPanel">
       <UniformGrid Columns="{x:Static fullscreen:FullscreenTheme.GridColumnCount}" VerticalAlignment="Top" />
     </ItemsPanelTemplate>
@@ -43,7 +46,6 @@
     </DataTemplate>
     <DataTemplate x:Key="FullscreenCompactTile" x:DataType="shell:LibraryRow">
       <Border Classes="compact-tile" Background="{DynamicResource CompactRowSurfaceBrush}"
-              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
               CornerRadius="8" Padding="10"
               AutomationProperties.Name="{Binding Name}">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
@@ -308,7 +310,7 @@
     <Style Selector="ListBox.carousel ListBoxItem:selected Border.carousel-tile">
       <Setter Property="Opacity" Value="1" />
       <Setter Property="RenderTransform" Value="scale(1.12)" />
-      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource FullscreenGameAccentBrush}" />
       <Setter Property="BorderThickness" Value="3" />
       <Setter Property="CornerRadius" Value="16" />
       <Setter Property="BoxShadow" Value="0 12 28 0 #99000000" />
@@ -322,8 +324,12 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     </Style>
+    <Style Selector="Border.compact-tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
     <Style Selector="Window.compact-layout ListBox.compact-list ListBoxItem:selected Border.compact-tile">
-      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource FullscreenGameAccentBrush}" />
       <Setter Property="BorderThickness" Value="2" />
     </Style>
     <Style Selector="Border.compact-cover">
@@ -369,6 +375,12 @@
     <Style Selector="Window.showcase-theme Button.preset-tab.active">
       <Setter Property="Foreground" Value="{DynamicResource PlayniteTextPrimaryBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+    </Style>
+    <Style Selector="Window.artwork-accent Button.preset-tab.active">
+      <Setter Property="Background" Value="{DynamicResource FullscreenGameAccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource FullscreenGameAccentForegroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource FullscreenGameAccentBrush}" />
+      <Setter Property="CornerRadius" Value="6" />
     </Style>
     <Style Selector="Window.showcase-theme WrapPanel.top-utility-bar > Button">
       <Setter Property="CornerRadius" Value="18" />
@@ -440,6 +452,7 @@
   <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" RowSpacing="16">
     <Grid x:Name="ShowcaseBackdrop" Grid.RowSpan="6" IsVisible="False" IsHitTestVisible="False">
       <Image x:Name="ShowcaseBackgroundImage" Stretch="UniformToFill" />
+      <Border Background="{DynamicResource FullscreenGameAccentScrimBrush}" />
       <Border Background="{StaticResource ShowcaseScrim}" />
     </Grid>
     <DockPanel Classes="library-chrome" Margin="32,28,32,0">
@@ -781,6 +794,8 @@
                       Click="OnToggleShowHints" />
               <Button x:Name="ShowQuickStatsToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleShowQuickStats" />
+              <Button x:Name="AccentArtworkToggle" Classes="secondary-cta overlay-menu-item"
+                      Click="OnToggleArtworkAccents" />
               <Button x:Name="UiSoundsToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleUiSounds" />
               <Button x:Name="AmbientAudioToggle" Classes="secondary-cta overlay-menu-item"

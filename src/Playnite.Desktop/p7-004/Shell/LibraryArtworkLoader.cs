@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using Avalonia;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Playnite.Platform;
 using Playnite.Platform.Linux;
 using Playnite.Steam;
@@ -13,6 +16,12 @@ internal enum ArtworkSlot
     Hero,
 }
 
+/// <summary>A validated local artwork file and the revision that identifies its exact bytes.</summary>
+internal sealed record ArtworkAsset(string Path, string Key);
+
+/// <summary>A small decoded artwork sample used for deterministic palette extraction.</summary>
+internal sealed record PaletteThumbnail(byte[] Bgra, int Width, int Height, int Stride);
+
 /// <summary>
 /// Resolves local and Steam librarycache artwork safely and decodes images off the UI thread
 /// with handle-bound Linux reads and a bounded in-memory LRU byte cache.
@@ -22,6 +31,8 @@ internal sealed class LibraryArtworkLoader : IDisposable
     internal const long MaxImageFileBytes = 8 * 1024 * 1024;
     internal const int MaxImageDimension = 16384;
     internal const long MaxImagePixels = 64_000_000;
+    internal const int MaxDecodeWorkers = 2;
+    internal const int ArtworkKeyVersion = 1;
 
     private static readonly string[] CoverFileNames =
         ["header.jpg", "library_600x900.jpg", "library_capsule.jpg", "capsule_616x353.jpg"];
@@ -38,10 +49,13 @@ internal sealed class LibraryArtworkLoader : IDisposable
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> cacheIndex = new(StringComparer.Ordinal);
     private readonly LinkedList<CacheEntry> cacheLru = new();
     private readonly LinuxBoundedFileReader boundedReader = new();
+    private readonly SemaphoreSlim decodeSlots = new(MaxDecodeWorkers, MaxDecodeWorkers);
 
     private IReadOnlyList<string>? discoveredSteamRoots;
     private IReadOnlyList<string>? discoveredHeroicRoots;
     private long cachedBytes;
+    private int decodeCount;
+    private int paletteDecodeCount;
     private volatile bool disposed;
 
     public LibraryArtworkLoader(
@@ -85,6 +99,12 @@ internal sealed class LibraryArtworkLoader : IDisposable
         }
     }
 
+    /// <summary>Gets how many artwork bitmaps have been decoded for display or palette sampling.</summary>
+    internal int DecodeCount => Volatile.Read(ref decodeCount);
+
+    /// <summary>Gets how many palette thumbnails have been decoded through the shared decode slots.</summary>
+    internal int PaletteDecodeCount => Volatile.Read(ref paletteDecodeCount);
+
     public string? ResolveArtworkPath(LibraryRow row, ArtworkSlot slot)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -113,6 +133,115 @@ internal sealed class LibraryArtworkLoader : IDisposable
         return null;
     }
 
+    /// <summary>
+    /// Resolves the same validated local asset as <see cref="ResolveArtworkPath"/> and adds its
+    /// file revision so callers can cache derived data against the exact bytes, not just a path.
+    /// </summary>
+    internal ArtworkAsset? ResolveArtworkAsset(LibraryRow row, ArtworkSlot slot)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (disposed)
+        {
+            return null;
+        }
+
+        var path = ResolveArtworkPath(row, slot);
+        if (path is null || !TryReadRevision(path, out var revision))
+        {
+            return null;
+        }
+
+        return new ArtworkAsset(path, BuildArtworkKey(path, revision));
+    }
+
+    /// <summary>Gets whether a resolved asset still refers to the same file revision.</summary>
+    internal bool IsArtworkAssetCurrent(ArtworkAsset asset)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        return !disposed
+            && TryReadRevision(asset.Path, out var revision)
+            && string.Equals(BuildArtworkKey(asset.Path, revision), asset.Key, StringComparison.Ordinal);
+    }
+
+    internal static string BuildArtworkKey(
+        string path, long length, long lastWriteTimeTicks, ulong fingerprint) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"artwork-v{ArtworkKeyVersion}|{path}|{length}|{lastWriteTimeTicks}|{fingerprint}");
+
+    private static string BuildArtworkKey(string path, ArtworkRevision revision) =>
+        BuildArtworkKey(path, revision.Length, revision.LastWriteTimeTicks, revision.Fingerprint);
+
+    private static bool TryReadRevision(string path, out ArtworkRevision revision)
+    {
+        revision = default;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length <= 0 || info.Length > MaxImageFileBytes)
+            {
+                return false;
+            }
+
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096, FileOptions.RandomAccess);
+            var fingerprint = SampleFingerprint(stream, info.Length);
+            revision = new ArtworkRevision(info.Length, info.LastWriteTimeUtc.Ticks, fingerprint);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static ulong SampleFingerprint(FileStream stream, long length)
+    {
+        const int sampleSize = 512;
+        const ulong offsetBasis = 14695981039346656037;
+        const ulong prime = 1099511628211;
+        Span<byte> buffer = stackalloc byte[sampleSize];
+        var hash = offsetBasis ^ (ulong)length;
+        var middle = Math.Max(0, (length / 2) - (sampleSize / 2));
+        var last = Math.Max(0, length - sampleSize);
+        hash = SampleRange(stream, 0, buffer, hash);
+        if (middle > 0)
+        {
+            hash = SampleRange(stream, middle, buffer, hash);
+        }
+
+        if (last > middle)
+        {
+            hash = SampleRange(stream, last, buffer, hash);
+        }
+
+        return hash;
+
+        static ulong SampleRange(FileStream stream, long offset, Span<byte> buffer, ulong hash)
+        {
+            stream.Position = offset;
+            var total = 0;
+            while (total < buffer.Length)
+            {
+                var read = stream.Read(buffer[total..]);
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            for (var index = 0; index < total; index++)
+            {
+                hash ^= buffer[index];
+                hash *= prime;
+            }
+
+            return (hash ^ (ulong)offset) * prime;
+        }
+    }
+
     public Task<Bitmap?> LoadBitmapAsync(
         LibraryRow row,
         ArtworkSlot slot,
@@ -128,7 +257,7 @@ internal sealed class LibraryArtworkLoader : IDisposable
             return Task.FromResult<Bitmap?>(null);
         }
 
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (disposed)
@@ -155,8 +284,87 @@ internal sealed class LibraryArtworkLoader : IDisposable
                     return null;
                 }
 
-                cancellationToken.ThrowIfCancellationRequested();
-                return DecodeBitmap(bytes, decodeWidth);
+                await decodeSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var bitmap = DecodeBitmap(bytes, decodeWidth);
+                    if (bitmap is not null)
+                    {
+                        Interlocked.Increment(ref decodeCount);
+                    }
+
+                    return bitmap;
+                }
+                finally
+                {
+                    decodeSlots.Release();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception exception) when (IsDecodeOrIoFailure(exception))
+            {
+                return null;
+            }
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Decodes a bounded longest-edge thumbnail on a shared artwork decode worker. The
+    /// returned pixels are BGRA in the target framebuffer layout.
+    /// </summary>
+    internal Task<PaletteThumbnail?> LoadPaletteThumbnailAsync(
+        ArtworkAsset asset, int longestEdge, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(longestEdge);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (disposed)
+        {
+            return Task.FromResult<PaletteThumbnail?>(null);
+        }
+
+        return Task.Run(async () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (disposed)
+            {
+                return null;
+            }
+
+            try
+            {
+                var bytes = GetOrReadBytes(asset.Path, cancellationToken);
+                if (bytes is null || bytes.Length == 0 || disposed || !ValidateImageDimensions(bytes))
+                {
+                    return null;
+                }
+
+                if (!IsArtworkAssetCurrent(asset))
+                {
+                    return null;
+                }
+
+                await decodeSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var thumbnail = DecodePaletteThumbnail(bytes, longestEdge);
+                    if (thumbnail is not null)
+                    {
+                        Interlocked.Increment(ref paletteDecodeCount);
+                    }
+
+                    return thumbnail;
+                }
+                finally
+                {
+                    decodeSlots.Release();
+                }
             }
             catch (OperationCanceledException)
             {
@@ -178,6 +386,7 @@ internal sealed class LibraryArtworkLoader : IDisposable
     private byte[]? GetOrReadBytes(string path, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var hasCurrentRevision = TryReadRevision(path, out var currentRevision);
         lock (cacheLock)
         {
             if (disposed)
@@ -187,9 +396,17 @@ internal sealed class LibraryArtworkLoader : IDisposable
 
             if (cacheIndex.TryGetValue(path, out var existing))
             {
+                if (hasCurrentRevision && existing.Value.Revision == currentRevision)
+                {
+                    cacheLru.Remove(existing);
+                    cacheLru.AddFirst(existing);
+                    return existing.Value.Bytes;
+                }
+
+                // A replaced file must never hand old bytes to a new palette key.
                 cacheLru.Remove(existing);
-                cacheLru.AddFirst(existing);
-                return existing.Value.Bytes;
+                cacheIndex.Remove(path);
+                cachedBytes -= existing.Value.Bytes.LongLength;
             }
         }
 
@@ -199,6 +416,15 @@ internal sealed class LibraryArtworkLoader : IDisposable
             return loaded;
         }
 
+        if (!hasCurrentRevision)
+        {
+            return loaded;
+        }
+
+        // Store the revision observed before the read. A replacement racing this read then
+        // causes a harmless extra re-read on the next request rather than pairing old bytes
+        // with a newer revision.
+        var storedRevision = currentRevision;
         lock (cacheLock)
         {
             if (disposed)
@@ -208,7 +434,7 @@ internal sealed class LibraryArtworkLoader : IDisposable
 
             if (!cacheIndex.TryGetValue(path, out _))
             {
-                var entry = new CacheEntry(path, loaded);
+                var entry = new CacheEntry(path, loaded, storedRevision);
                 var node = cacheLru.AddFirst(entry);
                 cacheIndex[path] = node;
                 cachedBytes += loaded.Length;
@@ -249,6 +475,57 @@ internal sealed class LibraryArtworkLoader : IDisposable
     {
         using var stream = new MemoryStream(bytes, writable: false);
         return Bitmap.DecodeToWidth(stream, decodeWidth);
+    }
+
+    private static Bitmap DecodeBoundedThumbnail(byte[] bytes, int longestEdge)
+    {
+        using var stream = new MemoryStream(bytes, writable: false);
+        if (TryReadImageDimensions(bytes, out var width, out var height) && width > 0 && height > 0)
+        {
+            return height > width
+                ? Bitmap.DecodeToHeight(stream, Math.Min(height, longestEdge))
+                : Bitmap.DecodeToWidth(stream, Math.Min(width, longestEdge));
+        }
+
+        return Bitmap.DecodeToWidth(stream, longestEdge);
+    }
+
+    private static PaletteThumbnail? DecodePaletteThumbnail(byte[] bytes, int longestEdge)
+    {
+        using var decoded = DecodeBoundedThumbnail(bytes, longestEdge);
+        var width = decoded.PixelSize.Width;
+        var height = decoded.PixelSize.Height;
+        if (width <= 0 || height <= 0)
+        {
+            return null;
+        }
+
+        var scale = Math.Min(1d, longestEdge / (double)Math.Max(width, height));
+        var targetWidth = Math.Max(1, (int)Math.Round(width * scale));
+        var targetHeight = Math.Max(1, (int)Math.Round(height * scale));
+        Bitmap? scaled = null;
+        try
+        {
+            Bitmap source = decoded;
+            if (targetWidth != width || targetHeight != height)
+            {
+                scaled = decoded.CreateScaledBitmap(
+                    new PixelSize(targetWidth, targetHeight), BitmapInterpolationMode.MediumQuality);
+                source = scaled;
+            }
+
+            using var target = new WriteableBitmap(
+                source.PixelSize, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Unpremul);
+            using var framebuffer = target.Lock();
+            source.CopyPixels(framebuffer);
+            var buffer = new byte[framebuffer.RowBytes * source.PixelSize.Height];
+            Marshal.Copy(framebuffer.Address, buffer, 0, buffer.Length);
+            return new PaletteThumbnail(buffer, source.PixelSize.Width, source.PixelSize.Height, framebuffer.RowBytes);
+        }
+        finally
+        {
+            scaled?.Dispose();
+        }
     }
 
     private static bool IsDecodeOrIoFailure(Exception exception)
@@ -692,5 +969,8 @@ internal sealed class LibraryArtworkLoader : IDisposable
         }
     }
 
-    private sealed record CacheEntry(string Key, byte[] Bytes);
+    private readonly record struct ArtworkRevision(
+        long Length, long LastWriteTimeTicks, ulong Fingerprint);
+
+    private sealed record CacheEntry(string Key, byte[] Bytes, ArtworkRevision Revision);
 }

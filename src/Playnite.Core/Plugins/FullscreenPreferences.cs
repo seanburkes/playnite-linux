@@ -36,6 +36,9 @@ public sealed record FullscreenPreferences
     /// <summary>Gets whether the hero quick-stats card is shown.</summary>
     public bool ShowQuickStats { get; init; } = true;
 
+    /// <summary>Gets whether selected-game artwork contributes an optional accent palette.</summary>
+    public bool ArtworkAccentsEnabled { get; init; }
+
     public bool UiSoundsEnabled { get; init; }
 
     public bool AmbientAudioEnabled { get; init; }
