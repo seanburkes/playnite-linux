@@ -108,9 +108,9 @@ public sealed partial class FullscreenLibraryWindow
             {
                 await load.ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (request.IsCancellationRequested)
             {
-                // The selection was superseded.
+                return;
             }
             catch (Exception exception)
             {
