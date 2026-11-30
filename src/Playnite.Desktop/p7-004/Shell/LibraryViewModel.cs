@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using Playnite.Core.Database;
@@ -70,9 +71,35 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
         _ => string.Create(CultureInfo.InvariantCulture, $"{PlayCount} plays"),
     };
 
+    internal const int HeroMaxPlatforms = 1;
+    internal const int HeroMaxGenres = 2;
+    internal const int HeroMaxSeries = 1;
+    internal const int DetailsMaxListItems = 4;
+    internal const int DetailsMaxTags = 8;
+
+    public ReleaseDate? ReleaseDate { get; init; }
+
     public int? ReleaseYear { get; init; }
 
     public int? UserScore { get; init; }
+
+    public int? CriticScore { get; init; }
+
+    public int? CommunityScore { get; init; }
+
+    public IReadOnlyList<string> Genres { get; init; } = [];
+
+    public IReadOnlyList<string> Publishers { get; init; } = [];
+
+    public IReadOnlyList<string> Developers { get; init; } = [];
+
+    public IReadOnlyList<string> Platforms { get; init; } = [];
+
+    public IReadOnlyList<string> Tags { get; init; } = [];
+
+    public IReadOnlyList<string> Series { get; init; } = [];
+
+    public string? CompletionStatus { get; init; }
 
     public DateTime? LastActivity { get; init; }
 
@@ -83,6 +110,8 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
     public string? Icon { get; init; }
 
     public string? Description { get; init; }
+
+    public string FormattedDescription => DescriptionTextFormatter.Format(Description);
 
     public string? Version { get; init; }
 
@@ -107,6 +136,123 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
     public string ReleaseYearDisplay => ReleaseYear is int year
         ? year.ToString(CultureInfo.InvariantCulture)
         : "Unknown";
+
+    public string ReleaseDateDisplay
+    {
+        get
+        {
+            if (ReleaseDate is { Year: > 0 } date)
+            {
+                if (date.Month is int month && date.Day is int day)
+                {
+                    return string.Create(CultureInfo.InvariantCulture, $"{date.Year:D4}-{month:D2}-{day:D2}");
+                }
+
+                if (date.Month is int onlyMonth)
+                {
+                    return string.Create(CultureInfo.InvariantCulture, $"{date.Year:D4}-{onlyMonth:D2}");
+                }
+
+                return string.Create(CultureInfo.InvariantCulture, $"{date.Year:D4}");
+            }
+
+            return ReleaseYear is int year && year > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{year:D4}")
+                : string.Empty;
+        }
+    }
+
+    public string PublishersDisplay => FormatBoundedList(Publishers, DetailsMaxListItems, includeOverflowSuffix: true);
+
+    public string DevelopersDisplay => FormatBoundedList(Developers, DetailsMaxListItems, includeOverflowSuffix: true);
+
+    public string PlatformsDisplay => FormatBoundedList(Platforms, DetailsMaxListItems, includeOverflowSuffix: true);
+
+    public string GenresDisplay => FormatBoundedList(Genres, DetailsMaxListItems, includeOverflowSuffix: true);
+
+    public string SeriesDisplay => FormatBoundedList(Series, DetailsMaxListItems, includeOverflowSuffix: true);
+
+    public string TagsDisplay => FormatBoundedList(Tags, DetailsMaxTags, includeOverflowSuffix: true);
+
+    public string CompletionStatusDisplay => string.IsNullOrWhiteSpace(CompletionStatus) ? string.Empty : CompletionStatus.Trim();
+
+    public string ScoresDisplay
+    {
+        get
+        {
+            var parts = new List<string>(3);
+            if (CriticScore is int critic)
+            {
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"Critic {critic}/100"));
+            }
+
+            if (CommunityScore is int community)
+            {
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"Community {community}/100"));
+            }
+
+            if (UserScore is int user)
+            {
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"User {user}/100"));
+            }
+
+            return parts.Count == 0 ? string.Empty : string.Join(" · ", parts);
+        }
+    }
+
+    public bool HasPublishers => PublishersDisplay.Length > 0;
+
+    public bool HasDevelopers => DevelopersDisplay.Length > 0;
+
+    public bool HasReleaseDate => ReleaseDateDisplay.Length > 0;
+
+    public bool HasPlatforms => PlatformsDisplay.Length > 0;
+
+    public bool HasGenres => GenresDisplay.Length > 0;
+
+    public bool HasSeries => SeriesDisplay.Length > 0;
+
+    public bool HasTags => TagsDisplay.Length > 0;
+
+    public bool HasCompletionStatus => CompletionStatusDisplay.Length > 0;
+
+    public bool HasScores => ScoresDisplay.Length > 0;
+
+    public bool HasRichMetadata =>
+        HasPublishers || HasDevelopers || HasReleaseDate || HasPlatforms || HasGenres
+        || HasSeries || HasTags || HasCompletionStatus || HasScores;
+
+    public string PublishersAutomationName => FormatAutomationValue("Publishers", PublishersDisplay);
+
+    public string DevelopersAutomationName => FormatAutomationValue("Developers", DevelopersDisplay);
+
+    public string ReleaseDateAutomationName => FormatAutomationValue("Release date", ReleaseDateDisplay);
+
+    public string PlatformsAutomationName => FormatAutomationValue("Platforms", PlatformsDisplay);
+
+    public string GenresAutomationName => FormatAutomationValue("Genres", GenresDisplay);
+
+    public string SeriesAutomationName => FormatAutomationValue("Series", SeriesDisplay);
+
+    public string TagsAutomationName => FormatAutomationValue("Tags", TagsDisplay);
+
+    public string CompletionStatusAutomationName => FormatAutomationValue("Completion status", CompletionStatusDisplay);
+
+    public string ScoresAutomationName => FormatAutomationValue("Scores", ScoresDisplay);
+
+    public string HeroMetadataDisplay
+    {
+        get
+        {
+            var parts = new List<string>(5);
+            AddPart(parts, SourceDisplay);
+            AddPart(parts, StatusLabel);
+            AddPart(parts, FormatBoundedList(Platforms, HeroMaxPlatforms, includeOverflowSuffix: false));
+            AddPart(parts, FormatBoundedList(Genres, HeroMaxGenres, includeOverflowSuffix: false));
+            AddPart(parts, FormatBoundedList(Series, HeroMaxSeries, includeOverflowSuffix: false));
+            return string.Join(" · ", parts);
+        }
+    }
 
     public string UserScoreDisplay => UserScore is int score
         ? string.Create(CultureInfo.InvariantCulture, $"{score}/100")
@@ -167,6 +313,49 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
             ? string.Concat(char.ToUpperInvariant(single[0]), char.ToUpperInvariant(single[1]))
             : char.ToUpperInvariant(single[0]).ToString();
     }
+
+    private static void AddPart(List<string> parts, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            parts.Add(value.Trim());
+        }
+    }
+
+    private static string FormatAutomationValue(string label, string value) =>
+        value.Length > 0 ? $"{label}: {value}" : label;
+
+    internal static string FormatBoundedList(IReadOnlyList<string>? items, int maxItems, bool includeOverflowSuffix)
+    {
+        if (items is null || items.Count == 0 || maxItems <= 0)
+        {
+            return string.Empty;
+        }
+
+        var valid = new List<string>(items.Count);
+        foreach (var item in items)
+        {
+            if (!string.IsNullOrWhiteSpace(item))
+            {
+                valid.Add(item.Trim());
+            }
+        }
+
+        if (valid.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (valid.Count <= maxItems)
+        {
+            return string.Join(", ", valid);
+        }
+
+        var head = string.Join(", ", valid.Take(maxItems));
+        return includeOverflowSuffix
+            ? string.Create(CultureInfo.InvariantCulture, $"{head}, +{valid.Count - maxItems} more")
+            : head;
+    }
 }
 
 /// <summary>One dynamic source filter option surfaced in the library source selector.</summary>
@@ -209,6 +398,8 @@ public sealed class LibraryViewModel
     private readonly bool ownsPlugins;
     private LibraryDatabase? database;
     private LibraryService? service;
+    private volatile MetadataNameLookup metadataLookup = MetadataNameLookup.Empty;
+    private int metadataLookupReadCount;
     private int pageOffset;
     private int? pageLimit = PageSize;
     private CancellationToken lifetimeToken;
@@ -227,6 +418,8 @@ public sealed class LibraryViewModel
     internal CancellationToken QueryToken => currentQueryToken;
 
     internal CancellationToken LifetimeToken => lifetimeCts?.Token ?? lifetimeToken;
+
+    internal int MetadataLookupReadCount => Volatile.Read(ref metadataLookupReadCount);
 
     internal string DatabasePath => databasePath;
 
@@ -400,7 +593,12 @@ public sealed class LibraryViewModel
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         var service = this.service ?? throw new InvalidOperationException("The library has not been opened.");
         cancellationToken.ThrowIfCancellationRequested();
-        var categories = await database!.ReadAsync(session => session.Metadata<Category>().GetAllAsync(), cancellationToken).ConfigureAwait(false);
+        var (categories, lookup) = await database!.ReadAsync(async session =>
+        {
+            var storedCategories = await session.Metadata<Category>().GetAllAsync().ConfigureAwait(false);
+            var metadata = await ReadMetadataLookupAsync(session, cancellationToken).ConfigureAwait(false);
+            return (storedCategories, metadata);
+        }, cancellationToken).ConfigureAwait(false);
         var collectionId = categories.Any(category => category.Value.Id == CollectionId) ? CollectionId : null;
         var sourceOptions = BuildSourceFilterOptions(plugins);
         var effectiveSourceFilter = SourceFilter;
@@ -430,16 +628,17 @@ public sealed class LibraryViewModel
         // Compute the whole result before publishing it. A superseded request never writes its
         // rows, selection or status over the current query's result.
         var rows = page.Games
-            .Select(game => CreateRow(game.Value, groupLabels.GetValueOrDefault(game.Value.Id)))
+            .Select(game => CreateRow(game.Value, lookup, groupLabels.GetValueOrDefault(game.Value.Id)))
             .ToArray();
         var first = rows.Length > 0 ? rows[0] : null;
-        var selected = first is null ? null : await LoadDetailsAsync(first, cancellationToken).ConfigureAwait(false);
+        var selected = first is null ? null : await LoadDetailsAsync(first, lookup, allowRefresh: false, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (requestGeneration != Volatile.Read(ref generation))
         {
             return;
         }
 
+        metadataLookup = lookup;
         CollectionId = collectionId;
         SourceFilter = effectiveSourceFilter;
         SourcePluginFilterId = effectiveSourcePluginId;
@@ -601,7 +800,7 @@ public sealed class LibraryViewModel
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        Selected = await LoadDetailsAsync(row, cancellationToken).ConfigureAwait(false);
+        Selected = await LoadDetailsAsync(row, metadataLookup, allowRefresh: true, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task NextPageAsync(CancellationToken cancellationToken = default)
@@ -665,14 +864,19 @@ public sealed class LibraryViewModel
         return LibraryFilter.FromSettings(settings);
     }
 
-    private async Task<LibraryRow> LoadDetailsAsync(LibraryRow row, CancellationToken cancellationToken)
+    private async Task<LibraryRow> LoadDetailsAsync(
+        LibraryRow row,
+        MetadataNameLookup lookup,
+        bool allowRefresh,
+        CancellationToken cancellationToken)
     {
-        return await database!.ReadAsync(async session =>
+        var observedGeneration = Volatile.Read(ref generation);
+        var (detail, refreshedLookup) = await database!.ReadAsync(async session =>
         {
             var stored = await session.Games.GetAsync(row.Id).ConfigureAwait(false);
             if (stored is null)
             {
-                return row with
+                return (row with
                 {
                     SteamPlayAppId = null,
                     HeroicPlayUri = null,
@@ -682,10 +886,19 @@ public sealed class LibraryViewModel
                     HasFilePlayAction = false,
                     HasEmulatorPlayAction = false,
                     LaunchTargetDisplay = "Not configured",
-                };
+                }, (MetadataNameLookup?)null);
             }
 
             var game = stored.Value;
+            MetadataNameLookup? updatedLookup = null;
+            var activeLookup = lookup;
+            if (allowRefresh && !activeLookup.ContainsAllReferences(game))
+            {
+                updatedLookup = (await ReadMetadataLookupAsync(session, cancellationToken).ConfigureAwait(false))
+                    .WithKnownMissingReferences(game);
+                activeLookup = updatedLookup;
+            }
+
             var origin = await session.StoreMetadata.GetAsync(row.Id).ConfigureAwait(false);
             var source = StoreCatalog.GetDisplayName(game.PluginId, plugins);
             var fields = new List<string>(2);
@@ -698,8 +911,15 @@ public sealed class LibraryViewModel
                 fields.Add($"Cover · {(game.CoverImage == origin?.ImportedCover ? source : "Library")}");
             }
 
-            return CreateRow(game, row.GroupLabel) with { MetadataSources = string.Join("  |  ", fields) };
+            return (CreateRow(game, activeLookup, row.GroupLabel) with { MetadataSources = string.Join("  |  ", fields) }, updatedLookup);
         }, cancellationToken).ConfigureAwait(false);
+
+        if (refreshedLookup is not null && observedGeneration == Volatile.Read(ref generation))
+        {
+            metadataLookup = refreshedLookup;
+        }
+
+        return detail;
     }
 
     internal Task<TitlePreferenceState> ReadTitlePreferencesAsync(Guid? gameId) =>
@@ -713,7 +933,7 @@ public sealed class LibraryViewModel
 
             var game = await session.Games.GetAsync(id).ConfigureAwait(false)
                 ?? throw new KeyNotFoundException($"Game {id} was not found.");
-            return new TitlePreferenceState(preference, CreateRow(game.Value),
+            return new TitlePreferenceState(preference, CreateRow(game.Value, metadataLookup),
                 await session.Titles.GetAsync(id).ConfigureAwait(false),
                 await session.Titles.GetLinkedTitlesAsync(id).ConfigureAwait(false));
         }, LifetimeToken);
@@ -770,7 +990,7 @@ public sealed class LibraryViewModel
             return false;
         }
 
-        Selected = CreateRow(stored.Value);
+        Selected = CreateRow(stored.Value, metadataLookup);
         return true;
     }
 
@@ -1053,7 +1273,25 @@ public sealed class LibraryViewModel
         return counts;
     }
 
-    private LibraryRow CreateRow(Game game, string? groupLabel = null)
+    private async Task<MetadataNameLookup> ReadMetadataLookupAsync(LibrarySession session, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref metadataLookupReadCount);
+        var genres = await session.Metadata<Genre>().GetAllAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var companies = await session.Metadata<Company>().GetAllAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var platforms = await session.Metadata<Playnite.Core.Models.Platform>().GetAllAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var series = await session.Metadata<Series>().GetAllAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var tags = await session.Metadata<Tag>().GetAllAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var completionStatuses = await session.Metadata<CompletionStatus>().GetAllAsync().ConfigureAwait(false);
+        return MetadataNameLookup.Create(genres, companies, platforms, series, tags, completionStatuses);
+    }
+
+    private LibraryRow CreateRow(Game game, MetadataNameLookup lookup, string? groupLabel = null)
     {
         var isSteam = game.PluginId == SteamPluginId;
         var hasSourceInfo = plugins.TryGetSource(game.PluginId, out var sourceInfo);
@@ -1128,8 +1366,18 @@ public sealed class LibraryViewModel
             IsSteam = isSteam,
             PlaytimeSeconds = game.Playtime,
             PlayCount = game.PlayCount,
+            ReleaseDate = game.ReleaseDate is { Year: > 0 } releaseDate ? releaseDate : null,
             ReleaseYear = game.ReleaseYear,
             UserScore = game.UserScore,
+            CriticScore = game.CriticScore,
+            CommunityScore = game.CommunityScore,
+            Genres = lookup.ResolveGenres(game.GenreIds),
+            Publishers = lookup.ResolveCompanies(game.PublisherIds),
+            Developers = lookup.ResolveCompanies(game.DeveloperIds),
+            Platforms = lookup.ResolvePlatforms(game.PlatformIds),
+            Tags = lookup.ResolveTags(game.TagIds),
+            Series = lookup.ResolveSeries(game.SeriesIds),
+            CompletionStatus = lookup.ResolveCompletionStatus(game.CompletionStatusId),
             LastActivity = game.LastActivity,
             CoverImage = game.CoverImage,
             BackgroundImage = game.BackgroundImage,
@@ -1285,6 +1533,7 @@ public sealed class LibraryViewModel
     /// <summary>Releases the instance-owned references; the host view calls this on unload.</summary>
     public void Dispose()
     {
+        Interlocked.Increment(ref generation);
         lifetimeCts?.Cancel();
         lifetimeCts?.Dispose();
         lifetimeCts = null;
@@ -1295,6 +1544,7 @@ public sealed class LibraryViewModel
         Rows = [];
         Groups = [];
         Selected = null;
+        metadataLookup = MetadataNameLookup.Empty;
         service = null;
         database = null;
         if (ownsPlugins)
@@ -1302,5 +1552,169 @@ public sealed class LibraryViewModel
             plugins.Dispose();
         }
         Status = "disposed";
+    }
+
+    private sealed class MetadataNameLookup
+    {
+        public static readonly MetadataNameLookup Empty = new(
+            new Dictionary<Guid, string?>(),
+            new Dictionary<Guid, string?>(),
+            new Dictionary<Guid, string?>(),
+            new Dictionary<Guid, string?>(),
+            new Dictionary<Guid, string?>(),
+            new Dictionary<Guid, string?>(),
+            new HashSet<Guid>());
+
+        private readonly Dictionary<Guid, string?> genres;
+        private readonly Dictionary<Guid, string?> companies;
+        private readonly Dictionary<Guid, string?> platforms;
+        private readonly Dictionary<Guid, string?> series;
+        private readonly Dictionary<Guid, string?> tags;
+        private readonly Dictionary<Guid, string?> completionStatuses;
+        private readonly HashSet<Guid> knownMissingIds;
+
+        private MetadataNameLookup(
+            Dictionary<Guid, string?> genres,
+            Dictionary<Guid, string?> companies,
+            Dictionary<Guid, string?> platforms,
+            Dictionary<Guid, string?> series,
+            Dictionary<Guid, string?> tags,
+            Dictionary<Guid, string?> completionStatuses,
+            HashSet<Guid> knownMissingIds)
+        {
+            this.genres = genres;
+            this.companies = companies;
+            this.platforms = platforms;
+            this.series = series;
+            this.tags = tags;
+            this.completionStatuses = completionStatuses;
+            this.knownMissingIds = knownMissingIds;
+        }
+
+        public static MetadataNameLookup Create(
+            IReadOnlyList<StoredMetadata<Genre>> genres,
+            IReadOnlyList<StoredMetadata<Company>> companies,
+            IReadOnlyList<StoredMetadata<Playnite.Core.Models.Platform>> platforms,
+            IReadOnlyList<StoredMetadata<Series>> series,
+            IReadOnlyList<StoredMetadata<Tag>> tags,
+            IReadOnlyList<StoredMetadata<CompletionStatus>> completionStatuses) =>
+            new(
+                BuildMap(genres),
+                BuildMap(companies),
+                BuildMap(platforms),
+                BuildMap(series),
+                BuildMap(tags),
+                BuildMap(completionStatuses),
+                new HashSet<Guid>());
+
+        public MetadataNameLookup WithKnownMissingReferences(Game game)
+        {
+            HashSet<Guid>? missing = null;
+            CollectMissing(genres, game.GenreIds, ref missing);
+            CollectMissing(companies, game.PublisherIds, ref missing);
+            CollectMissing(companies, game.DeveloperIds, ref missing);
+            CollectMissing(platforms, game.PlatformIds, ref missing);
+            CollectMissing(series, game.SeriesIds, ref missing);
+            CollectMissing(tags, game.TagIds, ref missing);
+            if (game.CompletionStatusId != Guid.Empty && !completionStatuses.ContainsKey(game.CompletionStatusId))
+            {
+                missing ??= new HashSet<Guid>(knownMissingIds);
+                missing.Add(game.CompletionStatusId);
+            }
+
+            return missing is null
+                ? this
+                : new MetadataNameLookup(genres, companies, platforms, series, tags, completionStatuses, missing);
+        }
+
+        public bool ContainsAllReferences(Game game) =>
+            ContainsAll(genres, game.GenreIds)
+            && ContainsAll(companies, game.PublisherIds)
+            && ContainsAll(companies, game.DeveloperIds)
+            && ContainsAll(platforms, game.PlatformIds)
+            && ContainsAll(series, game.SeriesIds)
+            && ContainsAll(tags, game.TagIds)
+            && (game.CompletionStatusId == Guid.Empty
+                || completionStatuses.ContainsKey(game.CompletionStatusId)
+                || knownMissingIds.Contains(game.CompletionStatusId));
+
+        public IReadOnlyList<string> ResolveGenres(IReadOnlyList<Guid>? ids) => ResolveNames(genres, ids);
+
+        public IReadOnlyList<string> ResolveCompanies(IReadOnlyList<Guid>? ids) => ResolveNames(companies, ids);
+
+        public IReadOnlyList<string> ResolvePlatforms(IReadOnlyList<Guid>? ids) => ResolveNames(platforms, ids);
+
+        public IReadOnlyList<string> ResolveSeries(IReadOnlyList<Guid>? ids) => ResolveNames(series, ids);
+
+        public IReadOnlyList<string> ResolveTags(IReadOnlyList<Guid>? ids) => ResolveNames(tags, ids);
+
+        public string? ResolveCompletionStatus(Guid id) =>
+            id != Guid.Empty && completionStatuses.TryGetValue(id, out var name) ? name : null;
+
+        private static Dictionary<Guid, string?> BuildMap<T>(IReadOnlyList<StoredMetadata<T>> items) where T : DatabaseObject
+        {
+            var map = new Dictionary<Guid, string?>(items.Count);
+            foreach (var item in items)
+            {
+                map[item.Value.Id] = string.IsNullOrWhiteSpace(item.Value.Name) ? null : item.Value.Name.Trim();
+            }
+
+            return map;
+        }
+
+        private void CollectMissing(Dictionary<Guid, string?> map, IReadOnlyList<Guid>? ids, ref HashSet<Guid>? missing)
+        {
+            if (ids is null || ids.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var id in ids)
+            {
+                if (id != Guid.Empty && !map.ContainsKey(id))
+                {
+                    missing ??= new HashSet<Guid>(knownMissingIds);
+                    missing.Add(id);
+                }
+            }
+        }
+
+        private bool ContainsAll(Dictionary<Guid, string?> map, IReadOnlyList<Guid>? ids)
+        {
+            if (ids is null || ids.Count == 0)
+            {
+                return true;
+            }
+
+            foreach (var id in ids)
+            {
+                if (id != Guid.Empty && !map.ContainsKey(id) && !knownMissingIds.Contains(id))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static IReadOnlyList<string> ResolveNames(Dictionary<Guid, string?> map, IReadOnlyList<Guid>? ids)
+        {
+            if (ids is null || ids.Count == 0 || map.Count == 0)
+            {
+                return ImmutableArray<string>.Empty;
+            }
+
+            var resolved = ImmutableArray.CreateBuilder<string>(ids.Count);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in ids)
+            {
+                if (id != Guid.Empty && map.TryGetValue(id, out var name) && name is not null && seen.Add(name))
+                {
+                    resolved.Add(name);
+                }
+            }
+
+            return resolved.Count == 0 ? ImmutableArray<string>.Empty : resolved.ToImmutable();
+        }
     }
 }

@@ -57,12 +57,40 @@ time. Games without artwork show their titles over the theme's background.
 Selecting **Game details** in **PS5ish** opens a dedicated full-window Game
 Details screen over the selected game's artwork, hiding the library header and
 carousel while presenting title, source/status, release year, playtime, last
-played, **Play**, plugin commands/badges/sections, description, and **Back to
+played, a structured metadata card (publishers, developers, full release date,
+platforms, genres, series, bounded tags with `+N more`, completion status, and
+critic/community/user scores, collapsing rows with no data), **Play**, plugin
+commands/badges/sections, a plain-text formatted description, and **Back to
 library**. Use Left/Right to move focus across **Play**, plugin commands/links,
 and **Back to library**, Up/Down to scroll, A to activate, and B, Escape, or
 **Back to library** to return to the carousel on the same game. Choose
 **Theme: PS5ish** to return to **Grid**. The fullscreen choice is saved
 independently of the desktop theme.
+
+### Rich metadata and description formatting
+
+Both **PS5ish** hero chrome and dedicated **Game details** read the metadata
+tables the SQLite library already stores (`genre`, `company`, `platform`,
+`series`, `tag`, `category`, and `completion_status`) once per page load without
+schema changes or per-selection SQLite queries:
+
+- The **PS5ish** hero displays a concise metadata line under the title (source,
+  install status, first platform, up to two genres, and first series, omitting
+  empty parts) alongside the quick-stats card and **Play** / **`•••` Game
+  details** / **Game menu** actions.
+- Dedicated **Game details** displays a read-only structured metadata card for
+  **Publishers**, **Developers**, **Release Date**, **Platforms**, **Genres**,
+  **Series** (each multi-value list capped at four items with a `+N more`
+  suffix), **Tags** (capped at eight items with a `+N more` suffix),
+  **Completion Status**, and **Scores**. Rows with no data collapse, and sparse
+  games hide the card entirely.
+- Game descriptions in both **PS5ish** and **Grid** details pass through
+  `DescriptionTextFormatter`, which converts stored HTML paragraphs, line
+  breaks, list items, and common entities into bounded plain text without a
+  WebView or raw HTML rendering.
+- All metadata text is read-only and carries semantic `AutomationProperties.Name`
+  values without changing **Grid** or **PS5ish** keyboard and controller focus
+  order.
 
 This layout is based on [David Griggs' PS5ish 5.0.3](https://github.com/davidkgriggs/PS5ish/tree/c0659d82058f22b98d4df0545a38904c8a2530fa)
 (`source/Views/Main.xaml`, `source/DerivedStyles/ListGameItemTemplate.xaml`,

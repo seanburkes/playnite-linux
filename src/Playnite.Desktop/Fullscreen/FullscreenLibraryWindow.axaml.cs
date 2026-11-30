@@ -767,7 +767,11 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Border>("ShowcaseQuickStats").IsVisible = visible && preferences.ShowQuickStats;
         Control<Button>("ShowcaseDetailsButton").IsVisible = visible;
         Control<TextBlock>("ShowcaseTitle").Text = row?.Name;
-        Control<TextBlock>("ShowcaseSubtitle").Text = row is null ? null : $"{row.SourceDisplay} · {row.StatusLabel}";
+        var subtitle = Control<TextBlock>("ShowcaseSubtitle");
+        var heroMetadata = row?.HeroMetadataDisplay;
+        subtitle.Text = heroMetadata;
+        AutomationProperties.SetName(subtitle,
+            string.IsNullOrWhiteSpace(heroMetadata) ? "Game metadata" : $"Game metadata: {heroMetadata}");
         Control<TextBlock>("ShowcasePlaytime").Text = row?.PlaytimeDisplay ?? string.Empty;
         Control<TextBlock>("ShowcaseLastPlayed").Text = row?.LastPlayedDisplay ?? string.Empty;
         Control<TextBlock>("ShowcaseReleaseYear").Text = row?.ReleaseYearDisplay ?? string.Empty;
@@ -1710,7 +1714,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         DismissMenus();
         Control<TextBlock>("DetailsText").Text = row.Name;
         Control<TextBlock>("DetailsStatusText").Text = string.Empty;
-        Control<TextBlock>("DetailsDescription").IsVisible = false;
+        var description = Control<TextBlock>("DetailsDescription");
+        description.Text = string.Empty;
+        description.IsVisible = false;
         var actions = Control<WrapPanel>("DetailsPluginActions");
         actions.Children.Clear();
         actions.IsVisible = false;
@@ -1753,8 +1759,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<TextBlock>("DetailsText").Text =
             $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.PlayCountDisplay}";
         var description = Control<TextBlock>("DetailsDescription");
-        description.Text = detail.Description;
-        description.IsVisible = !string.IsNullOrWhiteSpace(detail.Description);
+        var formattedDescription = detail.FormattedDescription;
+        description.Text = formattedDescription;
+        description.IsVisible = !string.IsNullOrWhiteSpace(formattedDescription);
         var actions = Control<WrapPanel>("DetailsPluginActions");
         PopulatePluginActions(actions, PluginCommandPlacement.GameContext, detail);
         actions.IsVisible = actions.Children.Count > 0;

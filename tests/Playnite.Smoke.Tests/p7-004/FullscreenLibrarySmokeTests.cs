@@ -2642,6 +2642,356 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Fact]
+    public async Task Fullscreen_rich_metadata_displays_hero_and_details_collapses_empty_rows_formats_html_and_preserves_focus_order()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-fullscreen-rich-metadata-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+
+            var actionGenre = new Genre(Guid.NewGuid()) { Name = "Action" };
+            var rpgGenre = new Genre(Guid.NewGuid()) { Name = "RPG" };
+            var adventureGenre = new Genre(Guid.NewGuid()) { Name = "Adventure" };
+            var publisher = new Company(Guid.NewGuid()) { Name = "Bandai Namco" };
+            var developer = new Company(Guid.NewGuid()) { Name = "FromSoftware" };
+            var pcPlatform = new Playnite.Core.Models.Platform(Guid.NewGuid()) { Name = "PC" };
+            var linuxPlatform = new Playnite.Core.Models.Platform(Guid.NewGuid()) { Name = "Linux" };
+            var soulsSeries = new Series(Guid.NewGuid()) { Name = "Souls" };
+            var darkFantasySeries = new Series(Guid.NewGuid()) { Name = "Dark Fantasy" };
+            var playingStatus = new CompletionStatus(Guid.NewGuid()) { Name = "Playing" };
+            var completedStatus = new CompletionStatus(Guid.NewGuid()) { Name = "Completed" };
+            var tags = Enumerable.Range(1, 10)
+                .Select(index => new Tag(Guid.NewGuid()) { Name = $"Tag {index:D2}" })
+                .ToArray();
+
+            var richGame = new Game(Guid.NewGuid(), "220", "A Elden Ring")
+            {
+                PluginId = StoreCatalog.SteamPluginId,
+                IsInstalled = true,
+                Playtime = 10800,
+                LastActivity = new DateTime(2026, 11, 25, 10, 0, 0, DateTimeKind.Utc),
+                ReleaseDate = new ReleaseDate(2022, 2, 25),
+                GenreIds = [actionGenre.Id, rpgGenre.Id, adventureGenre.Id],
+                PublisherIds = [publisher.Id],
+                DeveloperIds = [developer.Id],
+                PlatformIds = [pcPlatform.Id, linuxPlatform.Id],
+                SeriesIds = [soulsSeries.Id, darkFantasySeries.Id],
+                TagIds = tags.Select(tag => tag.Id).ToList(),
+                CompletionStatusId = playingStatus.Id,
+                CriticScore = 96,
+                CommunityScore = 94,
+                UserScore = 95,
+                Description = "<p>Rise, <strong>Tarnished</strong> &amp; explore.</p><ul><li>Open world</li><li>Boss battles</li></ul><script>alert('x')</script>",
+            };
+            var partialGame = new Game(Guid.NewGuid(), "partial", "B Partial Game")
+            {
+                IsInstalled = true,
+                ReleaseDate = new ReleaseDate(2023, 5),
+                GenreIds = [rpgGenre.Id],
+                Description = "<p>Line one<br/>Line two</p>",
+            };
+            var sparseGame = new Game(Guid.NewGuid(), "sparse", "C Sparse Game")
+            {
+                IsInstalled = true,
+                Description = "<p>   </p><br/>",
+            };
+
+            await database.WriteAsync(async session =>
+            {
+                foreach (var genre in new[] { actionGenre, rpgGenre, adventureGenre })
+                {
+                    await session.Metadata<Genre>().AddAsync(new StoredMetadata<Genre>(genre));
+                }
+                foreach (var company in new[] { publisher, developer })
+                {
+                    await session.Metadata<Company>().AddAsync(new StoredMetadata<Company>(company));
+                }
+                foreach (var platform in new[] { pcPlatform, linuxPlatform })
+                {
+                    await session.Metadata<Playnite.Core.Models.Platform>().AddAsync(new StoredMetadata<Playnite.Core.Models.Platform>(platform));
+                }
+                foreach (var series in new[] { soulsSeries, darkFantasySeries })
+                {
+                    await session.Metadata<Series>().AddAsync(new StoredMetadata<Series>(series));
+                }
+                foreach (var status in new[] { playingStatus, completedStatus })
+                {
+                    await session.Metadata<CompletionStatus>().AddAsync(new StoredMetadata<CompletionStatus>(status));
+                }
+                foreach (var tag in tags)
+                {
+                    await session.Metadata<Tag>().AddAsync(new StoredMetadata<Tag>(tag));
+                }
+                await session.Games.AddAsync(new StoredGame(richGame));
+                await session.Games.AddAsync(new StoredGame(partialGame));
+                await session.Games.AddAsync(new StoredGame(sparseGame));
+                return true;
+            }, token);
+
+            var handler = new ProtonDbHandler();
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
+            Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
+            host.SettingsStore.Set(ProtonDbPlugin.PluginId, ProtonDbPlugin.OnlineLookupSettingKey, "true");
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1280, Height = 720 };
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var subtitle = fullscreen.FindControl<TextBlock>("ShowcaseSubtitle")!;
+                    var playtime = fullscreen.FindControl<TextBlock>("ShowcasePlaytime")!;
+                    var lastPlayed = fullscreen.FindControl<TextBlock>("ShowcaseLastPlayed")!;
+                    var releaseYear = fullscreen.FindControl<TextBlock>("ShowcaseReleaseYear")!;
+                    var playButton = fullscreen.FindControl<Button>("PlayButton")!;
+                    var showcaseDetails = fullscreen.FindControl<Button>("ShowcaseDetailsButton")!;
+                    var gameMenuButton = fullscreen.FindControl<Button>("GameMenuButton")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var detailsPlay = fullscreen.FindControl<Button>("DetailsPlayButton")!;
+                    var detailsBack = fullscreen.FindControl<Button>("DetailsBackButton")!;
+                    var detailsDescription = fullscreen.FindControl<TextBlock>("DetailsDescription")!;
+                    var detailsActions = fullscreen.FindControl<WrapPanel>("DetailsPluginActions")!;
+                    var detailsBadges = fullscreen.FindControl<WrapPanel>("DetailsPluginBadges")!;
+                    var detailsSections = fullscreen.FindControl<StackPanel>("DetailsPluginSections")!;
+                    var themeButton = fullscreen.FindControl<Button>("ThemeButton")!;
+
+                    // 1. PS5ish hero shows concise bounded metadata line with quick stats and actions intact.
+                    Assert.Equal(1, model.MetadataLookupReadCount);
+                    Assert.Equal(richGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal("Steam · Installed · PC · Action, RPG · Souls", subtitle.Text);
+                    Assert.Equal("Game metadata: Steam · Installed · PC · Action, RPG · Souls", AutomationProperties.GetName(subtitle));
+                    Assert.Equal("3h", playtime.Text);
+                    Assert.Equal("2026-11-25", lastPlayed.Text);
+                    Assert.Equal("2022", releaseYear.Text);
+
+                    // PS5ish home focus order is unchanged (metadata is read-only).
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(playButton, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(showcaseDetails, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(gameMenuButton, fullscreen.FocusManager.GetFocusedElement());
+
+                    // 2. PS5ish dedicated Game Details shows all 9 metadata rows, tags cap (+2 more), formatted HTML description, and plugin slots.
+                    Click(showcaseDetails);
+                    await fullscreen.OperationTask;
+                    Assert.True(details.IsVisible);
+                    fullscreen.UpdateLayout();
+
+                    var metadataCard = Assert.Single(details.GetVisualDescendants().OfType<Border>(), border => border.Name == "ShowcaseDetailsMetadataCard");
+                    Assert.True(metadataCard.IsVisible);
+                    Assert.Equal("Game metadata", AutomationProperties.GetName(metadataCard));
+
+                    var expectedRows = new (string RowName, string ValueName, string ExpectedText, string ExpectedAutomation)[]
+                    {
+                        ("ShowcaseDetailsPublishersRow", "ShowcaseDetailsPublishers", "Bandai Namco", "Publishers: Bandai Namco"),
+                        ("ShowcaseDetailsDevelopersRow", "ShowcaseDetailsDevelopers", "FromSoftware", "Developers: FromSoftware"),
+                        ("ShowcaseDetailsReleaseDateRow", "ShowcaseDetailsReleaseDate", "2022-02-25", "Release date: 2022-02-25"),
+                        ("ShowcaseDetailsPlatformsRow", "ShowcaseDetailsPlatforms", "PC, Linux", "Platforms: PC, Linux"),
+                        ("ShowcaseDetailsGenresRow", "ShowcaseDetailsGenres", "Action, RPG, Adventure", "Genres: Action, RPG, Adventure"),
+                        ("ShowcaseDetailsSeriesRow", "ShowcaseDetailsSeries", "Souls, Dark Fantasy", "Series: Souls, Dark Fantasy"),
+                        ("ShowcaseDetailsTagsRow", "ShowcaseDetailsTags", "Tag 01, Tag 02, Tag 03, Tag 04, Tag 05, Tag 06, Tag 07, Tag 08, +2 more",
+                            "Tags: Tag 01, Tag 02, Tag 03, Tag 04, Tag 05, Tag 06, Tag 07, Tag 08, +2 more"),
+                        ("ShowcaseDetailsCompletionStatusRow", "ShowcaseDetailsCompletionStatus", "Playing", "Completion status: Playing"),
+                        ("ShowcaseDetailsScoresRow", "ShowcaseDetailsScores", "Critic 96/100 · Community 94/100 · User 95/100",
+                            "Scores: Critic 96/100 · Community 94/100 · User 95/100"),
+                    };
+
+                    foreach (var (rowName, valueName, expectedText, expectedAutomation) in expectedRows)
+                    {
+                        var rowGrid = Assert.Single(details.GetVisualDescendants().OfType<Grid>(), grid => grid.Name == rowName);
+                        Assert.True(rowGrid.IsVisible, $"Expected {rowName} to be visible for populated game.");
+                        var valueText = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == valueName);
+                        Assert.Equal(expectedText, valueText.Text);
+                        Assert.Equal(expectedAutomation, AutomationProperties.GetName(valueText));
+                    }
+
+                    Assert.True(detailsDescription.IsVisible);
+                    Assert.Equal("Rise, Tarnished & explore.\n\n• Open world\n• Boss battles", detailsDescription.Text);
+                    Assert.DoesNotContain("<", detailsDescription.Text, StringComparison.Ordinal);
+                    Assert.Null(AutomationProperties.GetName(detailsDescription));
+                    Assert.Equal("Game description", AutomationProperties.GetHelpText(detailsDescription));
+                    Assert.Equal(1, model.MetadataLookupReadCount);
+                    Assert.Equal("ProtonDB: Gold", Assert.IsType<TextBlock>(Assert.IsType<Button>(Assert.Single(detailsBadges.Children)).Content).Text);
+                    Assert.Contains(detailsSections.GetLogicalDescendants().OfType<TextBlock>(), text => text.Text == "Tier: Gold");
+
+                    // PS5ish Details focus order is unchanged: Play -> Refresh ProtonDB -> badge link -> section link -> Back to library.
+                    Assert.Same(detailsPlay, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(Assert.Single(detailsActions.Children), fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(Assert.Single(detailsBadges.Children), fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Equal("View on ProtonDB", Assert.IsType<TextBlock>(Assert.IsType<Button>(fullscreen.FocusManager.GetFocusedElement()).Content).Text);
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(detailsBack, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.False(details.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // 3. Moving carousel selection updates hero immediately with zero SQLite metadata reads and collapses empty parts.
+                    var lastOperation = fullscreen.OperationTask;
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(lastOperation, fullscreen.OperationTask);
+                    Assert.Equal(1, model.MetadataLookupReadCount);
+                    Assert.Equal(partialGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal("Library · Installed · RPG", subtitle.Text);
+                    Assert.Equal("Game metadata: Library · Installed · RPG", AutomationProperties.GetName(subtitle));
+
+                    // Partial game shows only its populated Details rows (Release Date and Genres) and collapses all 7 empty rows.
+                    Click(showcaseDetails);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(1, model.MetadataLookupReadCount);
+                    fullscreen.UpdateLayout();
+                    Assert.True(Assert.Single(details.GetVisualDescendants().OfType<Border>(), b => b.Name == "ShowcaseDetailsMetadataCard").IsVisible);
+                    Assert.True(Assert.Single(details.GetVisualDescendants().OfType<Grid>(), g => g.Name == "ShowcaseDetailsReleaseDateRow").IsVisible);
+                    Assert.True(Assert.Single(details.GetVisualDescendants().OfType<Grid>(), g => g.Name == "ShowcaseDetailsGenresRow").IsVisible);
+                    Assert.Equal("2023-05", Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsReleaseDate").Text);
+                    Assert.Equal("RPG", Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsGenres").Text);
+                    foreach (var emptyRowName in new[]
+                    {
+                        "ShowcaseDetailsPublishersRow", "ShowcaseDetailsDevelopersRow", "ShowcaseDetailsPlatformsRow",
+                        "ShowcaseDetailsSeriesRow", "ShowcaseDetailsTagsRow", "ShowcaseDetailsCompletionStatusRow", "ShowcaseDetailsScoresRow",
+                    })
+                    {
+                        Assert.False(Assert.Single(details.GetVisualDescendants().OfType<Grid>(), g => g.Name == emptyRowName).IsVisible,
+                            $"Expected {emptyRowName} to be collapsed for partial game.");
+                    }
+                    Assert.True(detailsDescription.IsVisible);
+                    Assert.Equal("Line one\nLine two", detailsDescription.Text);
+                    fullscreen.HandleController(GamepadButton.Back);
+
+                    // 4. Sparse game omits empty hero parts, collapses the whole metadata card and every row, and hides markup-only description.
+                    lastOperation = fullscreen.OperationTask;
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(lastOperation, fullscreen.OperationTask);
+                    Assert.Equal(sparseGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal("Library · Installed", subtitle.Text);
+
+                    Click(showcaseDetails);
+                    await fullscreen.OperationTask;
+                    fullscreen.UpdateLayout();
+                    Assert.False(Assert.Single(details.GetVisualDescendants().OfType<Border>(), b => b.Name == "ShowcaseDetailsMetadataCard").IsVisible);
+                    foreach (var (rowName, _, _, _) in expectedRows)
+                    {
+                        Assert.False(Assert.Single(details.GetVisualDescendants().OfType<Grid>(), g => g.Name == rowName).IsVisible,
+                            $"Expected {rowName} to be collapsed for sparse game.");
+                    }
+                    Assert.False(detailsDescription.IsVisible);
+                    Assert.Equal(string.Empty, detailsDescription.Text);
+                    Assert.Equal(1, model.MetadataLookupReadCount);
+                    Assert.Same(detailsBack, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // 5. Updating metadata in SQLite (new genre + renamed status) and reloading updates both hero and Details without stale metadata.
+                    var newGenre = new Genre(Guid.NewGuid()) { Name = "Soulslike" };
+                    await database.WriteAsync(async dbSession =>
+                    {
+                        await dbSession.Metadata<Genre>().AddAsync(new StoredMetadata<Genre>(newGenre));
+                        completedStatus.Name = "Finished";
+                        await dbSession.Metadata<CompletionStatus>().UpdateAsync(new StoredMetadata<CompletionStatus>(completedStatus));
+                        var stored = (await dbSession.Games.GetAsync(sparseGame.Id))!;
+                        stored.Value.GenreIds = [newGenre.Id];
+                        stored.Value.CompletionStatusId = completedStatus.Id;
+                        await dbSession.Games.UpdateAsync(stored);
+                        return true;
+                    }, token);
+                    Click(showcaseDetails);
+                    await fullscreen.OperationTask;
+                    fullscreen.UpdateLayout();
+                    Assert.True(Assert.Single(details.GetVisualDescendants().OfType<Border>(), b => b.Name == "ShowcaseDetailsMetadataCard").IsVisible);
+                    Assert.Equal("Soulslike", Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsGenres").Text);
+                    Assert.Equal("Finished", Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), tb => tb.Name == "ShowcaseDetailsCompletionStatus").Text);
+                    fullscreen.HandleController(GamepadButton.Back);
+
+                    // Reloading the page refreshes cached Rows so the PS5ish hero also reflects the updated genre.
+                    await model.ReloadCurrentPageAsync(token);
+                    Assert.Equal("Library · Installed · Soulslike", Assert.Single(model.Rows, row => row.Id == sparseGame.Id).HeroMetadataDisplay);
+
+                    // 6. Switch PS5ish -> Grid -> PS5ish while Details is open, then verify Grid inline Details and focus order.
+                    fullscreen.KeyPress(Key.Home, RawInputModifiers.None, PhysicalKey.Home, "");
+                    Assert.Equal(richGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Click(showcaseDetails);
+                    await fullscreen.OperationTask;
+                    Assert.True(details.IsVisible);
+                    Click(themeButton);
+                    Assert.Equal("Theme: Grid", themeButton.Content);
+                    Assert.True(details.IsVisible);
+                    Assert.True(fullscreen.FindControl<TextBlock>("DetailsText")!.IsVisible);
+                    Assert.Empty(details.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "ShowcaseDetailsMetadataCard"));
+                    Assert.Equal("Rise, Tarnished & explore.\n\n• Open world\n• Boss battles", detailsDescription.Text);
+                    Click(themeButton);
+                    Assert.Equal("Theme: PS5ish", themeButton.Content);
+                    Assert.True(details.IsVisible);
+                    fullscreen.UpdateLayout();
+                    Assert.True(Assert.Single(details.GetVisualDescendants().OfType<Border>(), b => b.Name == "ShowcaseDetailsMetadataCard").IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+
+                    Click(themeButton);
+                    Assert.Equal("Theme: Grid", themeButton.Content);
+                    Assert.False(fullscreen.FindControl<StackPanel>("ShowcaseSummary")!.IsVisible);
+
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(playButton, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(gameMenuButton, fullscreen.FocusManager.GetFocusedElement());
+
+                    var detailsButton = fullscreen.FindControl<Button>("DetailsButton")!;
+                    Click(detailsButton);
+                    await fullscreen.OperationTask;
+                    fullscreen.UpdateLayout();
+                    Assert.True(details.IsVisible);
+                    Assert.True(fullscreen.FindControl<TextBlock>("DetailsText")!.IsVisible);
+                    Assert.Empty(details.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "ShowcaseDetailsMetadataCard"));
+                    Assert.True(detailsDescription.IsVisible);
+                    Assert.Equal("Rise, Tarnished & explore.\n\n• Open world\n• Boss battles", detailsDescription.Text);
+                    Assert.Same(detailsButton, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(Assert.Single(detailsActions.Children), fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Grid inline Details on sparse game clears previous description cleanly.
+                    fullscreen.KeyPress(Key.End, RawInputModifiers.None, PhysicalKey.End, "");
+                    Assert.Equal(sparseGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Click(detailsButton);
+                    await fullscreen.OperationTask;
+                    Assert.False(detailsDescription.IsVisible);
+                    Assert.Equal(string.Empty, detailsDescription.Text);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static Task DispatchAsync(HeadlessUnitTestSession session, Func<Task> action, CancellationToken token) =>
         session.Dispatch(async () =>
         {
