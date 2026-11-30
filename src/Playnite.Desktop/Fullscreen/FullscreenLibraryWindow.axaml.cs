@@ -22,6 +22,7 @@ using Playnite.Platform.Linux;
 using Playnite.Platform.Linux.Integration;
 using Playnite.Platform.Sessions;
 using Playnite.SDK;
+using Playnite.Steam;
 
 namespace Playnite.Desktop.Fullscreen;
 
@@ -75,12 +76,15 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     internal FullscreenLibraryWindow(LibraryViewModel model, SteamPlayRequest steamPlay,
         DesktopGameSessionManager? sessions = null, HeroicPlayRequest? heroicPlay = null, LunaPlayRequest? lunaPlay = null,
-        INotificationsAPI? notifications = null)
+        INotificationsAPI? notifications = null, IFullscreenAudioPlayer? audio = null, ISteamUriOpener? trailerOpener = null)
     {
         this.model = model;
         this.model.UseContinuousListing();
         this.model.UseInitialFilter(LibraryFilterMode.Installed);
         this.steamPlay = steamPlay;
+        media = new FullscreenMediaLocator(Path.GetDirectoryName(Path.GetFullPath(model.DatabasePath))!);
+        this.audio = audio ?? new SdlAudioPlayer();
+        this.trailerOpener = trailerOpener ?? new SteamPlayRequest.DesktopOpener();
         this.lunaPlay = lunaPlay ?? LunaPlayRequest.CreateDefault();
         this.sessions = sessions;
         this.notifications = notifications ?? new NotificationsApi(new FullscreenNotificationHost());
@@ -120,19 +124,33 @@ public sealed partial class FullscreenLibraryWindow : Window
             if (sessions is not null)
             {
                 sessions.SessionUpdated -= OnSessionUpdated;
+                sessions.SessionCompleted -= OnMediaSessionCompleted;
             }
             HideGameStatusOverlay(restoreFocus: false);
             CancelHeroStats();
             StopController();
             StopClock();
             DisposeArtwork();
+            mediaWaves.Clear();
+            this.audio.Dispose();
         };
-        Activated += (_, _) => RestoreGameFocus();
-        Deactivated += (_, _) => handedOffFocus |= returnGame.HasValue;
+        Activated += (_, _) =>
+        {
+            _ = UpdateAmbientAudioAsync();
+            RestoreGameFocus();
+        };
+        Deactivated += (_, _) =>
+        {
+            _ = UpdateAmbientAudioAsync();
+            handedOffFocus |= returnGame.HasValue;
+        };
+        AddHandler(GotFocusEvent, OnMediaFocus, RoutingStrategies.Bubble);
+        AddHandler(Button.ClickEvent, OnMediaButtonClick, RoutingStrategies.Bubble, handledEventsToo: true);
         games.AddHandler(KeyDownEvent, OnGridKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         Opened += OnOpened;
         preferences = model.Plugins.GetFullscreenPreferences();
+        this.audio.SetVolume(preferences.Volume);
         UpdateClock();
         UpdateFilterUi();
         UpdateControllerHints();
@@ -160,6 +178,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (sessions is not null)
         {
             sessions.SessionUpdated += OnSessionUpdated;
+            sessions.SessionCompleted += OnMediaSessionCompleted;
         }
 
         try
@@ -171,6 +190,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             if (sessions is not null)
             {
                 sessions.SessionUpdated -= OnSessionUpdated;
+                sessions.SessionCompleted -= OnMediaSessionCompleted;
             }
 
             StopController();
@@ -286,6 +306,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (args.Key == Key.Enter)
         {
             args.Handled = true;
+            _ = PlayUiCueAsync(FullscreenAudioCue.Activation);
             await PlayAsync();
             return;
         }
@@ -338,6 +359,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (games.SelectedIndex != next)
         {
             games.SelectedIndex = next;
+            _ = PlayUiCueAsync(FullscreenAudioCue.Navigation);
         }
 
         games.ScrollIntoView(next);
@@ -573,6 +595,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         trackedLaunch = true;
+        _ = UpdateAmbientAudioAsync();
         try
         {
             ShowGameStatusOverlay(game, isPlayAction);
@@ -605,13 +628,20 @@ public sealed partial class FullscreenLibraryWindow : Window
         finally
         {
             trackedLaunch = false;
+            _ = UpdateAmbientAudioAsync();
             HideGameStatusOverlay(restoreFocus: false);
         }
     }
 
     private void OnSessionUpdated(ActiveGameSession session) => Dispatcher.Post(() =>
     {
-        if (fullscreenClosed || lifetime.IsCancellationRequested || returnGame != session.GameId)
+        if (fullscreenClosed || lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _ = UpdateAmbientAudioAsync();
+        if (returnGame != session.GameId)
         {
             return;
         }
@@ -1336,7 +1366,9 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        var previous = preferences;
         preferences = next;
+        ApplyAudioPreferences(previous);
         ApplyPreferenceVisibility();
         UpdateSettingsUi();
     }
@@ -1372,7 +1404,9 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         var preferencesSaved = model.Plugins.SetFullscreenPreferences(FullscreenPreferences.Default);
         var themeSaved = model.Plugins.SetActiveFullscreenThemeId(FullscreenTheme.Grid.Id);
+        var previous = preferences;
         preferences = FullscreenPreferences.Default;
+        ApplyAudioPreferences(previous);
         ApplyTheme(FullscreenTheme.Grid, preserveSheets: true);
         ApplyPreferenceVisibility();
         UpdateSettingsUi();
@@ -1443,6 +1477,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetToggleState("ShowClockToggle", "Show clock", preferences.ShowClock);
         SetToggleState("ShowHintsToggle", "Show controller hints", preferences.ShowControllerHints);
         SetToggleState("ShowQuickStatsToggle", "Show quick stats", preferences.ShowQuickStats);
+        UpdateAudioSettingsUi();
         SetClockFormatChoice("ClockFormatSystemButton", "System", FullscreenClockFormat.System);
         SetClockFormatChoice("ClockFormat12Button", "12-hour", FullscreenClockFormat.TwelveHour);
         SetClockFormatChoice("ClockFormat24Button", "24-hour", FullscreenClockFormat.TwentyFourHour);
@@ -1540,13 +1575,14 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         var immersive = visible && HasDedicatedDetails;
         DetailsScroller.IsVisible = visible;
-        Control<ContentControl>("DetailsLayout").DataContext =
-            visible ? row ?? model.Selected ?? games.SelectedItem as LibraryRow : null;
+        var detail = visible ? row ?? model.Selected ?? games.SelectedItem as LibraryRow : null;
+        Control<ContentControl>("DetailsLayout").DataContext = detail;
         Classes.Set("immersive-details", immersive);
         DetailsScroller.Classes.Set("immersive", immersive);
         Control<TextBlock>("DetailsText").IsVisible = !immersive;
         Control<Button>("DetailsPlayButton").IsVisible = immersive;
         Control<Button>("DetailsBackButton").IsVisible = immersive;
+        UpdateTrailerAction(immersive, detail);
         var detailsStatus = Control<TextBlock>("DetailsStatusText");
         detailsStatus.IsVisible = immersive && !string.IsNullOrWhiteSpace(detailsStatus.Text);
         UpdateActions();
@@ -2313,8 +2349,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
         if (SettingsPanel.IsVisible)
         {
-            NavigateOverlayMenu(button, focused,
-                SettingsPanel.GetLogicalDescendants().OfType<Button>().Where(item => item.IsEffectivelyVisible).ToArray());
+            NavigateSettings(button, focused);
             return;
         }
 

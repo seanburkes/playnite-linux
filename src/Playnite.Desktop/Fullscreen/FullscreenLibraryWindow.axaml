@@ -434,6 +434,8 @@
           <TextBlock x:Name="DetailsText" TextWrapping="Wrap" FontWeight="SemiBold" />
           <Button x:Name="DetailsPlayButton" Classes="primary-cta" HorizontalAlignment="Left"
                   Content="Play" Click="OnPlay" IsVisible="False" />
+          <Button x:Name="PlayTrailerButton" Classes="secondary-cta" HorizontalAlignment="Left"
+                  Content="Play trailer" AutomationProperties.Name="Play trailer" Click="OnPlayTrailer" IsVisible="False" />
           <WrapPanel x:Name="DetailsPluginActions" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
           <TextBlock x:Name="DetailsStatusText" IsVisible="False" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite" />
@@ -637,6 +639,18 @@
                       Click="OnToggleShowHints" />
               <Button x:Name="ShowQuickStatsToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleShowQuickStats" />
+              <Button x:Name="UiSoundsToggle" Classes="secondary-cta overlay-menu-item"
+                      Click="OnToggleUiSounds" />
+              <Button x:Name="AmbientAudioToggle" Classes="secondary-cta overlay-menu-item"
+                      Click="OnToggleAmbientAudio" />
+              <StackPanel Spacing="4">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="Volume" Classes="section-label" />
+                  <TextBlock x:Name="FullscreenVolumeValue" Grid.Column="1" />
+                </Grid>
+                <Slider x:Name="FullscreenVolumeSlider" Minimum="0" Maximum="1" SmallChange="0.05"
+                        AutomationProperties.Name="Volume" ValueChanged="OnVolumeChanged" />
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
           <StackPanel Grid.Row="2" Spacing="4">

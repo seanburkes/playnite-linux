@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -3365,6 +3366,361 @@ public sealed class FullscreenLibrarySmokeTests
                 finishSlow.TrySetResult();
             }
         }, token);
+    }
+
+    [Fact]
+    public async Task Audio_cues_require_opt_in_and_settings_survive_a_new_window_and_host()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-media-settings-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var settings = Path.Combine(directory.FullName, "plugin-settings");
+            WriteFullscreenAudio(directory);
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "alpha", "Alpha") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "bravo", "Bravo") { IsInstalled = true });
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                using var host = new PluginHost(PluginSurface.Fullscreen, settingsStore: new FilePluginSettingsStore(settings));
+                var audio = new RecordingAudio();
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(new LibraryViewModel(path, host, ownsPlugins: false),
+                    new SteamPlayRequest(new Opener()), audio: audio);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var uiSounds = fullscreen.FindControl<Button>("UiSoundsToggle")!;
+                    var ambient = fullscreen.FindControl<Button>("AmbientAudioToggle")!;
+                    var volume = fullscreen.FindControl<Slider>("FullscreenVolumeSlider")!;
+                    var menu = fullscreen.FindControl<Button>("MainMenuButton")!;
+
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Equal(1, games.SelectedIndex);
+                    Click(menu);
+                    Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+                    Assert.Empty(audio.Played);
+                    Assert.Equal(0.5, volume.Value);
+                    Assert.Equal("UI sounds: Off", uiSounds.Content);
+                    Assert.Equal("Ambient audio: Off", ambient.Content);
+
+                    Click(uiSounds);
+                    Click(ambient);
+                    volume.Value = 0.7;
+                    volume.Focus();
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Equal(0.75, volume.Value, 8);
+                    Assert.Equal(volume.Value, audio.Volume);
+                    PumpUntil(() => audio.Played.Contains(FullscreenAudioCue.Activation), token);
+
+                    Click(fullscreen.FindControl<Button>("CloseSettingsButton")!);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    games.Focus();
+                    var navigationCount = audio.Played.Count(cue => cue == FullscreenAudioCue.Navigation);
+                    fullscreen.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, "");
+                    Assert.Equal(0, games.SelectedIndex);
+                    PumpUntil(() => audio.Played.Count(cue => cue == FullscreenAudioCue.Navigation) > navigationCount, token);
+
+                    var activationCount = audio.Played.Count(cue => cue == FullscreenAudioCue.Activation);
+                    menu.Focus();
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    PumpUntil(() => audio.Played.Count(cue => cue == FullscreenAudioCue.Activation) > activationCount, token);
+
+                    var values = host.SettingsStore.GetAll(PluginHost.HostStatePluginId);
+                    Assert.Equal("true", values["fullscreen.audio.ui.enabled"]);
+                    Assert.Equal("true", values["fullscreen.audio.ambient.enabled"]);
+                    Assert.Equal("0.75", values["fullscreen.audio.volume"]);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+                Assert.True(audio.Disposed);
+            }, token);
+
+            await DispatchAsync(session, async () =>
+            {
+                using var host = new PluginHost(PluginSurface.Fullscreen, settingsStore: new FilePluginSettingsStore(settings));
+                var audio = new RecordingAudio();
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(new LibraryViewModel(path, host, ownsPlugins: false),
+                    new SteamPlayRequest(new Opener()), audio: audio);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("MainMenuButton")!);
+                    Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+                    Assert.Equal("UI sounds: On", fullscreen.FindControl<Button>("UiSoundsToggle")!.Content);
+                    Assert.Equal("Ambient audio: On", fullscreen.FindControl<Button>("AmbientAudioToggle")!.Content);
+                    Assert.Equal(0.75, fullscreen.FindControl<Slider>("FullscreenVolumeSlider")!.Value);
+                    Assert.Equal(0.75, audio.Volume);
+
+                    Click(fullscreen.FindControl<Button>("ResetSettingsButton")!);
+                    Click(fullscreen.FindControl<Button>("ConfirmationConfirmButton")!);
+                    Assert.Equal(FullscreenPreferences.Default, host.GetFullscreenPreferences());
+                    Assert.Equal(0.5, audio.Volume);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("NaN", 0.5)]
+    [InlineData("Infinity", 0.5)]
+    [InlineData("bad volume", 0.5)]
+    [InlineData("-1.5", 0)]
+    [InlineData("1.5", 1)]
+    public void Fullscreen_audio_preferences_fall_back_or_clamp_persisted_values(string volume, double expected)
+    {
+        using var host = new PluginHost(PluginSurface.Fullscreen);
+        host.SettingsStore.SetMany(PluginHost.HostStatePluginId, new Dictionary<string, string?>
+        {
+            ["fullscreen.audio.ui.enabled"] = "yes",
+            ["fullscreen.audio.ambient.enabled"] = "nope",
+            ["fullscreen.audio.volume"] = volume,
+        });
+
+        Assert.Equal(FullscreenPreferences.Default with { Volume = expected }, host.GetFullscreenPreferences());
+        Assert.True(host.SetFullscreenPreferences(FullscreenPreferences.Default with { Volume = 10 }));
+        Assert.Equal("1", host.SettingsStore.GetAll(PluginHost.HostStatePluginId)["fullscreen.audio.volume"]);
+    }
+
+    [Fact]
+    public async Task Ambient_audio_pauses_for_focus_loss_and_tracked_games_and_resumes_after_both_clear()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-media-ambient-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            WriteFullscreenAudio(directory);
+            var game = new Game(Guid.NewGuid(), "tracked", "Tracked game")
+            {
+                IsInstalled = true,
+                GameActions = [new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" }],
+            };
+            await SeedFullscreenGamesAsync(path, token, game);
+            using var host = new PluginHost(PluginSurface.Fullscreen);
+            Assert.True(host.SetFullscreenPreferences(FullscreenPreferences.Default with { AmbientAudioEnabled = true }));
+            var rig = new StatusSessionRig(new ProcessIdentity(99103, 100103, 99103));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var inhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(rig, rig, rig.Delay, TimeProvider.System,
+                    inhibition, new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var audio = new RecordingAudio();
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(new LibraryViewModel(path, host, ownsPlugins: false),
+                    new SteamPlayRequest(new Opener()), sessions, audio: audio);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    SetHeadlessWindowActivation(fullscreen, true);
+                    PumpUntil(() => audio.AmbientPlaying, token);
+                    Assert.Equal(FullscreenAudioCue.Ambient, Assert.Single(audio.Played));
+
+                    SetHeadlessWindowActivation(fullscreen, false);
+                    Assert.False(audio.AmbientPlaying);
+                    SetHeadlessWindowActivation(fullscreen, true);
+                    Assert.True(audio.AmbientPlaying);
+
+                    Click(fullscreen.FindControl<Button>("PlayButton")!);
+                    await rig.Delay.WaitForEnterAsync(token);
+                    Assert.True(sessions.HasActiveSession);
+                    Assert.False(audio.AmbientPlaying);
+                    SetHeadlessWindowActivation(fullscreen, false);
+                    SetHeadlessWindowActivation(fullscreen, true);
+                    Assert.False(audio.AmbientPlaying);
+                    SetHeadlessWindowActivation(fullscreen, false);
+                    rig.IsProcessPresent = false;
+                    rig.Delay.ReleaseOnce();
+                    await fullscreen.OperationTask;
+                    Assert.False(sessions.HasActiveSession);
+                    Assert.False(audio.AmbientPlaying);
+
+                    SetHeadlessWindowActivation(fullscreen, true);
+                    Assert.True(audio.AmbientPlaying);
+                    Assert.Single(audio.Played);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+                Assert.True(audio.Disposed);
+                Assert.False(audio.AmbientPlaying);
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Only_dedicated_details_with_a_valid_local_trailer_offer_the_desktop_handoff()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite trailer's files ");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var valid = new Game(Guid.NewGuid(), "../../outside", "Alpha with trailer") { IsInstalled = true };
+            var missing = new Game(Guid.NewGuid(), "missing", "Bravo without trailer") { IsInstalled = true };
+            await SeedFullscreenGamesAsync(path, token, valid, missing);
+            var folder = directory.CreateSubdirectory(Path.Combine("fullscreen-media", "games", valid.Id.ToString("D")));
+            var trailer = Path.Combine(folder.FullName, "trailer.mp4");
+            File.WriteAllBytes(trailer, FullscreenMediaLocatorTests.TrailerHeader("mp4"));
+            var opener = new Opener();
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                using var host = new PluginHost(PluginSurface.Fullscreen);
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(new LibraryViewModel(path, host, ownsPlugins: false),
+                    new SteamPlayRequest(new Opener()), audio: new RecordingAudio(), trailerOpener: opener);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<Button>("DetailsButton")!;
+                    var back = fullscreen.FindControl<Button>("DetailsBackButton")!;
+                    var action = fullscreen.FindControl<Button>("PlayTrailerButton")!;
+                    Assert.Equal(valid.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.False(action.IsVisible);
+
+                    Click(details);
+                    await fullscreen.OperationTask;
+                    Assert.True(action.IsEffectivelyVisible);
+                    back.Focus();
+                    Assert.Same(back, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Same(action, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    var request = Assert.Single(opener.Requests);
+                    Assert.Equal("/usr/bin/xdg-open", request.Executable);
+                    Assert.Equal(trailer, Assert.Single(request.Arguments));
+
+                    var replacement = Path.Combine(directory.FullName, "outside.mp4");
+                    File.Move(trailer, replacement);
+                    File.CreateSymbolicLink(trailer, replacement);
+                    Click(action);
+                    Assert.False(action.IsVisible);
+                    Assert.Single(opener.Requests);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Click(details);
+                    await fullscreen.OperationTask;
+                    Assert.False(action.IsVisible);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    games.SelectedIndex = 1;
+                    Assert.Equal(missing.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Click(details);
+                    await fullscreen.OperationTask;
+                    Assert.False(action.IsVisible);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    File.Delete(trailer);
+                    File.Move(replacement, trailer);
+                    Click(fullscreen.FindControl<Button>("ThemeButton")!);
+                    games.SelectedIndex = 0;
+                    Click(details);
+                    await fullscreen.OperationTask;
+                    Assert.False(action.IsVisible);
+                    Assert.Single(opener.Requests);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static void WriteFullscreenAudio(DirectoryInfo library)
+    {
+        var folder = library.CreateSubdirectory(Path.Combine("fullscreen-media", "audio"));
+        var wave = FullscreenMediaLocatorTests.MakeWave();
+        foreach (var file in new[] { "navigation.wav", "activation.wav", "background.wav" })
+        {
+            File.WriteAllBytes(Path.Combine(folder.FullName, file), wave);
+        }
+    }
+
+    private static void SetHeadlessWindowActivation(Window window, bool active)
+    {
+        // The headless backend has no window manager to deliver activation changes.
+        var method = active ? "HandleActivated" : "HandleDeactivated";
+        typeof(WindowBase).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
+    }
+
+    private sealed class RecordingAudio : IFullscreenAudioPlayer
+    {
+        public List<FullscreenAudioCue> Played { get; } = [];
+        public bool AmbientPlaying { get; private set; }
+        public double Volume { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public void Play(FullscreenAudioCue cue, byte[] wave)
+        {
+            Assert.False(Disposed);
+            Assert.Equal(FullscreenMediaLocatorTests.MakeWave(), wave);
+            Played.Add(cue);
+            AmbientPlaying |= cue == FullscreenAudioCue.Ambient;
+        }
+
+        public void SetVolume(double volume) => Volume = volume;
+
+        public void SetAmbientPaused(bool paused) => AmbientPlaying = !paused;
+
+        public void Stop(FullscreenAudioCue cue)
+        {
+            if (cue == FullscreenAudioCue.Ambient)
+            {
+                AmbientPlaying = false;
+            }
+        }
+
+        public void Dispose()
+        {
+            Disposed = true;
+            AmbientPlaying = false;
+        }
     }
 
     [Theory]

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Playnite.Core.Plugins;
 
 /// <summary>Clock display format for the fullscreen shell.</summary>
@@ -33,6 +35,22 @@ public sealed record FullscreenPreferences
 
     /// <summary>Gets whether the hero quick-stats card is shown.</summary>
     public bool ShowQuickStats { get; init; } = true;
+
+    public bool UiSoundsEnabled { get; init; }
+
+    public bool AmbientAudioEnabled { get; init; }
+
+    private double volume = 0.5;
+
+    public double Volume
+    {
+        get => volume;
+        init => volume = double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0.5;
+    }
+
+    internal static double ParseVolume(string? raw) =>
+        double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var volume)
+            ? volume : Default.Volume;
 
     /// <summary>Converts a clock format to its persisted form.</summary>
     public static string ToStorageValue(FullscreenClockFormat format) => format switch
