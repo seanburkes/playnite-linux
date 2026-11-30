@@ -18,6 +18,9 @@
     <ItemsPanelTemplate x:Key="FullscreenCarouselPanel">
       <VirtualizingStackPanel Orientation="Horizontal" />
     </ItemsPanelTemplate>
+    <ItemsPanelTemplate x:Key="FullscreenCompactPanel">
+      <VirtualizingStackPanel Orientation="Vertical" />
+    </ItemsPanelTemplate>
     <DataTemplate x:Key="FullscreenGridTile" x:DataType="shell:LibraryRow">
       <Border Background="{DynamicResource PlayniteSurfaceBrush}"
               BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
@@ -35,6 +38,32 @@
                      HorizontalAlignment="Center" VerticalAlignment="Center" />
           <Image x:Name="CarouselCover" Stretch="UniformToFill"
                  Loaded="OnCarouselCoverLoaded" Unloaded="OnCarouselCoverUnloaded" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+    <DataTemplate x:Key="FullscreenCompactTile" x:DataType="shell:LibraryRow">
+      <Border Classes="compact-tile" Background="{DynamicResource CompactRowSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
+              CornerRadius="8" Padding="10"
+              AutomationProperties.Name="{Binding Name}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
+          <Border Classes="compact-cover" CornerRadius="6" ClipToBounds="True"
+                  Background="{DynamicResource PlayniteInputBackgroundBrush}">
+            <Grid>
+              <TextBlock x:Name="CompactFallbackTitle" Text="{Binding Name}" Margin="6" FontSize="11"
+                         TextWrapping="Wrap" TextAlignment="Center"
+                         IsVisible="{Binding #CompactCover.Source, Converter={x:Static converters:ObjectConverters.IsNull}}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <Image x:Name="CompactCover" Stretch="UniformToFill"
+                     Loaded="OnCarouselCoverLoaded" Unloaded="OnCarouselCoverUnloaded" />
+            </Grid>
+          </Border>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+            <TextBlock Text="{Binding Name}" TextWrapping="Wrap" MaxLines="2"
+                       TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+            <TextBlock Classes="muted" Text="{Binding SourceDisplay}" TextWrapping="Wrap"
+                       MaxLines="1" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
         </Grid>
       </Border>
     </DataTemplate>
@@ -143,6 +172,65 @@
         </StackPanel>
       </Border>
     </ControlTemplate>
+    <ControlTemplate x:Key="CompactDetailsTemplate" TargetType="ContentControl">
+      <Border x:DataType="shell:LibraryRow" HorizontalAlignment="Stretch" VerticalAlignment="Top"
+              Margin="0" Padding="28" CornerRadius="14"
+              Background="{DynamicResource CompactDetailsSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="28">
+          <Border Classes="compact-details-cover" CornerRadius="10" ClipToBounds="True"
+                  Background="{DynamicResource PlayniteInputBackgroundBrush}">
+            <Grid>
+              <TextBlock x:Name="CompactDetailsFallbackTitle" Text="{Binding Name}" Margin="12"
+                         TextWrapping="Wrap" TextAlignment="Center"
+                         IsVisible="{Binding #CompactDetailsCover.Source, Converter={x:Static converters:ObjectConverters.IsNull}}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <Image x:Name="CompactDetailsCover" Stretch="UniformToFill"
+                     Loaded="OnCarouselCoverLoaded" Unloaded="OnCarouselCoverUnloaded" />
+            </Grid>
+          </Border>
+          <StackPanel Grid.Column="1" Spacing="14">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="section-label" Text="GAME DETAILS" />
+              <TextBlock x:Name="CompactDetailsTitle" FontSize="34" FontWeight="SemiBold"
+                         Text="{Binding Name}" TextWrapping="Wrap" />
+              <WrapPanel ItemSpacing="16" LineSpacing="4">
+                <TextBlock Classes="muted" Text="{Binding SourceDisplay}" />
+                <TextBlock Classes="muted" Text="{Binding StatusLabel}" />
+              </WrapPanel>
+            </StackPanel>
+            <WrapPanel ItemSpacing="28" LineSpacing="8">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="section-label" Text="RELEASE YEAR" />
+                <TextBlock x:Name="CompactDetailsReleaseYear" Text="{Binding ReleaseYearDisplay}" />
+              </StackPanel>
+              <StackPanel Spacing="4">
+                <TextBlock Classes="section-label" Text="PLAYTIME" />
+                <TextBlock x:Name="CompactDetailsPlaytime" Text="{Binding PlaytimeDisplay}" />
+              </StackPanel>
+              <StackPanel Spacing="4">
+                <TextBlock Classes="section-label" Text="LAST PLAYED" />
+                <TextBlock x:Name="CompactDetailsLastPlayed" Text="{Binding LastPlayedDisplay}" />
+              </StackPanel>
+            </WrapPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding HasPublishers}">
+              <TextBlock Classes="section-label" Text="PUBLISHERS" />
+              <TextBlock x:Name="CompactDetailsPublishers" Text="{Binding PublishersDisplay}" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding HasDevelopers}">
+              <TextBlock Classes="section-label" Text="DEVELOPERS" />
+              <TextBlock x:Name="CompactDetailsDevelopers" Text="{Binding DevelopersDisplay}" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding HasGenres}">
+              <TextBlock Classes="section-label" Text="GENRES" />
+              <TextBlock x:Name="CompactDetailsGenres" Text="{Binding GenresDisplay}" TextWrapping="Wrap" />
+            </StackPanel>
+            <ContentPresenter x:Name="PART_ContentPresenter"
+                              Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+    </ControlTemplate>
     <ResourceDictionary x:Key="Ps5ishPalette">
       <SolidColorBrush x:Key="PlayniteWindowBackgroundBrush" Color="#10182C" />
       <SolidColorBrush x:Key="PlayniteSurfaceBrush" Color="#19253B" />
@@ -160,6 +248,26 @@
       <SolidColorBrush x:Key="ShowcaseDetailsSurfaceBrush" Color="#ED10182C" />
       <SolidColorBrush x:Key="ShowcaseChromeSurfaceBrush" Color="#990D1426" />
       <SolidColorBrush x:Key="ShowcaseCardSurfaceBrush" Color="#B810182C" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="CompactPalette">
+      <SolidColorBrush x:Key="PlayniteWindowBackgroundBrush" Color="#0E1512" />
+      <SolidColorBrush x:Key="PlayniteSurfaceBrush" Color="#17211D" />
+      <SolidColorBrush x:Key="PlayniteInputBackgroundBrush" Color="#121B17" />
+      <SolidColorBrush x:Key="PlayniteRaisedHoverBrush" Color="#22332B" />
+      <SolidColorBrush x:Key="PlayniteBorderBrush" Color="#5F7A6D" />
+      <SolidColorBrush x:Key="PlayniteControlBorderBrush" Color="#7D9A8C" />
+      <SolidColorBrush x:Key="PlayniteTextPrimaryBrush" Color="#F3FAF6" />
+      <SolidColorBrush x:Key="PlayniteTextSecondaryBrush" Color="#D2E4DA" />
+      <SolidColorBrush x:Key="PlayniteTextMutedBrush" Color="#A3BBAF" />
+      <SolidColorBrush x:Key="PlayniteTextOnAccentBrush" Color="#0D1A14" />
+      <SolidColorBrush x:Key="PlayniteAccentBrush" Color="#A8F0C8" />
+      <SolidColorBrush x:Key="PlayniteAccentHoverBrush" Color="#C8F8DE" />
+      <SolidColorBrush x:Key="PlayniteAccentPressedBrush" Color="#7FD9A8" />
+      <SolidColorBrush x:Key="ShowcaseDetailsSurfaceBrush" Color="#ED0E1512" />
+      <SolidColorBrush x:Key="ShowcaseChromeSurfaceBrush" Color="#990C1410" />
+      <SolidColorBrush x:Key="ShowcaseCardSurfaceBrush" Color="#B80F1914" />
+      <SolidColorBrush x:Key="CompactRowSurfaceBrush" Color="#CC1A2620" />
+      <SolidColorBrush x:Key="CompactDetailsSurfaceBrush" Color="#F00F1914" />
     </ResourceDictionary>
     <LinearGradientBrush x:Key="ShowcaseScrim" StartPoint="0%,0%" EndPoint="0%,100%">
       <GradientStop Color="#D810182C" Offset="0" />
@@ -204,6 +312,43 @@
       <Setter Property="BorderThickness" Value="3" />
       <Setter Property="CornerRadius" Value="16" />
       <Setter Property="BoxShadow" Value="0 12 28 0 #99000000" />
+    </Style>
+    <Style Selector="Window.compact-layout ListBox.compact-list">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+    </Style>
+    <Style Selector="Window.compact-layout ListBox.compact-list ListBoxItem">
+      <Setter Property="Padding" Value="4,3" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Window.compact-layout ListBox.compact-list ListBoxItem:selected Border.compact-tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Border.compact-cover">
+      <Setter Property="Width" Value="88" />
+      <Setter Property="Height" Value="88" />
+    </Style>
+    <Style Selector="Border.compact-details-cover">
+      <Setter Property="Width" Value="280" />
+      <Setter Property="Height" Value="360" />
+    </Style>
+    <Style Selector="Window.compact-band-compact Border.compact-cover">
+      <Setter Property="Width" Value="64" />
+      <Setter Property="Height" Value="64" />
+    </Style>
+    <Style Selector="Window.compact-band-compact Border.compact-details-cover">
+      <Setter Property="Width" Value="180" />
+      <Setter Property="Height" Value="240" />
+    </Style>
+    <Style Selector="Window.compact-band-ultrawide Border.compact-cover">
+      <Setter Property="Width" Value="112" />
+      <Setter Property="Height" Value="112" />
+    </Style>
+    <Style Selector="Window.compact-band-ultrawide Border.compact-details-cover">
+      <Setter Property="Width" Value="340" />
+      <Setter Property="Height" Value="420" />
     </Style>
     <Style Selector="Window.showcase-theme StackPanel.grid-title">
       <Setter Property="IsVisible" Value="False" />
@@ -620,10 +765,7 @@
             <StackPanel Spacing="16">
               <StackPanel Spacing="4">
                 <TextBlock Text="Theme" Classes="section-label" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button x:Name="SettingsThemeGridButton" Classes="secondary-cta" Content="Grid" Click="OnSettingsThemeGrid" />
-                  <Button x:Name="SettingsThemePs5ishButton" Classes="secondary-cta" Content="PS5ish" Click="OnSettingsThemePs5ish" />
-                </StackPanel>
+                <StackPanel x:Name="SettingsThemeChoices" Orientation="Horizontal" Spacing="8" />
               </StackPanel>
               <Button x:Name="ShowClockToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleShowClock" />
