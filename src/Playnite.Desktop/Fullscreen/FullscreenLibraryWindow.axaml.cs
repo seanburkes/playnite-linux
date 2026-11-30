@@ -14,6 +14,7 @@ using Avalonia.Styling;
 using Playnite.Core.Database;
 using Playnite.Core.Models;
 using Playnite.Core.Plugins;
+using Playnite.Core.Queries;
 using Playnite.Desktop.Integration;
 using Playnite.Desktop.Shell;
 using Playnite.Platform.Linux;
@@ -23,13 +24,14 @@ namespace Playnite.Desktop.Fullscreen;
 
 public sealed partial class FullscreenLibraryWindow : Window
 {
-    private static readonly LibraryFilterMode[] FilterCycle =
+    private static readonly (SortOrder Value, string Label)[] SortChoices =
     [
-        LibraryFilterMode.Installed,
-        LibraryFilterMode.All,
-        LibraryFilterMode.Uninstalled,
-        LibraryFilterMode.Hidden,
-        LibraryFilterMode.Favorite,
+        (SortOrder.Name, "Name"),
+        (SortOrder.LastActivity, "Last Activity"),
+        (SortOrder.RecentActivity, "Recent Activity"),
+        (SortOrder.ReleaseDate, "Release Date"),
+        (SortOrder.Playtime, "Playtime"),
+        (SortOrder.UserScore, "User Score"),
     ];
 
     private readonly LibraryViewModel model;
@@ -47,7 +49,6 @@ public sealed partial class FullscreenLibraryWindow : Window
     private SdlGamepad? controller;
     private DispatcherTimer? controllerTimer;
     private DispatcherTimer? clockTimer;
-    private LibraryFilterMode filter = LibraryFilterMode.Installed;
     private bool actionSelectionReturnToGameMenu;
     private LibraryRow? actionSelectionRow;
     private Game? actionSelectionGame;
@@ -172,6 +173,23 @@ public sealed partial class FullscreenLibraryWindow : Window
             args.Handled = true;
             Back();
         }
+        else if (FilterPanel.IsVisible)
+        {
+            var button = args.Key switch
+            {
+                Key.Enter => GamepadButton.Accept,
+                Key.Up => GamepadButton.Up,
+                Key.Down => GamepadButton.Down,
+                Key.Left => GamepadButton.Left,
+                Key.Right => GamepadButton.Right,
+                _ => (GamepadButton?)null,
+            };
+            if (button is { } input)
+            {
+                args.Handled = true;
+                HandleController(input);
+            }
+        }
         else if (args.Key is Key.M or Key.Apps
             && !busy
             && !SearchControls.IsVisible
@@ -260,7 +278,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private async void OnPlay(object? sender, RoutedEventArgs args) => await PlayAsync();
 
-    private Task LoadPageAsync(Func<Task> load) => StartOperation(async () =>
+    private Task LoadPageAsync(Func<Task> load, Guid? selectedId = null) => StartOperation(async () =>
     {
         SetStatus("Loading library…");
         await load();
@@ -269,7 +287,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
-        ShowPage();
+        ShowPage(selectedId);
         SetStatus(model.Rows.Count == 0 ? "No games in the library." : "");
     });
 
@@ -509,6 +527,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void RestoreGameFocus(bool requireActive = true)
     {
         if ((requireActive && !IsActive)
+            || FilterPanel.IsVisible
             || LibraryActionsPanel.IsVisible
             || GameMenuPanel.IsVisible
             || ActionSelectionPanel.IsVisible
@@ -575,6 +594,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             if (!lifetime.IsCancellationRequested)
             {
                 UpdateActions();
+                UpdateFilterUi();
                 afterUpdate?.Invoke();
             }
         }
@@ -804,57 +824,139 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Button>("SearchButton").Focus();
     }
 
-    private async void OnFilter(object? sender, RoutedEventArgs args)
+    private void OnFilter(object? sender, RoutedEventArgs args)
     {
-        var next = FilterCycle[(Array.IndexOf(FilterCycle, filter) + 1) % FilterCycle.Length];
-        await ApplyFilterAsync(next);
+        if (busy || FilterPanel.IsVisible)
+        {
+            return;
+        }
+
+        DismissMenus();
+        SetDetailsVisible(false);
+        FilterPanel.IsVisible = true;
+        Classes.Set("filter-open", true);
+        UpdateFilterUi();
+        UpdateControllerHints();
+        UpdateLayout();
+        Control<StackPanel>("QuickFilterChoices").Children.OfType<Button>()
+            .First(button => button.Classes.Contains("active")).Focus(NavigationMethod.Directional);
     }
 
     private async void OnFilterPresetClicked(object? sender, RoutedEventArgs args)
     {
-        if (sender is Button { Tag: string tag } && Enum.TryParse<LibraryFilterMode>(tag, out var mode))
+        if (!busy && !FilterPanel.IsVisible && sender is Button { Tag: string tag }
+            && Enum.TryParse<LibraryFilterMode>(tag, out var mode))
         {
-            await ApplyFilterAsync(mode);
-        }
-    }
+            DismissMenus();
+            if (mode != model.FilterMode)
+            {
+                await LoadPageAsync(() => model.SetFilterAsync(mode, lifetime.Token));
+            }
 
-    private async Task ApplyFilterAsync(LibraryFilterMode next)
-    {
-        DismissMenus();
-        if (next == filter)
-        {
-            UpdateControllerHints();
             if (!lifetime.IsCancellationRequested)
             {
                 games.Focus();
             }
+        }
+    }
 
+    private async void OnResetFilters(object? sender, RoutedEventArgs args) =>
+        await ApplyFilterChoiceAsync(() => model.ResetFiltersAsync(lifetime.Token));
+
+    private Task ApplyFilterChoiceAsync(Func<Task> apply) =>
+        FilterPanel.IsVisible ? LoadPageAsync(apply, (games.SelectedItem as LibraryRow)?.Id) : Task.CompletedTask;
+
+    private void OnCloseFilter(object? sender, RoutedEventArgs args) => CloseFilter();
+
+    private void CloseFilter()
+    {
+        if (!FilterPanel.IsVisible)
+        {
             return;
         }
 
-        await LoadPageAsync(async () =>
-        {
-            await model.SetFilterAsync(next, lifetime.Token);
-            if (!lifetime.IsCancellationRequested)
-            {
-                filter = next;
-                UpdateFilterUi();
-            }
-        });
+        FilterPanel.IsVisible = false;
+        Classes.Set("filter-open", false);
         UpdateControllerHints();
-        if (!lifetime.IsCancellationRequested)
-        {
-            games.Focus();
-        }
+        games.Focus();
     }
 
     private void UpdateFilterUi()
     {
-        Control<Button>("FilterButton").Content = $"Filter: {filter}";
-        Control<Button>("InstalledPresetButton").Classes.Set("active", filter == LibraryFilterMode.Installed);
-        Control<Button>("AllPresetButton").Classes.Set("active", filter == LibraryFilterMode.All);
-        Control<Button>("FavoritesPresetButton").Classes.Set("active", filter == LibraryFilterMode.Favorite);
+        var mode = model.FilterMode;
+        Control<Button>("FilterButton").Content = $"Filter: {mode}";
+        SetFilterChoiceActive(Control<Button>("InstalledPresetButton"), mode == LibraryFilterMode.Installed);
+        SetFilterChoiceActive(Control<Button>("AllPresetButton"), mode == LibraryFilterMode.All);
+        SetFilterChoiceActive(Control<Button>("FavoritesPresetButton"), mode == LibraryFilterMode.Favorite);
+        if (!FilterPanel.IsVisible)
+        {
+            return;
+        }
+
+        UpdateFilterChoices("QuickFilterChoices", "Quick filter",
+            Enum.GetValues<LibraryFilterMode>().Select(value => (value, value.ToString())),
+            value => model.FilterMode == value, value => model.SetFilterAsync(value, lifetime.Token));
+        UpdateFilterChoices("SourceFilterChoices", "Source",
+            model.SourceFilterOptions.Select(option => (option, option.Label)),
+            value => value.PluginId == model.SourcePluginFilterId,
+            value => model.SetSourceFilterOptionAsync(value, lifetime.Token));
+        UpdateFilterChoices("CollectionFilterChoices", "Collection",
+            model.Collections.Select(collection => (collection, collection.Name)),
+            value => value.Id == model.CollectionId, value => model.SetCollectionAsync(value.Id));
+        UpdateFilterChoices("SortKeyChoices", "Sort by", SortChoices, value => value == model.SortBy,
+            value => model.SetSortAsync(value, model.Descending, lifetime.Token));
+        UpdateFilterChoices("SortDirectionChoices", "Sort direction",
+            [(false, "Ascending"), (true, "Descending")], value => value == model.Descending,
+            value => model.SetSortAsync(model.SortBy, value, lifetime.Token));
     }
+
+    private void UpdateFilterChoices<T>(string panelName, string category, IEnumerable<(T Value, string Label)> choices,
+        Func<T, bool> isActive, Func<T, Task> apply)
+    {
+        var options = choices.ToArray();
+        var items = Control<StackPanel>(panelName).Children;
+        if (!items.Cast<Button>().Select(button => (T)button.Tag!).SequenceEqual(options.Select(option => option.Value)))
+        {
+            var focused = FocusManager?.GetFocusedElement() as Button;
+            var restoreFocus = focused is not null && items.Contains(focused);
+            items.Clear();
+            foreach (var (value, label) in options)
+            {
+                var button = new Button { Content = label, Tag = value, Classes = { "secondary-cta", "overlay-menu-item" } };
+                AutomationProperties.SetName(button, $"{category}: {label}");
+                button.Click += async (_, _) =>
+                {
+                    if (!isActive(value))
+                    {
+                        await ApplyFilterChoiceAsync(() => apply(value));
+                    }
+                };
+                items.Add(button);
+            }
+
+            if (restoreFocus)
+            {
+                var target = items.Cast<Button>().FirstOrDefault(button => Equals(button.Tag, focused!.Tag))
+                    ?? items.Cast<Button>().FirstOrDefault(button => isActive((T)button.Tag!))
+                    ?? Control<Button>("CloseFilterButton");
+                UpdateLayout();
+                target.Focus(NavigationMethod.Directional);
+            }
+        }
+
+        foreach (var button in items.Cast<Button>())
+        {
+            SetFilterChoiceActive(button, isActive((T)button.Tag!));
+        }
+    }
+
+    private static void SetFilterChoiceActive(Button button, bool active)
+    {
+        button.Classes.Set("active", active);
+        AutomationProperties.SetItemStatus(button, active ? "Selected" : string.Empty);
+    }
+
+    private Border FilterPanel => Control<Border>("FilterOverlay");
 
     private ScrollViewer DetailsScroller => Control<ScrollViewer>("DetailsPanel");
 
@@ -1461,7 +1563,11 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void Back()
     {
-        if (ActionSelectionPanel.IsVisible)
+        if (FilterPanel.IsVisible)
+        {
+            CloseFilter();
+        }
+        else if (ActionSelectionPanel.IsVisible)
         {
             CloseActionSelection();
         }
@@ -1519,7 +1625,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
 
             status.Text = input.ConnectedCount > 0
-                ? ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
+                ? FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
                         ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
@@ -1549,17 +1655,19 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void UpdateControllerHints()
     {
-        Control<TextBlock>("ControllerHintText").Text = ActionSelectionPanel.IsVisible
-            ? "D-Pad / Tab: Choose play action · A / Enter: Launch · B / Esc: Back"
-            : GameMenuPanel.IsVisible
-                ? "D-Pad / Tab: Choose option · A / Enter: Select · B / Esc: Close"
-                : LibraryActionsPanel.IsVisible
-                    ? "D-Pad / Tab: Choose action · A / Enter: Run · B / Esc: Back"
-                    : SearchControls.IsVisible
-                        ? "D-Pad: Type · A / Enter: Apply · B / Esc: Cancel"
-                        : DetailsScroller.IsVisible
-                            ? "Left / Right: Choose action · Up / Down: Scroll · A / Enter: Select · B / Esc: Back"
-                            : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · M: Game menu · B / Esc: Exit";
+        Control<TextBlock>("ControllerHintText").Text = FilterPanel.IsVisible
+            ? "D-Pad / Tab: Choose filter or sort · A / Enter: Select · B / Esc: Back"
+            : ActionSelectionPanel.IsVisible
+                ? "D-Pad / Tab: Choose play action · A / Enter: Launch · B / Esc: Back"
+                : GameMenuPanel.IsVisible
+                    ? "D-Pad / Tab: Choose option · A / Enter: Select · B / Esc: Close"
+                    : LibraryActionsPanel.IsVisible
+                        ? "D-Pad / Tab: Choose action · A / Enter: Run · B / Esc: Back"
+                        : SearchControls.IsVisible
+                            ? "D-Pad: Type · A / Enter: Apply · B / Esc: Cancel"
+                            : DetailsScroller.IsVisible
+                                ? "Left / Right: Choose action · Up / Down: Scroll · A / Enter: Select · B / Esc: Back"
+                                : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · M: Game menu · B / Esc: Exit";
     }
 
     private void StopController()
@@ -1577,12 +1685,18 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        var focused = FocusManager?.GetFocusedElement();
+        if (FilterPanel.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused, FilterPanel.GetLogicalDescendants().OfType<Button>().ToArray());
+            return;
+        }
+
         if (busy)
         {
             return;
         }
 
-        var focused = FocusManager?.GetFocusedElement();
         if (ActionSelectionPanel.IsVisible)
         {
             NavigateOverlayMenu(button, focused, ActionSelectionActionButtons, Control<Button>("CloseActionSelectionButton"));
@@ -1661,9 +1775,11 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     }
 
-    private void NavigateOverlayMenu(GamepadButton button, IInputElement? focused, StackPanel items, Button closeButton)
+    private void NavigateOverlayMenu(GamepadButton button, IInputElement? focused, StackPanel items, Button closeButton) =>
+        NavigateOverlayMenu(button, focused, [.. items.Children, closeButton]);
+
+    private void NavigateOverlayMenu(GamepadButton button, IInputElement? focused, Control[] order)
     {
-        Control[] order = [.. items.Children, closeButton];
         if (button == GamepadButton.Accept && focused is Button action && order.Contains(action))
         {
             ClickControllerButton(action);

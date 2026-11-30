@@ -10,6 +10,8 @@
     <x:Double x:Key="CarouselHeight">220</x:Double>
     <x:Double x:Key="ShowcaseDetailsWidth">680</x:Double>
     <x:Double x:Key="ShowcaseDetailsTitleSize">36</x:Double>
+    <x:Double x:Key="FilterSheetWidth">440</x:Double>
+    <SolidColorBrush x:Key="FilterSheetScrim" Color="#B0080D1A" />
     <ItemsPanelTemplate x:Key="FullscreenGridPanel">
       <UniformGrid Columns="{x:Static fullscreen:FullscreenTheme.GridColumnCount}" VerticalAlignment="Top" />
     </ItemsPanelTemplate>
@@ -184,6 +186,14 @@
           <TextBlock Text="{Binding}" TextWrapping="Wrap" />
         </DataTemplate>
       </Setter>
+    </Style>
+    <Style Selector="Button.overlay-menu-item.active">
+      <Setter Property="Background" Value="{DynamicResource PlayniteInputBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Window.filter-open :is(Control).library-chrome">
+      <Setter Property="IsEnabled" Value="False" />
     </Style>
     <Style Selector="Window.immersive-details :is(Control).library-chrome">
       <Setter Property="IsVisible" Value="False" />
@@ -371,6 +381,53 @@
             <StackPanel x:Name="ActionSelectionButtons" Spacing="8" />
           </ScrollViewer>
         </DockPanel>
+      </Border>
+    </Border>
+    <Border x:Name="FilterOverlay" Grid.RowSpan="6" IsVisible="False" Background="{StaticResource FilterSheetScrim}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Filter and sort">
+      <Border MaxWidth="{StaticResource FilterSheetWidth}" HorizontalAlignment="Right" Margin="24"
+              CornerRadius="12" Padding="24" Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="16">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Filter &amp; sort" Classes="h1" />
+            <TextBlock Text="D-pad / Tab: Navigate · A / Enter: Select · B / Esc: Back"
+                       Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+          <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel Spacing="16">
+              <StackPanel Spacing="4">
+                <TextBlock Text="Quick filter" Classes="section-label" />
+                <StackPanel x:Name="QuickFilterChoices" Spacing="4" />
+              </StackPanel>
+              <StackPanel Spacing="4">
+                <TextBlock Text="Source" Classes="section-label" />
+                <StackPanel x:Name="SourceFilterChoices" Spacing="4" />
+              </StackPanel>
+              <StackPanel Spacing="4">
+                <TextBlock Text="Collection" Classes="section-label" />
+                <StackPanel x:Name="CollectionFilterChoices" Spacing="4" />
+              </StackPanel>
+              <StackPanel Spacing="4">
+                <TextBlock Text="Sort by" Classes="section-label" />
+                <StackPanel x:Name="SortKeyChoices" Spacing="4" />
+              </StackPanel>
+              <StackPanel Spacing="4">
+                <TextBlock Text="Sort direction" Classes="section-label" />
+                <StackPanel x:Name="SortDirectionChoices" Spacing="4" />
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+          <StackPanel Grid.Row="2" Spacing="4">
+            <TextBlock Text="{Binding #StatusText.Text}" Classes="muted" TextWrapping="Wrap"
+                       IsVisible="{Binding #StatusText.Text, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                       AutomationProperties.LiveSetting="Polite" />
+            <Button x:Name="ResetFiltersButton" Classes="secondary-cta overlay-menu-item" Content="Reset filters"
+                    AutomationProperties.Name="Reset filters" Click="OnResetFilters" />
+            <Button x:Name="CloseFilterButton" Classes="secondary-cta overlay-menu-item" Content="Back to library"
+                    AutomationProperties.Name="Close filter and sort" Click="OnCloseFilter" />
+          </StackPanel>
+        </Grid>
       </Border>
     </Border>
   </Grid>
