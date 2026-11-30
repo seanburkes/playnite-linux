@@ -154,10 +154,13 @@ src/Playnite.Desktop/App.cs	p7-009	5885aaa432ef880c5d900b1b5a7bf19a01f2f1f6	pull
 src/Playnite.Desktop/AssemblyMarker.cs	p2-001	9afd818ae8a695e921bb98f386bfceb83d0059db	pull/29
 src/Playnite.Desktop/AssemblyMarker.cs	p2-002	abdb82bedd0bcadfe93c1fc6f11937c55b116b7c	pull/37
 src/Playnite.Desktop/Fullscreen/FullscreenArtwork.cs	p7-004	f24c096a97899b695045089d2ab374de24a7c6ca	pull/277
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.HeroStats.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Notifications.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
+src/Playnite.Desktop/Fullscreen/FullscreenNotificationHost.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/Fullscreen/FullscreenTheme.cs	p7-004	f24c096a97899b695045089d2ab374de24a7c6ca	pull/277
-src/Playnite.Desktop/Integration/SteamPlayRequest.cs	p7-004	6c8e1374ca543ca3cb9d4134071a5842328ac1b3	pull/242
+src/Playnite.Desktop/Integration/SteamPlayRequest.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/MainWindow.axaml	p2-004	34af4f0fb6430fbc585d3b76ce85094390a26467	pull/34
 src/Playnite.Desktop/MainWindow.axaml	p7-002	e0ad0f948d3ca4441f967536c50050142431a7ee	pull/224
 src/Playnite.Desktop/MainWindow.axaml.cs	p2-004	34af4f0fb6430fbc585d3b76ce85094390a26467	pull/34
@@ -228,7 +231,7 @@ src/Playnite.Desktop/p7-004/Shell/GameLaunchEditorWindow.axaml	p7-004	325f122150
 src/Playnite.Desktop/p7-004/Shell/GameLaunchEditorWindow.axaml.cs	p7-004	325f12215044170989dd7b4bfad003277a7ec52b	pull/246
 src/Playnite.Desktop/p7-004/Shell/GameLaunchPlanner.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
 src/Playnite.Desktop/p7-004/Shell/HeroicLibrarySyncService.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
-src/Playnite.Desktop/p7-004/Shell/HeroicPlayRequest.cs	p7-004	8023b6dc0c971f2784a48656ee288633e505c877	pull/247
+src/Playnite.Desktop/p7-004/Shell/HeroicPlayRequest.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/p7-004/Shell/LibraryArtworkLoader.cs	p7-004	adfc74619c7f5b5805a0c230011187c120cf6b59	pull/245
 src/Playnite.Desktop/p7-004/Shell/LibraryGridView.axaml	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 src/Playnite.Desktop/p7-004/Shell/LibraryGridView.axaml.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
@@ -584,6 +587,7 @@ tests/Playnite.Smoke.Tests/p7-002/DialogChromeTests.cs	p7-002	1ad4a9c55f890ae956
 tests/Playnite.Smoke.Tests/p7-004/AddonPackageManagerSmokeTests.cs	p7-004	62a3e4f708cf9a1dd1c7f980b318af4e576eff65	pull/273
 tests/Playnite.Smoke.Tests/p7-004/DescriptionTextFormatterTests.cs	p7-004	a7ccd60ccbabef804e394285685890cb7eaaf955	pull/286
 tests/Playnite.Smoke.Tests/p7-004/FullscreenLibrarySmokeTests.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
+tests/Playnite.Smoke.Tests/p7-004/FullscreenNotificationHostTests.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 tests/Playnite.Smoke.Tests/p7-004/GameSessionExperienceSmokeTests.cs	p7-004	325f12215044170989dd7b4bfad003277a7ec52b	pull/246
 tests/Playnite.Smoke.Tests/p7-004/LibraryExperienceSmokeTests.cs	p7-004	adfc74619c7f5b5805a0c230011187c120cf6b59	pull/245
 tests/Playnite.Smoke.Tests/p7-004/MultiStoreExperienceSmokeTests.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
