@@ -979,6 +979,94 @@ public sealed class PluginHostTests
     }
 
     [Fact]
+    public void FullscreenPreferences_defaults_roundtrip_and_rejects_corrupt_values()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("playnite-fullscreen-preferences-");
+        try
+        {
+            var settingsRoot = Path.Combine(tempDir.FullName, "settings");
+            var store = new FilePluginSettingsStore(settingsRoot, regularFileProbe: new AlwaysRegularFileProbe());
+            var chosen = new FullscreenPreferences
+            {
+                ShowClock = false,
+                ClockFormat = FullscreenClockFormat.TwentyFourHour,
+                ShowControllerHints = false,
+                ShowQuickStats = false,
+            };
+
+            using (var host = new PluginHost(PluginSurface.Fullscreen, settingsStore: store))
+            {
+                Assert.Equal(FullscreenPreferences.Default, host.GetFullscreenPreferences());
+                Assert.True(host.SetFullscreenPreferences(chosen));
+                Assert.Equal(chosen, host.GetFullscreenPreferences());
+                Assert.Equal("false", store.Get(PluginHost.HostStatePluginId, "fullscreen.clock.show"));
+                Assert.Equal("24h", store.Get(PluginHost.HostStatePluginId, "fullscreen.clock.format"));
+                Assert.Equal("false", store.Get(PluginHost.HostStatePluginId, "fullscreen.hints.show"));
+                Assert.Equal("false", store.Get(PluginHost.HostStatePluginId, "fullscreen.quickStats.show"));
+
+                // Case-insensitive values round-trip, while an unknown enum value is refused without writing.
+                Assert.True(host.SetFullscreenPreferences(chosen with { ClockFormat = FullscreenClockFormat.TwelveHour, ShowClock = true }));
+                Assert.Equal(FullscreenClockFormat.TwelveHour, host.GetFullscreenPreferences().ClockFormat);
+                var beforeInvalid = host.GetFullscreenPreferences();
+                Assert.False(host.SetFullscreenPreferences(beforeInvalid with { ClockFormat = (FullscreenClockFormat)42 }));
+                Assert.Equal(beforeInvalid, host.GetFullscreenPreferences());
+                Assert.Contains(host.GetDiagnostics(PluginHost.HostStatePluginId),
+                    diagnostic => diagnostic.Code == "fullscreen-preferences-invalid");
+            }
+
+            // A fresh host over the same folder sees the persisted values.
+            using (var reloaded = new PluginHost(PluginSurface.Fullscreen,
+                       settingsStore: new FilePluginSettingsStore(settingsRoot, regularFileProbe: new AlwaysRegularFileProbe())))
+            {
+                var preferences = reloaded.GetFullscreenPreferences();
+                Assert.True(preferences.ShowClock);
+                Assert.Equal(FullscreenClockFormat.TwelveHour, preferences.ClockFormat);
+                Assert.False(preferences.ShowControllerHints);
+                Assert.False(preferences.ShowQuickStats);
+            }
+
+            // Malformed values fall back per field instead of failing the whole read.
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.clock.show", "maybe");
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.clock.format", "99-hour");
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.hints.show", "");
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.quickStats.show", "yes");
+            using (var corrupt = new PluginHost(PluginSurface.Fullscreen, settingsStore: store))
+            {
+                Assert.Equal(FullscreenPreferences.Default, corrupt.GetFullscreenPreferences());
+            }
+
+            // Valid whitespace/case variations still parse, and missing keys keep their defaults.
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.clock.show", " TrUe ");
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.clock.format", " 24H ");
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.hints.show", " FALSE ");
+            using (var mixed = new PluginHost(PluginSurface.Fullscreen, settingsStore: store))
+            {
+                var preferences = mixed.GetFullscreenPreferences();
+                Assert.True(preferences.ShowClock);
+                Assert.Equal(FullscreenClockFormat.TwentyFourHour, preferences.ClockFormat);
+                Assert.False(preferences.ShowControllerHints);
+                Assert.True(preferences.ShowQuickStats);
+            }
+
+            // Write failures surface as a false persist result instead of throwing.
+            using var failing = new PluginHost(PluginSurface.Fullscreen, settingsStore: new ThrowingWriteSettingsStore());
+            Assert.False(failing.SetFullscreenPreferences(FullscreenPreferences.Default));
+            Assert.Contains(failing.GetDiagnostics(PluginHost.HostStatePluginId),
+                diagnostic => diagnostic.Code == "fullscreen-preferences-persist-failed");
+
+            // Read failures fall back to defaults with a diagnostic instead of throwing.
+            using var unreadable = new PluginHost(PluginSurface.Fullscreen, settingsStore: new ThrowingReadSettingsStore());
+            Assert.Equal(FullscreenPreferences.Default, unreadable.GetFullscreenPreferences());
+            Assert.Contains(unreadable.GetDiagnostics(PluginHost.HostStatePluginId),
+                diagnostic => diagnostic.Code == "fullscreen-preferences-read-failed");
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void PluginHost_sanitizes_settings_schema_validates_atomically_and_filters_diagnostics()
     {
         var lazySettingsCalls = 0;
@@ -1663,6 +1751,15 @@ public sealed class PluginHostTests
         {
             Settings = this,
         };
+    }
+
+    private sealed class ThrowingReadSettingsStore : IPluginSettingsStore
+    {
+        public string? Get(string pluginId, string key) => throw new IOException("Read fault");
+
+        public void Set(string pluginId, string key, string? value) { }
+
+        public IReadOnlyDictionary<string, string> GetAll(string pluginId) => throw new IOException("Read fault");
     }
 
     private sealed class ThrowingWriteSettingsStore : IPluginSettingsStore

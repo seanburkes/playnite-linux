@@ -18,6 +18,10 @@ public sealed class PluginHost : IDisposable
     private const string EnabledKeyPrefix = "enabled:";
     private const string ActiveThemeKey = "theme.active";
     private const string ActiveFullscreenThemeKey = "theme.fullscreen.active";
+    private const string FullscreenClockShowKey = "fullscreen.clock.show";
+    private const string FullscreenClockFormatKey = "fullscreen.clock.format";
+    private const string FullscreenHintsShowKey = "fullscreen.hints.show";
+    private const string FullscreenQuickStatsShowKey = "fullscreen.quickStats.show";
     private const int MaxDiscoveryDepth = AddonInstallLayout.MaxDiscoveryDepth;
     private const int MaxSettingsFieldsPerPlugin = 64;
     private const int MaxSettingKeyLength = 128;
@@ -263,6 +267,81 @@ public sealed class PluginHost : IDisposable
             {
                 RecordDiagnostic(HostStatePluginId, "theme-state-persist-failed",
                     $"Could not persist active theme '{normalized ?? defaultId}': {exception.Message}");
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads the fullscreen clock, hints and quick-stats preferences from host state.
+    /// Missing or malformed values fall back to <see cref="FullscreenPreferences.Default"/>.
+    /// </summary>
+    public FullscreenPreferences GetFullscreenPreferences()
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+        }
+
+        try
+        {
+            var values = settingsStore.GetAll(HostStatePluginId);
+            return new FullscreenPreferences
+            {
+                ShowClock = FullscreenPreferences.ParseBoolean(
+                    values.GetValueOrDefault(FullscreenClockShowKey),
+                    FullscreenPreferences.Default.ShowClock),
+                ClockFormat = FullscreenPreferences.ParseClockFormat(
+                    values.GetValueOrDefault(FullscreenClockFormatKey)),
+                ShowControllerHints = FullscreenPreferences.ParseBoolean(
+                    values.GetValueOrDefault(FullscreenHintsShowKey),
+                    FullscreenPreferences.Default.ShowControllerHints),
+                ShowQuickStats = FullscreenPreferences.ParseBoolean(
+                    values.GetValueOrDefault(FullscreenQuickStatsShowKey),
+                    FullscreenPreferences.Default.ShowQuickStats),
+            };
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            RecordDiagnostic(HostStatePluginId, "fullscreen-preferences-read-failed",
+                $"Could not read persisted fullscreen preferences: {exception.Message}");
+            return FullscreenPreferences.Default;
+        }
+    }
+
+    /// <summary>Persists the fullscreen clock, hints and quick-stats preferences to host state.</summary>
+    public bool SetFullscreenPreferences(FullscreenPreferences preferences)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+        if (!Enum.IsDefined(preferences.ClockFormat))
+        {
+            RecordDiagnostic(HostStatePluginId, "fullscreen-preferences-invalid",
+                "Refusing to persist an unknown fullscreen clock format.");
+            return false;
+        }
+
+        lock (lifecycleGate)
+        {
+            lock (gate)
+            {
+                ThrowIfDisposed();
+            }
+
+            try
+            {
+                settingsStore.SetMany(HostStatePluginId, new Dictionary<string, string?>(StringComparer.Ordinal)
+                {
+                    [FullscreenClockShowKey] = preferences.ShowClock ? "true" : "false",
+                    [FullscreenClockFormatKey] = FullscreenPreferences.ToStorageValue(preferences.ClockFormat),
+                    [FullscreenHintsShowKey] = preferences.ShowControllerHints ? "true" : "false",
+                    [FullscreenQuickStatsShowKey] = preferences.ShowQuickStats ? "true" : "false",
+                });
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                RecordDiagnostic(HostStatePluginId, "fullscreen-preferences-persist-failed",
+                    $"Could not persist fullscreen preferences: {exception.Message}");
                 return false;
             }
         }
