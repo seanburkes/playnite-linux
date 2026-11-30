@@ -154,6 +154,7 @@ src/Playnite.Desktop/App.cs	p7-009	5885aaa432ef880c5d900b1b5a7bf19a01f2f1f6	pull
 src/Playnite.Desktop/AssemblyMarker.cs	p2-001	9afd818ae8a695e921bb98f386bfceb83d0059db	pull/29
 src/Playnite.Desktop/AssemblyMarker.cs	p2-002	abdb82bedd0bcadfe93c1fc6f11937c55b116b7c	pull/37
 src/Playnite.Desktop/Fullscreen/FullscreenArtwork.cs	p7-004	f24c096a97899b695045089d2ab374de24a7c6ca	pull/277
+src/Playnite.Desktop/Fullscreen/FullscreenCompactLayout.cs	p7-004	758641008f9ff90382c4028dcbc6b0ff1567693d	pull/291
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.HeroStats.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Media.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Notifications.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
