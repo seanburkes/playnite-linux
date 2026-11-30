@@ -75,6 +75,38 @@ public sealed class SourcePolicyTests
         Assert.Empty(PolicyProbe.Check("Playnite.Platform.Linux", source));
     }
 
+    [Fact]
+    public void Permits_the_reviewed_SDL3_audio_entry_points()
+    {
+        // The optional media slice opens an audio device stream from an in-memory WAV buffer.
+        // The reviewed symbol is the bound entry point, not the declaring method name.
+        var source = """
+            class C
+            {
+                [System.Runtime.InteropServices.DllImport("SDL3")]
+                static extern System.IntPtr SDL_OpenAudioDeviceStream(uint device, System.IntPtr spec, System.IntPtr callback, System.IntPtr userdata);
+            }
+            """;
+
+        Assert.Empty(PolicyProbe.Check("Playnite.Platform.Linux", source));
+    }
+
+    [Fact]
+    public void Rejects_an_SDL_symbol_outside_the_reviewed_audio_allowlist()
+    {
+        // Reviewing SDL3 audio does not open the allow-list to neighbouring SDL libraries.
+        var source = """
+            class C
+            {
+                [System.Runtime.InteropServices.DllImport("SDL3_mixer", EntryPoint = "Mix_OpenAudio")]
+                static extern int Call(System.IntPtr spec);
+            }
+            """;
+
+        Assert.Contains(PolicyProbe.Check("Playnite.Platform.Linux", source),
+            v => v.Contains("native import needs a reviewed Linux allow-list", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("open")]
     [InlineData("unlink")]
@@ -265,7 +297,10 @@ public sealed class SourcePolicyTests
     {
         // A later edit that silently widens the capability must fail here, not only in review.
         Assert.Equal(new[] { "close", "openat", "read", "statx", "pidfd_open", "pidfd_send_signal",
-            "SDL_InitSubSystem", "SDL_QuitSubSystem", "SDL_PollEvent", "SDL_OpenGamepad", "SDL_CloseGamepad" },
+            "SDL_InitSubSystem", "SDL_QuitSubSystem", "SDL_PollEvent", "SDL_OpenGamepad", "SDL_CloseGamepad",
+            "SDL_IOFromConstMem", "SDL_LoadWAV_IO", "SDL_free", "SDL_OpenAudioDeviceStream", "SDL_PutAudioStreamData",
+            "SDL_ClearAudioStream", "SDL_FlushAudioStream", "SDL_SetAudioStreamGain",
+            "SDL_PauseAudioStreamDevice", "SDL_ResumeAudioStreamDevice", "SDL_DestroyAudioStream" },
             SourcePolicy.LinuxNativeImportAllowlist);
         // The only signal the pidfd pair may deliver is SIGTERM; re-pointing this constant
         // would silently widen the reviewed capability.
