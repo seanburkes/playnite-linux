@@ -421,7 +421,7 @@ tests/Playnite.Architecture.Tests/ArchitectureTable.cs	p2-006-harden	9d27f7a5689
 tests/Playnite.Architecture.Tests/ArchitectureTable.cs	p3-003c	0f1c774400a829cd45e1647245bf0a802e237ebb	pull/69
 tests/Playnite.Architecture.Tests/ArchitectureTable.cs	p3-008b	e71ad0db1445f0e382485eaa2a4624d5ec8eb88a	pull/79
 tests/Playnite.Architecture.Tests/AssemblyMarker.cs	p2-001	9afd818ae8a695e921bb98f386bfceb83d0059db	pull/29
-tests/Playnite.Architecture.Tests/BannedConstructInventory.cs	p2-002	df4fc537ad00de8b727ec76850ba53edef03686d	pull/133
+tests/Playnite.Architecture.Tests/BannedConstructInventory.cs	p2-002	f8428e0b255feadb860f5d23f47889ff2f654a45	pull/289
 tests/Playnite.Architecture.Tests/Bootstrap/BootstrapSeamsTests.cs	p7-001	0820d568417f585ed83ba635d13998dcab010668	pull/223
 tests/Playnite.Architecture.Tests/Bootstrap/GameEditMetadataSeamsTests.cs	p7-005	0c9f5d22929818d59b9d0902fa50aa63219e3fc1	pull/227
 tests/Playnite.Architecture.Tests/Bootstrap/LibraryViewSeamsTests.cs	p7-003	9ce99d4a901b0dbe7594197ac164d2e5b34a8091	pull/225
@@ -444,11 +444,11 @@ tests/Playnite.Architecture.Tests/SdkBoundaryTests.cs	p2-006-harden	9d27f7a5689d
 tests/Playnite.Architecture.Tests/SdkFreezeTests.cs	p6-008	98f7391ff469b72eb2a2ff40571a6cd7c791073a	pull/208
 tests/Playnite.Architecture.Tests/SdkHostSurfaceTests.cs	p6-006	d1d57be20f50e1832e0b0c59835358b727b369f7	pull/202
 tests/Playnite.Architecture.Tests/SdkUriHtmlSurfaceTests.cs	p6-007	b80847be88f268b4b72bb34a92b8fba08a7623cb	pull/201
-tests/Playnite.Architecture.Tests/SourcePolicy.cs	p2-002	df9d089fd82efb1456f751f51a43c2a4aee56681	pull/32
+tests/Playnite.Architecture.Tests/SourcePolicy.cs	p2-002	f8428e0b255feadb860f5d23f47889ff2f654a45	pull/289
 tests/Playnite.Architecture.Tests/SourcePolicy.cs	p2-006	7c31729c5d61d1a45edf5a41fee4c119ae7437d6	pull/45
 tests/Playnite.Architecture.Tests/SourcePolicy.cs	p2-006-harden	9d27f7a5689dd4c981f3b5695a689aee87a00282	pull/48
 tests/Playnite.Architecture.Tests/SourcePolicy.cs	p2-guard-wording2	9a4c79f7a91644063f1eb8a5a496968b54b63c20	pull/55
-tests/Playnite.Architecture.Tests/SourcePolicyTests.cs	p2-002	df9d089fd82efb1456f751f51a43c2a4aee56681	pull/32
+tests/Playnite.Architecture.Tests/SourcePolicyTests.cs	p2-002	f8428e0b255feadb860f5d23f47889ff2f654a45	pull/289
 tests/Playnite.Core.Tests/Addons/AddonInstallLayoutTests.cs	p6-010	8f8f89e0d9081e45d72e175296ffa76890f3669d	pull/215
 tests/Playnite.Core.Tests/Addons/AddonInstallationTests.cs	p6-010	8f8f89e0d9081e45d72e175296ffa76890f3669d	pull/215
 tests/Playnite.Core.Tests/Addons/AddonManifestValidationTests.cs	p6-010	8f8f89e0d9081e45d72e175296ffa76890f3669d	pull/215
