@@ -346,12 +346,12 @@ public sealed class FullscreenLibrarySmokeTests
 
                     fullscreen.FindControl<Button>("SearchButton")!.Focus();
                     fullscreen.HandleController(GamepadButton.Accept);
-                    Assert.True(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Assert.True(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
                     fullscreen.HandleController(GamepadButton.Right);
                     fullscreen.HandleController(GamepadButton.Accept);
                     Assert.Equal("b", fullscreen.FindControl<TextBox>("SearchInput")!.Text);
                     fullscreen.HandleController(GamepadButton.Back);
-                    Assert.False(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Assert.False(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
 
                     // Open the sheet from Search and select Installed with the controller.
                     fullscreen.HandleController(GamepadButton.Right);
@@ -1038,10 +1038,10 @@ public sealed class FullscreenLibrarySmokeTests
 
                     // Opening dedicated details while Search is open dismisses Search so Escape/controller work cleanly.
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    Assert.True(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Assert.True(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
                     Click(fullscreen.FindControl<Button>("DetailsButton")!);
                     await fullscreen.OperationTask;
-                    Assert.False(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Assert.False(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
                     Assert.True(details.IsVisible);
                     Assert.False(detailsPlay.IsEnabled);
                     Assert.True(detailsPlay.IsVisible);
@@ -1569,10 +1569,10 @@ public sealed class FullscreenLibrarySmokeTests
 
                     // Switching theme dismisses open SearchPanel and hides PS5ish showcase chrome cleanly.
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    Assert.True(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Assert.True(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
                     Click(themeButton);
                     Assert.Equal("Theme: Grid", themeButton.Content);
-                    Assert.False(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+                    Assert.False(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
                     Assert.DoesNotContain("showcase-theme", fullscreen.Classes);
                     Assert.False(presets.IsVisible);
                     Assert.False(clock.IsVisible);
@@ -2126,8 +2126,21 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("Show clock: Off", restartedShowClock.Content);
                     Assert.Equal("Selected", AutomationProperties.GetItemStatus(restartedFormat24));
 
-                    // Reset returns every preference and the theme to defaults, applying live.
+                    // Reset asks for confirmation before returning every preference and theme to defaults.
                     Click(restartedReset);
+                    var restartedConfirmation = restarted.FindControl<Border>("ConfirmationOverlay")!;
+                    Assert.True(restartedConfirmation.IsVisible);
+                    Assert.Equal("Reset fullscreen settings", AutomationProperties.GetName(restartedConfirmation));
+                    Assert.Same(restarted.FindControl<Button>("ConfirmationCancelButton"),
+                        restarted.FocusManager!.GetFocusedElement());
+                    Click(restarted.FindControl<Button>("ConfirmationCancelButton")!);
+                    Assert.False(restartedConfirmation.IsVisible);
+                    Assert.True(restartedSettings.IsVisible);
+                    Assert.Contains("showcase-theme", restarted.Classes);
+                    Assert.Equal(FullscreenClockFormat.TwentyFourHour, restartedHost.GetFullscreenPreferences().ClockFormat);
+
+                    Click(restartedReset);
+                    Click(restarted.FindControl<Button>("ConfirmationConfirmButton")!);
                     Assert.True(restartedSettings.IsVisible);
                     Assert.DoesNotContain("showcase-theme", restarted.Classes);
                     Assert.Equal(FullscreenPreferences.Default, restartedHost.GetFullscreenPreferences());
@@ -3354,6 +3367,508 @@ public sealed class FullscreenLibrarySmokeTests
         }, token);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Game_status_overlay_tracks_a_session_hides_without_stopping_and_restores_focus(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-game-status-hide-");
+        try
+        {
+            var artFixture = Path.Combine(RepositoryRoot(), "tests", "fixtures", "v10-assets", "files",
+                "10000000-0000-0000-0000-000000000001");
+            File.Copy(Path.Combine(artFixture, "reddit.png"), Path.Combine(directory.FullName, "cover.png"));
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var tracked = new Game(Guid.NewGuid(), "tracked", "A Tracked Game")
+            {
+                IsInstalled = true,
+                CoverImage = "cover.png",
+                GameActions =
+                [
+                    new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" },
+                ],
+            };
+            var other = new Game(Guid.NewGuid(), "other", "B Other Game") { IsInstalled = true };
+            await SeedFullscreenGamesAsync(path, token, tracked, other);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            var rig = new StatusSessionRig(new ProcessIdentity(99101, 100101, 99101));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var sleepInhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    rig, rig, rig.Delay, TimeProvider.System, sleepInhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()), sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var playButton = fullscreen.FindControl<Button>("PlayButton")!;
+                    var overlay = fullscreen.FindControl<Border>("GameStatusOverlay")!;
+                    var title = fullscreen.FindControl<TextBlock>("GameStatusTitle")!;
+                    var state = fullscreen.FindControl<TextBlock>("GameStatusState")!;
+                    var elapsed = fullscreen.FindControl<TextBlock>("GameStatusElapsed")!;
+                    var cover = fullscreen.FindControl<Image>("GameStatusCover")!;
+                    var hide = fullscreen.FindControl<Button>("GameStatusHideButton")!;
+
+                    Assert.Equal(tracked.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    games.Focus();
+                    Click(playButton);
+
+                    await rig.Delay.WaitForEnterAsync(token);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
+
+                    Assert.Equal("Game status", AutomationProperties.GetName(overlay));
+                    Assert.Equal("Now playing: A Tracked Game", AutomationProperties.GetName(title));
+                    Assert.Equal("Game status: Running…", AutomationProperties.GetName(state));
+                    Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(state));
+                    Assert.Equal("Played 0:00", elapsed.Text);
+                    await WaitForArtworkAsync(cover, token);
+                    Assert.IsType<Bitmap>(cover.Source);
+
+                    // Safe default: Hide overlay owns focus, so an accidental accept never stops a running game.
+                    Assert.Same(hide, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+
+                    Assert.False(overlay.IsVisible);
+                    Assert.True(sessions.HasActiveSession);
+                    Assert.Equal(0, rig.StopCalls);
+                    Assert.Null(cover.Source);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Hiding leaves the session running; the overlay stays dismissed until the game exits.
+                    rig.Delay.ReleaseOnce();
+                    await rig.Delay.WaitForEnterAsync(token);
+                    Assert.False(overlay.IsVisible);
+                    rig.IsProcessPresent = false;
+                    rig.Delay.ReleaseOnce();
+                    await fullscreen.OperationTask;
+                    Dispatcher.UIThread.RunJobs();
+
+                    Assert.False(sessions.HasActiveSession);
+                    Assert.False(overlay.IsVisible);
+                    Assert.Equal(tracked.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Contains("exited", fullscreen.FindControl<TextBlock>("StatusText")!.Text);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Game_status_overlay_stop_reaches_the_session_manager_once_and_ignores_double_activation(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-game-status-stop-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var tracked = new Game(Guid.NewGuid(), "tracked", "A Tracked Game")
+            {
+                IsInstalled = true,
+                GameActions =
+                [
+                    new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" },
+                ],
+            };
+            await SeedFullscreenGamesAsync(path, token, tracked);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            var rig = new StatusSessionRig(new ProcessIdentity(99103, 100103, 99103));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var sleepInhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    rig, rig, rig.Delay, TimeProvider.System, sleepInhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()), sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var overlay = fullscreen.FindControl<Border>("GameStatusOverlay")!;
+                    var state = fullscreen.FindControl<TextBlock>("GameStatusState")!;
+                    var hide = fullscreen.FindControl<Button>("GameStatusHideButton")!;
+                    var stop = fullscreen.FindControl<Button>("GameStatusStopButton")!;
+
+                    Click(fullscreen.FindControl<Button>("PlayButton")!);
+                    await rig.Delay.WaitForEnterAsync(token);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
+                    Assert.Same(hide, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Right moves to Stop; accept starts a manual stop that the launcher holds open.
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(stop, fullscreen.FocusManager.GetFocusedElement());
+                    rig.HoldStop();
+                    fullscreen.HandleController(GamepadButton.Accept);
+
+                    Assert.False(stop.IsEnabled);
+                    Assert.Equal("Stopping…", stop.Content);
+                    Assert.Equal("Game status: Stopping…", AutomationProperties.GetName(state));
+                    Assert.Equal(1, rig.StopCalls);
+
+                    // A second activation while stopping is ignored and never reaches the manager again.
+                    stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.Equal(1, rig.StopCalls);
+
+                    rig.ReleaseStop();
+                    await fullscreen.StopTask;
+                    rig.Delay.ReleaseOnce();
+                    await fullscreen.OperationTask;
+                    Dispatcher.UIThread.RunJobs();
+
+                    Assert.Equal(1, rig.StopCalls);
+                    Assert.False(sessions.HasActiveSession);
+                    Assert.False(overlay.IsVisible);
+                    Assert.Equal(tracked.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirmation_guards_resetting_fullscreen_settings_to_defaults(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-confirm-reset-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token, new Game(Guid.NewGuid(), "alpha", "Alpha") { IsInstalled = true });
+
+            var custom = FullscreenPreferences.Default with
+            {
+                ShowClock = false,
+                ClockFormat = FullscreenClockFormat.TwentyFourHour,
+            };
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.SetFullscreenPreferences(custom));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var menu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
+                    var settings = fullscreen.FindControl<Border>("SettingsOverlay")!;
+                    var reset = fullscreen.FindControl<Button>("ResetSettingsButton")!;
+                    var confirmation = fullscreen.FindControl<Border>("ConfirmationOverlay")!;
+                    var cancel = fullscreen.FindControl<Button>("ConfirmationCancelButton")!;
+                    var confirm = fullscreen.FindControl<Button>("ConfirmationConfirmButton")!;
+                    var status = fullscreen.FindControl<TextBlock>("StatusText")!;
+
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+                    Assert.True(settings.IsVisible);
+
+                    // Reset asks first, defaults to Cancel and names both buttons semantically.
+                    reset.Focus();
+                    Click(reset);
+                    Assert.True(confirmation.IsVisible);
+                    Assert.Equal("Reset fullscreen settings", AutomationProperties.GetName(confirmation));
+                    Assert.Equal("Reset defaults", AutomationProperties.GetName(confirm));
+                    Assert.Equal("Cancel", AutomationProperties.GetName(cancel));
+                    Assert.True(settings.IsVisible);
+                    Assert.Same(cancel, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // B / Escape cancels: nothing changes and focus returns to the triggering control.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(confirmation.IsVisible);
+                    Assert.True(settings.IsVisible);
+                    Assert.Same(reset, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Equal(custom, host.GetFullscreenPreferences());
+                    Assert.Equal(FullscreenTheme.Ps5ishId, host.GetActiveFullscreenThemeId());
+                    Assert.Contains("showcase-theme", fullscreen.Classes);
+
+                    // Keyboard Escape cancels too, and confirm only runs from the Confirm button.
+                    Click(reset);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(confirmation.IsVisible);
+                    Assert.Equal(custom, host.GetFullscreenPreferences());
+
+                    Click(reset);
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(confirm, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+
+                    Assert.False(confirmation.IsVisible);
+                    Assert.True(settings.IsVisible);
+                    Assert.Equal(FullscreenPreferences.Default, host.GetFullscreenPreferences());
+                    Assert.Null(host.GetActiveFullscreenThemeId());
+                    Assert.DoesNotContain("showcase-theme", fullscreen.Classes);
+                    Assert.Contains("reset to defaults", status.Text);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Confirmation_guards_exiting_playnite_while_a_session_is_active(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-confirm-exit-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var running = new Game(Guid.NewGuid(), "running", "A Running Game") { IsInstalled = true };
+            await SeedFullscreenGamesAsync(path, token, running);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            var rig = new StatusSessionRig(new ProcessIdentity(99105, 100105, 99105));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var sleepInhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    rig, rig, rig.Delay, TimeProvider.System, sleepInhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()), sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                var runningSession = sessions.RunSessionAsync(path, running.Id, running.Name,
+                    new LaunchRequest("/usr/bin/true", []), token);
+                try
+                {
+                    await rig.Delay.WaitForEnterAsync(token);
+                    PumpUntil(() => sessions.CurrentSession?.State == GameSessionState.Running, token);
+                    await fullscreen.OperationTask;
+
+                    var menu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
+                    var exit = fullscreen.FindControl<Button>("ExitPlayniteButton")!;
+                    var confirmation = fullscreen.FindControl<Border>("ConfirmationOverlay")!;
+                    var cancel = fullscreen.FindControl<Button>("ConfirmationCancelButton")!;
+                    var confirm = fullscreen.FindControl<Button>("ConfirmationConfirmButton")!;
+
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(menu.IsVisible);
+                    exit.Focus();
+                    Click(exit);
+
+                    Assert.True(confirmation.IsVisible);
+                    Assert.Equal("Exit Playnite", AutomationProperties.GetName(confirmation));
+                    Assert.Equal("Exit Playnite", AutomationProperties.GetName(confirm));
+                    Assert.Same(cancel, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.False(fullscreen.ExitApplicationRequested);
+
+                    // Cancel changes nothing: the menu stays, the window stays and the session keeps running.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(confirmation.IsVisible);
+                    Assert.True(menu.IsVisible);
+                    Assert.Same(exit, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.False(fullscreen.ExitApplicationRequested);
+                    Assert.True(fullscreen.IsVisible);
+                    Assert.True(sessions.HasActiveSession);
+
+                    // Confirm asks the owner to close the application.
+                    exit.Focus();
+                    Click(exit);
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(confirm, fullscreen.FocusManager.GetFocusedElement());
+                    Click(confirm);
+                    Dispatcher.UIThread.RunJobs();
+
+                    Assert.False(confirmation.IsVisible);
+                    Assert.True(fullscreen.ExitApplicationRequested);
+                    await closed;
+                    Assert.False(fullscreen.IsVisible);
+                }
+                finally
+                {
+                    rig.ReleaseStop();
+                    await sessions.CancelAndWaitActiveSessionAsync();
+                    if (fullscreen.IsVisible)
+                    {
+                        fullscreen.Close();
+                        await closed;
+                    }
+
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Search_keyboard_caps_toggle_and_punctuation_type_a_query_from_the_controller(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-search-caps-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "bravo", "Bravo") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "zulu", "Zulu") { IsInstalled = true });
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var panel = fullscreen.FindControl<Border>("SearchPanel")!;
+                    var input = fullscreen.FindControl<TextBox>("SearchInput")!;
+                    var caps = fullscreen.FindControl<Button>("CapsButton")!;
+                    var keys = fullscreen.FindControl<Avalonia.Controls.Primitives.UniformGrid>("SearchKeys")!;
+
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Assert.True(panel.IsVisible);
+                    Assert.Equal("Search keyboard", AutomationProperties.GetName(panel));
+                    Assert.Same(keys.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Equal(["a", "b", "c"], keys.Children.OfType<Button>().Take(3).Select(b => (string)b.Content!));
+
+                    // Caps visibly switches the letter keys and the typed text.
+                    Click(caps);
+                    Assert.Equal("Caps: On", caps.Content);
+                    Assert.Equal("Caps: On", AutomationProperties.GetName(caps));
+                    Assert.Equal(["A", "B", "C"], keys.Children.OfType<Button>().Take(3).Select(b => (string)b.Content!));
+
+                    keys.Children[0].Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Right);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.Equal("B", input.Text);
+
+                    // Punctuation keys append their literal character.
+                    Click(fullscreen.FindControl<Button>("DashButton")!);
+                    Click(fullscreen.FindControl<Button>("ApostropheButton")!);
+                    Click(fullscreen.FindControl<Button>("ColonButton")!);
+                    Assert.Equal("B-':", input.Text);
+
+                    // Caps off returns the keys to lowercase and the next letter is lowercase again.
+                    Click(caps);
+                    Assert.Equal("Caps: Off", caps.Content);
+                    Assert.Equal(["a", "b", "c"], keys.Children.OfType<Button>().Take(3).Select(b => (string)b.Content!));
+
+                    input.Text = "";
+                    keys.Children[0].Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Right);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.Equal("b", input.Text);
+
+                    // Apply with the controller still filters the library.
+                    input.Text = "Bra";
+                    keys.Children[0].Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    for (var step = 0; step < 3; step++)
+                    {
+                        fullscreen.HandleController(GamepadButton.Down);
+                    }
+
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Same(fullscreen.FindControl<Button>("ApplyButton"), fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.False(panel.IsVisible);
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Name);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static async Task InFullscreenWithHeroAsync(
         PluginHost host, Func<FullscreenLibraryWindow, Task> action, CancellationToken token)
     {
@@ -3462,6 +3977,23 @@ public sealed class FullscreenLibrarySmokeTests
         {
             image.PropertyChanged -= Observe;
         }
+    }
+
+    private static void PumpUntil(Func<bool> condition, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 300; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            Dispatcher.UIThread.RunJobs();
+            if (condition())
+            {
+                return;
+            }
+
+            Thread.Sleep(10);
+        }
+
+        Assert.True(condition(), "Timed out waiting for the fullscreen UI to settle.");
     }
 
     private static void Click(Button button)
@@ -3590,6 +4122,111 @@ public sealed class FullscreenLibrarySmokeTests
         {
             public ProcessIdentity Identity { get; } = identity;
             public DateTimeOffset StartedAt { get; } = startedAt;
+        }
+    }
+
+    private sealed class StatusSessionRig(ProcessIdentity identity) : IProcessLauncher, IProcessObserver
+    {
+        private int processPresent = 1;
+        private TaskCompletionSource stopGate = CompletedGate();
+
+        public GateSessionDelay Delay { get; } = new();
+
+        public int StopCalls;
+
+        public bool IsProcessPresent
+        {
+            get => Volatile.Read(ref processPresent) != 0;
+            set => Volatile.Write(ref processPresent, value ? 1 : 0);
+        }
+
+        public Task<IGameProcess> StartAsync(LaunchRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult<IGameProcess>(new FakeGameProcess(identity, DateTimeOffset.UtcNow));
+
+        public Task<bool> IsRunningAsync(IGameProcess process, CancellationToken cancellationToken) =>
+            Task.FromResult(IsProcessPresent);
+
+        public void HoldStop() =>
+            stopGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseStop() => stopGate.TrySetResult();
+
+        public Task StopAsync(IGameProcess process, CancellationToken cancellationToken) =>
+            StopAsync(process, [], cancellationToken);
+
+        public Task StopAsync(
+            IGameProcess process, IReadOnlyCollection<ProcessIdentity> trackedProcesses, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref StopCalls);
+            return stopGate.Task.WaitAsync(cancellationToken);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        public Task<ProcessSnapshot> SnapshotAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(IsProcessPresent
+                ? new ProcessSnapshot([new ProcessEntry(identity, 1, true)], IsComplete: true)
+                : new ProcessSnapshot([], IsComplete: true));
+
+        private static TaskCompletionSource CompletedGate()
+        {
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            gate.SetResult();
+            return gate;
+        }
+
+        private sealed class FakeGameProcess(ProcessIdentity identity, DateTimeOffset startedAt) : IGameProcess
+        {
+            public ProcessIdentity Identity { get; } = identity;
+            public DateTimeOffset StartedAt { get; } = startedAt;
+        }
+    }
+
+    private sealed class GateSessionDelay : ISessionDelay
+    {
+        private readonly object gate = new();
+        private TaskCompletionSource? entered;
+        private TaskCompletionSource? release;
+
+        public Task DelayAsync(TimeSpan duration, CancellationToken cancellationToken)
+        {
+            TaskCompletionSource currentRelease;
+            lock (gate)
+            {
+                currentRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                release = currentRelease;
+                entered?.TrySetResult();
+            }
+
+            return currentRelease.Task.WaitAsync(cancellationToken);
+        }
+
+        public async Task WaitForEnterAsync(CancellationToken cancellationToken)
+        {
+            TaskCompletionSource waiter;
+            lock (gate)
+            {
+                if (release is not null)
+                {
+                    return;
+                }
+
+                entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                waiter = entered;
+            }
+
+            await waiter.Task.WaitAsync(cancellationToken);
+        }
+
+        public void ReleaseOnce()
+        {
+            lock (gate)
+            {
+                var current = release;
+                release = null;
+                entered = null;
+                current?.TrySetResult();
+            }
         }
     }
 

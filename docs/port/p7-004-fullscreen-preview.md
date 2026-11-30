@@ -111,8 +111,9 @@ the right-docked **Main menu**. Its rows, in order, are **Select random game**,
 **Select random game** picks uniformly from the active filtered list and is disabled
 when that list is empty. **Library actions** opens the existing plugin actions sheet.
 **Switch to desktop** closes fullscreen, and **Exit Playnite** asks the desktop host to
-close the application; both are refused while a tracked game launch is running.
-Destructive OS power actions and notifications are not part of this menu.
+close the application; **Switch to desktop** is refused while this window holds a tracked
+game launch, and **Exit Playnite** asks for confirmation when any tracked game session is
+active. Destructive OS power actions are not part of this menu.
 
 **Settings** opens the right-docked **Fullscreen settings** sheet. Choose the
 **Grid** or **PS5ish** theme, toggle **Show clock**, choose the **System**,
@@ -140,6 +141,38 @@ When a game defines multiple executable play actions, choosing **Play** or **Pla
 opens the Action Selection sheet so you can pick the action to run; **B** or
 **Escape** returns cleanly to Game Menu or the game list. Video/ambient audio and
 extra metadata/trophy integrations have not been ported.
+
+### Game status, confirmation and search keyboard
+
+A tracked executable launch opens a full-window **Game status** overlay over the library,
+matching the PS5ish `GameStatus.xaml` role. It shows the game's cover art through the same
+bounded artwork loader as the carousel, the game title, and the live session state reported by
+`DesktopGameSessionManager.SessionUpdated` — **Starting…**, **Running…** (or **Running
+(degraded)**), **Stopping…** — with the elapsed playtime counted from the last session update.
+Focus starts on **Hide overlay** so an accidental **A**/Enter never stops a running game;
+**Left**/**Right**/**Tab** moves between **Hide overlay** and **Stop game**, **A**/Enter
+activates the focused button, and **B**/**Escape** hides the overlay without touching the
+session. **Stop game** calls the session manager's manual stop, is disabled and relabelled
+**Stopping…** while the stop is pending, and ignores repeated activation. Hiding leaves the
+session running; the overlay dismisses itself when the session completes, releases the cover
+bitmap through the artwork lifecycle, and restores the previous selection and focus. Closing
+the window disposes the cover and detaches the session subscription.
+
+Destructive choices use a reusable centered **Confirmation** overlay with a title, a message,
+**Cancel** (the default focus) and a confirm button. It traps controller and Tab focus, **B**
+or **Escape** cancels, and cancelling restores focus to the control that opened it without
+changing anything. **Reset to defaults** in **Fullscreen settings** always asks first, and
+**Exit Playnite** asks while any tracked game session is active instead of silently refusing.
+The v10 reference for the dialog role is
+`legacy/source/Playnite.FullscreenApp/Windows/TextInputWindow.xaml.cs`.
+
+**Search** now opens a framed card holding the query field, the D-pad letter and digit grid,
+the **Space**, **Backspace**, **Clear**, **Apply search** and **Cancel** actions, and a second
+action row with **Caps: Off/On**, `-`, `'` and `:`. The Caps toggle relabels the letter keys
+between lowercase and uppercase and types what it shows, matching the v10 `TextInputWindow`
+keypad; the punctuation keys append their literal character. Typing, controller navigation and
+apply/cancel keep the existing focus order: keys first, then the action row, then the Caps and
+punctuation keys.
 
 ### Adding another native fullscreen theme
 
