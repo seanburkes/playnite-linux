@@ -22,6 +22,7 @@ public sealed class PluginHost : IDisposable
     private const string FullscreenClockFormatKey = "fullscreen.clock.format";
     private const string FullscreenHintsShowKey = "fullscreen.hints.show";
     private const string FullscreenQuickStatsShowKey = "fullscreen.quickStats.show";
+    private const string FullscreenArtworkAccentsKey = "fullscreen.accent.artwork";
     private const string FullscreenUiSoundsEnabledKey = "fullscreen.audio.ui.enabled";
     private const string FullscreenAmbientEnabledKey = "fullscreen.audio.ambient.enabled";
     private const string FullscreenVolumeKey = "fullscreen.audio.volume";
@@ -302,6 +303,9 @@ public sealed class PluginHost : IDisposable
                 ShowQuickStats = FullscreenPreferences.ParseBoolean(
                     values.GetValueOrDefault(FullscreenQuickStatsShowKey),
                     FullscreenPreferences.Default.ShowQuickStats),
+                ArtworkAccentsEnabled = FullscreenPreferences.ParseBoolean(
+                    values.GetValueOrDefault(FullscreenArtworkAccentsKey),
+                    FullscreenPreferences.Default.ArtworkAccentsEnabled),
                 UiSoundsEnabled = FullscreenPreferences.ParseBoolean(
                     values.GetValueOrDefault(FullscreenUiSoundsEnabledKey), FullscreenPreferences.Default.UiSoundsEnabled),
                 AmbientAudioEnabled = FullscreenPreferences.ParseBoolean(
@@ -343,6 +347,7 @@ public sealed class PluginHost : IDisposable
                     [FullscreenClockFormatKey] = FullscreenPreferences.ToStorageValue(preferences.ClockFormat),
                     [FullscreenHintsShowKey] = preferences.ShowControllerHints ? "true" : "false",
                     [FullscreenQuickStatsShowKey] = preferences.ShowQuickStats ? "true" : "false",
+                    [FullscreenArtworkAccentsKey] = preferences.ArtworkAccentsEnabled ? "true" : "false",
                     [FullscreenUiSoundsEnabledKey] = preferences.UiSoundsEnabled ? "true" : "false",
                     [FullscreenAmbientEnabledKey] = preferences.AmbientAudioEnabled ? "true" : "false",
                     [FullscreenVolumeKey] = preferences.Volume.ToString(CultureInfo.InvariantCulture),

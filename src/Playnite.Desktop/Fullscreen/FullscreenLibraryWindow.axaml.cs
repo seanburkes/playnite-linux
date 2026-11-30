@@ -52,6 +52,18 @@ public sealed partial class FullscreenLibraryWindow : Window
     private ResourceDictionary? showcasePalette;
     private LibraryArtworkLoader? artworkLoader;
     private FullscreenArtwork? showcaseBackground;
+    private FullscreenPaletteService? paletteService;
+    private IBrush themeAccentBrush = Brushes.Transparent;
+    private IBrush themeOnAccentBrush = Brushes.White;
+    private FullscreenPalette? appliedPalette;
+    private LibraryRow? paletteRow;
+    private CancellationTokenSource? paletteDwellRequest;
+    private CancellationTokenSource? paletteWarmDwellRequest;
+    private CancellationTokenSource? paletteRequest;
+    private CancellationTokenSource? paletteWarmRequest;
+    private int paletteGeneration;
+    private int paletteApplications;
+    private int paletteWarmups;
     private SdlGamepad? controller;
     private DispatcherTimer? controllerTimer;
     private DispatcherTimer? clockTimer;
@@ -135,6 +147,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             CancelHeroStats();
             StopController();
             StopClock();
+            DisposePalette();
             DisposeArtwork();
             mediaWaves.Clear();
             this.audio.Dispose();
@@ -176,6 +189,30 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     /// <summary>Gets how many times a band or preset change actually re-applied Compact layout.</summary>
     internal int CompactLayoutApplications => compactLayoutApplications;
+
+    /// <summary>Gets whether a game-specific accent is currently applied to the window.</summary>
+    internal bool ArtworkAccentActive => appliedPalette is not null;
+
+    /// <summary>Gets how many times a game-specific palette was committed to window resources.</summary>
+    internal int PaletteApplications => paletteApplications;
+
+    /// <summary>Gets how many adjacent-card palette warm-ups were started.</summary>
+    internal int PaletteWarmups => paletteWarmups;
+
+    /// <summary>Gets the accent colour currently published, if any.</summary>
+    internal Color? AppliedAccentColor => appliedPalette?.Accent;
+
+    /// <summary>Gets the palette service, creating it lazily on the artwork loader.</summary>
+    internal FullscreenPaletteService PaletteService => paletteService ??= new FullscreenPaletteService(ArtworkLoader);
+
+    /// <summary>Gets or sets the dwell before a settled selection asks for a palette.</summary>
+    internal TimeSpan PaletteDwell { get; set; } = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>Gets or sets the idle delay before one adjacent-card warm-up request.</summary>
+    internal TimeSpan PaletteWarmupDelay { get; set; } = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>Gets or sets a test seam that replaces the palette source for a window.</summary>
+    internal Func<LibraryRow, CancellationToken, Task<FullscreenPalette?>>? PaletteLoaderOverride { get; set; }
 
     internal Task OperationTask { get; private set; } = Task.CompletedTask;
 
@@ -849,6 +886,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             Resources.MergedDictionaries.Add(showcasePalette);
         }
 
+        CaptureThemeAccentDefaults();
         DismissMenus();
 
         var detailsLayout = Control<ContentControl>("DetailsLayout");
@@ -1009,7 +1047,269 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         BackdropTask = showcaseBackground?.ShowAsync(row) ?? Task.CompletedTask;
+        ScheduleArtworkAccent(row);
         UpdateActions();
+    }
+
+    private void CaptureThemeAccentDefaults()
+    {
+        themeAccentBrush = ResolveThemeBrush("PlayniteAccentBrush", Brushes.Transparent);
+        themeOnAccentBrush = ResolveThemeBrush("PlayniteTextOnAccentBrush", Brushes.White);
+        if (appliedPalette is null)
+        {
+            ApplyThemeAccentResources(null);
+        }
+    }
+
+    private IBrush ResolveThemeBrush(string key, IBrush fallback)
+    {
+        if (showcasePalette is not null
+            && showcasePalette.TryGetResource(key, null, out var paletteValue)
+            && paletteValue is IBrush paletteBrush)
+        {
+            return paletteBrush;
+        }
+
+        return this.TryFindResource(key, out var value) && value is IBrush brush ? brush : fallback;
+    }
+
+    private void ScheduleArtworkAccent(LibraryRow? row)
+    {
+        if (!preferences.ArtworkAccentsEnabled || !theme.HasShowcaseChrome || row is null)
+        {
+            CancelPaletteWork();
+            paletteRow = null;
+            ApplyThemeAccentResources(null);
+            return;
+        }
+
+        if (ReferenceEquals(paletteRow, row)
+            && (paletteDwellRequest is not null || paletteRequest is not null || appliedPalette is not null))
+        {
+            return;
+        }
+
+        CancelPaletteWork();
+        paletteRow = row;
+        var generation = paletteGeneration;
+        var dwell = new CancellationTokenSource();
+        paletteDwellRequest = dwell;
+        _ = DelayArtworkAccentAsync(row, generation, dwell);
+    }
+
+    private async Task DelayArtworkAccentAsync(LibraryRow row, int generation, CancellationTokenSource dwell)
+    {
+        try
+        {
+            await Task.Delay(PaletteDwell, dwell.Token).ConfigureAwait(true);
+            if (dwell.IsCancellationRequested
+                || generation != paletteGeneration
+                || !ReferenceEquals(paletteDwellRequest, dwell))
+            {
+                return;
+            }
+
+            paletteDwellRequest = null;
+            await LoadArtworkPaletteAsync(row, generation).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(paletteDwellRequest, dwell))
+            {
+                paletteDwellRequest = null;
+            }
+
+            dwell.Dispose();
+        }
+    }
+
+    private async Task LoadArtworkPaletteAsync(LibraryRow row, int generation)
+    {
+        if (generation != paletteGeneration)
+        {
+            return;
+        }
+
+        var request = new CancellationTokenSource();
+        paletteRequest = request;
+        try
+        {
+            var palette = PaletteLoaderOverride is { } loaderOverride
+                ? await loaderOverride(row, request.Token).ConfigureAwait(true)
+                : await PaletteService.GetAsync(row, request.Token).ConfigureAwait(true);
+            if (request.IsCancellationRequested
+                || generation != paletteGeneration
+                || lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (palette is null)
+            {
+                ApplyThemeAccentResources(null);
+                return;
+            }
+
+            ApplyThemeAccentResources(palette);
+            ScheduleAdjacentWarmup(generation);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"Fullscreen palette load failed ({exception.GetType().Name}).");
+            if (generation == paletteGeneration)
+            {
+                ApplyThemeAccentResources(null);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(paletteRequest, request))
+            {
+                paletteRequest = null;
+            }
+
+            request.Dispose();
+        }
+    }
+
+    private void ScheduleAdjacentWarmup(int generation)
+    {
+        paletteWarmDwellRequest?.Cancel();
+        paletteWarmDwellRequest = null;
+        paletteWarmRequest?.Cancel();
+        paletteWarmRequest = null;
+        var index = games.SelectedIndex;
+        var adjacent = index >= 0 && index + 1 < model.Rows.Count
+            ? model.Rows[index + 1]
+            : index > 0 ? model.Rows[index - 1] : null;
+        if (adjacent is null || ReferenceEquals(adjacent, paletteRow))
+        {
+            return;
+        }
+
+        var dwell = new CancellationTokenSource();
+        paletteWarmDwellRequest = dwell;
+        _ = DelayArtworkWarmupAsync(adjacent, generation, dwell);
+    }
+
+    private async Task DelayArtworkWarmupAsync(
+        LibraryRow adjacent, int generation, CancellationTokenSource dwell)
+    {
+        try
+        {
+            await Task.Delay(PaletteWarmupDelay, dwell.Token).ConfigureAwait(true);
+            if (dwell.IsCancellationRequested
+                || generation != paletteGeneration
+                || !ReferenceEquals(paletteWarmDwellRequest, dwell))
+            {
+                return;
+            }
+
+            paletteWarmDwellRequest = null;
+            await WarmArtworkPaletteAsync(adjacent).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(paletteWarmDwellRequest, dwell))
+            {
+                paletteWarmDwellRequest = null;
+            }
+
+            dwell.Dispose();
+        }
+    }
+
+    private async Task WarmArtworkPaletteAsync(LibraryRow row)
+    {
+        var request = new CancellationTokenSource();
+        paletteWarmRequest = request;
+        Interlocked.Increment(ref paletteWarmups);
+        try
+        {
+            if (PaletteLoaderOverride is { } loaderOverride)
+            {
+                await loaderOverride(row, request.Token).ConfigureAwait(true);
+            }
+            else
+            {
+                await PaletteService.GetAsync(row, request.Token).ConfigureAwait(true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"Fullscreen palette warm-up failed ({exception.GetType().Name}).");
+        }
+        finally
+        {
+            if (ReferenceEquals(paletteWarmRequest, request))
+            {
+                paletteWarmRequest = null;
+            }
+
+            request.Dispose();
+        }
+    }
+
+    private void ApplyThemeAccentResources(FullscreenPalette? palette)
+    {
+        if (palette is null)
+        {
+            appliedPalette = null;
+            Resources["FullscreenGameAccentBrush"] = themeAccentBrush;
+            Resources["FullscreenGameAccentForegroundBrush"] = themeOnAccentBrush;
+            Resources["FullscreenGameAccentScrimBrush"] = Brushes.Transparent;
+            Classes.Set("artwork-accent", false);
+            return;
+        }
+
+        if (appliedPalette == palette)
+        {
+            return;
+        }
+
+        appliedPalette = palette;
+        Resources["FullscreenGameAccentBrush"] = new SolidColorBrush(palette.Accent);
+        Resources["FullscreenGameAccentForegroundBrush"] = new SolidColorBrush(palette.OnAccent);
+        Resources["FullscreenGameAccentScrimBrush"] = new SolidColorBrush(palette.Scrim);
+        Classes.Set("artwork-accent", true);
+        paletteApplications++;
+    }
+
+    private void CancelPaletteWork()
+    {
+        paletteGeneration++;
+        paletteDwellRequest?.Cancel();
+        paletteDwellRequest = null;
+        paletteWarmDwellRequest?.Cancel();
+        paletteWarmDwellRequest = null;
+        paletteRequest?.Cancel();
+        paletteRequest = null;
+        paletteWarmRequest?.Cancel();
+        paletteWarmRequest = null;
+    }
+
+    private void DisposePalette()
+    {
+        CancelPaletteWork();
+        paletteService?.Dispose();
+        paletteService = null;
+        appliedPalette = null;
     }
 
     private void OnCarouselCoverLoaded(object? sender, RoutedEventArgs args)
@@ -1458,6 +1758,9 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void OnToggleShowQuickStats(object? sender, RoutedEventArgs args) =>
         ApplyPreferences(preferences with { ShowQuickStats = !preferences.ShowQuickStats });
 
+    private void OnToggleArtworkAccents(object? sender, RoutedEventArgs args) =>
+        ApplyPreferences(preferences with { ArtworkAccentsEnabled = !preferences.ArtworkAccentsEnabled });
+
     private void ApplyPreferences(FullscreenPreferences next, bool persist = true)
     {
         if (busy)
@@ -1583,6 +1886,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetToggleState("ShowClockToggle", "Show clock", preferences.ShowClock);
         SetToggleState("ShowHintsToggle", "Show controller hints", preferences.ShowControllerHints);
         SetToggleState("ShowQuickStatsToggle", "Show quick stats", preferences.ShowQuickStats);
+        SetToggleState("AccentArtworkToggle", "Artwork accents", preferences.ArtworkAccentsEnabled);
         UpdateAudioSettingsUi();
         SetClockFormatChoice("ClockFormatSystemButton", "System", FullscreenClockFormat.System);
         SetClockFormatChoice("ClockFormat12Button", "12-hour", FullscreenClockFormat.TwelveHour);
