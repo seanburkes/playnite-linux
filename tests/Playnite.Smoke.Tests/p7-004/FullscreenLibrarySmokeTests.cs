@@ -6,6 +6,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -3717,6 +3718,7 @@ public sealed class FullscreenLibrarySmokeTests
     [InlineData(3000, 1080, 1.0, 13, (int)FullscreenCompactBand.UltraWide)]
     [InlineData(1920, 1080, 1.0, 20, (int)FullscreenCompactBand.Compact)]
     [InlineData(2560, 1080, 1.0, 20, (int)FullscreenCompactBand.UltraWide)]
+    [InlineData(2560, 1080, 1.0, 24, (int)FullscreenCompactBand.Compact)]
     [InlineData(1920, 720, 1.0, 13, (int)FullscreenCompactBand.Compact)]
     [InlineData(1920, 1080, 0.75, 13, (int)FullscreenCompactBand.Compact)]
     [InlineData(1920, 1080, 1.5, 13, (int)FullscreenCompactBand.Standard)]
@@ -4284,7 +4286,9 @@ public sealed class FullscreenLibrarySmokeTests
                 .Select(index => new Game(Guid.NewGuid(), $"local-{index}", $"Game {index:D5}")
                 {
                     IsInstalled = true,
-                    CoverImage = index < 12 ? "cover.png" : null,
+                    CoverImage = index is >= 4995 and <= 5010 ? "cover.png"
+                        : index < 7 ? "valid.png"
+                        : null,
                 })
                 .ToArray();
             await SeedFullscreenGamesAsync(path, token, seeded);
@@ -4306,6 +4310,16 @@ public sealed class FullscreenLibrarySmokeTests
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
             await DispatchAsync(session, async () =>
             {
+                using (var artwork = new RenderTargetBitmap(new PixelSize(1600, 1600)))
+                {
+                    using (var drawing = artwork.CreateDrawingContext())
+                    {
+                        drawing.FillRectangle(Brushes.DarkSlateBlue, new Rect(0, 0, 1600, 1600));
+                    }
+
+                    artwork.Save(Path.Combine(directory.FullName, "valid.png"), PngBitmapEncoderOptions.Default);
+                }
+
                 var model = new LibraryViewModel(path, host, ownsPlugins: false);
                 var owner = new Window { Width = 1920, Height = 1080 };
                 var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(opener))
@@ -4324,6 +4338,15 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal(10_000, games.ItemCount);
                     Assert.Equal(FullscreenCompactBand.Standard, fullscreen.CompactBand);
 
+                    // The loader schedules file IO and decode off the calling thread; the smoke
+                    // controller loop below must not wait for either.
+                    using (var loader = new LibraryArtworkLoader(path))
+                    {
+                        var decode = loader.LoadBitmapAsync(model.Rows[1], ArtworkSlot.Cover, 288, token);
+                        Assert.False(decode.IsCompleted);
+                        Assert.NotNull(await decode);
+                    }
+
                     games.SelectedIndex = 5000;
                     fullscreen.UpdateLayout();
                     PumpUntil(() =>
@@ -4333,7 +4356,7 @@ public sealed class FullscreenLibrarySmokeTests
                     }, token);
 
                     var realized = games.GetVisualDescendants().OfType<ListBoxItem>().Count();
-                    Assert.InRange(realized, 1, 64);
+                    Assert.InRange(realized, 4, 32);
 
                     var selected = Assert.IsType<LibraryRow>(games.SelectedItem);
                     var source = games.ItemsSource;
@@ -4376,10 +4399,14 @@ public sealed class FullscreenLibrarySmokeTests
                         fullscreen.UpdateLayout();
                         return games.ContainerFromIndex(games.SelectedIndex) is not null;
                     }, token);
+                    Assert.InRange(games.GetVisualDescendants().OfType<ListBoxItem>().Count(), 4, 32);
                     Assert.Equal(0, lazyActivations);
                     Assert.Empty(opener.Requests);
 
-                    // Controller movement starts artwork work asynchronously; the handler itself stays cheap.
+                    // Controller movement over rows with real (large) artwork starts decode work
+                    // asynchronously; the handler itself must stay under a frame.
+                    fullscreen.KeyPress(Key.Home, RawInputModifiers.None, PhysicalKey.Home, "");
+                    Assert.Equal(0, games.SelectedIndex);
                     var timings = new List<double>();
                     for (var step = 0; step < 6; step++)
                     {
@@ -4391,16 +4418,35 @@ public sealed class FullscreenLibrarySmokeTests
 
                     var max = timings.Max();
                     Console.WriteLine($"Compact navigation timings (ms): {string.Join(", ", timings.Select(ms => ms.ToString("F2")))}");
+                    Assert.Equal(6, games.SelectedIndex);
                     Assert.True(max < 33,
                         $"Compact navigation added a frame above 33 ms: max {max:F2} ms, samples {string.Join(", ", timings.Select(ms => ms.ToString("F2")))}.");
 
+                    // The valid artwork path still decodes asynchronously.
+                    fullscreen.UpdateLayout();
+                    var artworkTile = Assert.Single(games.GetVisualDescendants().OfType<ListBoxItem>(),
+                        item => item.IsSelected);
+                    var artworkCover = Assert.Single(artworkTile.GetVisualDescendants().OfType<Image>());
+                    await WaitForArtworkAsync(artworkCover, token);
+                    Assert.IsType<Bitmap>(artworkCover.Source);
+
                     // Malformed art never blocks the handler and falls back to readable text.
+                    games.SelectedIndex = 5006;
+                    games.ScrollIntoView(5006);
+                    fullscreen.UpdateLayout();
+                    PumpUntil(() =>
+                    {
+                        fullscreen.UpdateLayout();
+                        var selected = games.GetVisualDescendants().OfType<ListBoxItem>().FirstOrDefault(item => item.IsSelected);
+                        return selected?.GetVisualDescendants().OfType<TextBlock>()
+                            .FirstOrDefault(text => text.Name == "CompactFallbackTitle")?.IsVisible == true;
+                    }, token);
                     var selectedTile = Assert.Single(games.GetVisualDescendants().OfType<ListBoxItem>(),
                         item => item.IsSelected);
                     var fallback = selectedTile.GetVisualDescendants().OfType<TextBlock>()
                         .FirstOrDefault(text => text.Name == "CompactFallbackTitle");
                     Assert.NotNull(fallback);
-                    PumpUntil(() => fallback.IsVisible, token);
+                    Assert.True(fallback.IsVisible);
                     Assert.Equal(Assert.IsType<LibraryRow>(games.SelectedItem).Name, fallback.Text);
 
                     // A layout switch is measured separately from navigation.

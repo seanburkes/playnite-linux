@@ -55,12 +55,16 @@ internal static class FullscreenCompactLayout
         var effectiveWidth = width * scale / textScale;
         var effectiveHeight = height * scale / textScale;
         var aspect = width / height;
+        var ultraWide = width >= MinimumUltraWideWidth
+            && aspect >= MinimumUltraWideAspect
+            && effectiveWidth >= MinimumStandardWidth;
 
         // Stay in the previous band until the window passes its boundary by a margin. This keeps a
         // drag that hovers on a threshold from alternating covers, widths and scroll requests.
         if (previousBand == FullscreenCompactBand.UltraWide
             && width >= MinimumUltraWideWidth - HysteresisWidth
-            && aspect >= MinimumUltraWideAspect - HysteresisAspect)
+            && aspect >= MinimumUltraWideAspect - HysteresisAspect
+            && effectiveWidth >= MinimumStandardWidth)
         {
             return FullscreenCompactBand.UltraWide;
         }
@@ -72,7 +76,7 @@ internal static class FullscreenCompactLayout
             return FullscreenCompactBand.Compact;
         }
 
-        if (width >= MinimumUltraWideWidth && aspect >= MinimumUltraWideAspect)
+        if (ultraWide)
         {
             return FullscreenCompactBand.UltraWide;
         }
