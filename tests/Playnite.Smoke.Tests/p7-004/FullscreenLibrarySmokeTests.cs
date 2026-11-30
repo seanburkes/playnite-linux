@@ -1922,6 +1922,7 @@ public sealed class FullscreenLibrarySmokeTests
 
                     // The top-bar Menu button opens a right-docked sheet with chrome disabled and the first action focused.
                     Assert.False(menu.IsVisible);
+                    menuButton.Focus();
                     Click(menuButton);
                     Assert.True(menu.IsVisible);
                     Assert.Equal("Main menu", AutomationProperties.GetName(menu));
@@ -1941,9 +1942,10 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
                     Assert.False(menu.IsVisible);
                     Assert.True(games.IsEffectivelyEnabled);
-                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Same(menuButton, fullscreen.FocusManager.GetFocusedElement());
 
                     // F1 and controller Start open the same sheet.
+                    games.Focus();
                     fullscreen.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, "");
                     Assert.True(menu.IsVisible);
                     fullscreen.HandleController(GamepadButton.Start);

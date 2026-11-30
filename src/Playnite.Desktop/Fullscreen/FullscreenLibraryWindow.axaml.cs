@@ -689,6 +689,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         var mainMenuOpen = preserveSheets && MainMenuPanel.IsVisible;
         var settingsOpen = preserveSheets && SettingsPanel.IsVisible;
+        var sheetFocus = mainMenuOpen || settingsOpen ? sheetReturnFocus : null;
         theme = selected;
         var game = games.SelectedItem;
         if (showcasePalette is not null)
@@ -747,6 +748,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             SettingsPanel.IsVisible = true;
         }
 
+        sheetReturnFocus = sheetFocus;
         UpdateSheetState();
         UpdateSettingsUi();
         UpdateFilterUi();
@@ -1043,8 +1045,9 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
-        sheetReturnFocus = FocusManager?.GetFocusedElement() as Control;
+        var returnFocus = FocusManager?.GetFocusedElement() as Control;
         DismissMenus();
+        sheetReturnFocus = returnFocus;
         SetDetailsVisible(false);
         UpdateMainMenuUi();
         MainMenuPanel.IsVisible = true;
