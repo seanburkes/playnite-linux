@@ -67,7 +67,6 @@ public sealed partial class FullscreenLibraryWindow
         && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
-        && !DetailsScroller.IsVisible
         && (!busy || sessions?.HasActiveSession == true);
 
     private void ToggleQuickAccess()
@@ -93,6 +92,7 @@ public sealed partial class FullscreenLibraryWindow
 
         var returnFocus = FocusManager?.GetFocusedElement() as Control;
         DismissMenus();
+        SetDetailsVisible(false);
         quickAccessReturnFocus = returnFocus ?? games;
         quickAccessReturnGame = (games.SelectedItem as LibraryRow)?.Id;
         quickAccessRoutes.Clear();
@@ -131,6 +131,8 @@ public sealed partial class FullscreenLibraryWindow
         {
             games.Focus(NavigationMethod.Directional);
         }
+
+        UpdateActions();
     }
 
     private void ShowQuickAccessPanel(string? focusRouteId)
@@ -318,8 +320,8 @@ public sealed partial class FullscreenLibraryWindow
         quickAccessReturnGame = null;
         if (restoreLibraryFocus && !fullscreenClosed && !lifetime.IsCancellationRequested)
         {
-            // A page refresh can dismiss the sheet from under its focused row.
             RestoreLibrarySelection(returnGame);
+            UpdateSheetState();
             games.Focus(NavigationMethod.Directional);
         }
     }

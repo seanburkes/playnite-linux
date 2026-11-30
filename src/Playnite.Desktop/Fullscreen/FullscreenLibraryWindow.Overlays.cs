@@ -74,7 +74,6 @@ public sealed partial class FullscreenLibraryWindow
         }
 
         UpdateActions();
-        UpdateActions();
         UpdateControllerHints();
         if (IsVisible)
         {
@@ -89,7 +88,9 @@ public sealed partial class FullscreenLibraryWindow
 
     private bool ReopenGameStatusOverlay(bool fromQuickAccess = false)
     {
-        var id = sessions?.CurrentSession?.GameId ?? returnGame;
+        var id = sessions?.CurrentSession is { } current && IsLiveSessionState(current.State)
+            ? current.GameId
+            : returnGame;
         if (GameStatusPanel.IsVisible
             || ConfirmationSheet.IsVisible
             || id is not Guid gameId
@@ -198,7 +199,6 @@ public sealed partial class FullscreenLibraryWindow
             return;
         }
 
-        UpdateActions();
         UpdateControllerHints();
         if (fromQuickAccess)
         {

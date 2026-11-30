@@ -5456,11 +5456,13 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(libraryActions.IsVisible);
                     Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
 
-                    // The final Back restores the library selection and focus.
+                    // The final Back restores the library selection, focus and enabled entry.
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(quickAccess.IsVisible);
                     Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
                     Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.True(quickAccessButton.IsEnabled);
+                    Assert.True(quickAccessButton.IsEnabled);
                 }
                 finally
                 {
@@ -5648,8 +5650,8 @@ public sealed class FullscreenLibrarySmokeTests
                     Dispatcher.UIThread.RunJobs();
                     PumpUntil(() => !overlay.IsVisible
                         && fullscreen.QuickAccessRouteStack.Count == 0
-                        && (!quickAccess.IsVisible
-                            || Labels().SequenceEqual(["Notifications", "Library Actions"])), token);
+                        && quickAccess.IsVisible
+                        && Labels().SequenceEqual(["Notifications", "Library Actions"]), token);
 
                     Assert.False(sessions.HasActiveSession);
                     Assert.Empty(fullscreen.QuickAccessRouteStack);
@@ -5709,6 +5711,7 @@ public sealed class FullscreenLibrarySmokeTests
                     var mainMenu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
                     var gameMenu = fullscreen.FindControl<Border>("GameMenuOverlay")!;
                     var drawer = fullscreen.FindControl<Border>("NotificationsOverlay")!;
+                    Assert.Equal(5, (int)GamepadButton.QuickAccess);
 
                     // Q is the only keyboard opener for Quick Access.
                     games.Focus();
@@ -5745,6 +5748,18 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
                     Assert.False(search.IsVisible);
                     Assert.True(quickAccessButton.IsEnabled);
+
+                    // Details no longer blocks the entry; opening Quick Access closes it.
+                    Click(fullscreen.FindControl<Button>("DetailsButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.True(fullscreen.FindControl<ScrollViewer>("DetailsPanel")!.IsVisible);
+                    Assert.True(quickAccessButton.IsEnabled);
+                    games.Focus();
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.False(fullscreen.FindControl<ScrollViewer>("DetailsPanel")!.IsVisible);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(quickAccess.IsVisible);
 
                     games.Focus();
                     fullscreen.KeyPress(Key.M, RawInputModifiers.None, PhysicalKey.M, "m");

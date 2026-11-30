@@ -756,7 +756,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             RefreshQuickAccessRows();
         }
 
-        if (returnGame != session.GameId && gameStatusGameId != session.GameId)
+        if (returnGame != session.GameId
+            && !(GameStatusPanel.IsVisible && gameStatusGameId == session.GameId))
         {
             return;
         }
@@ -2986,8 +2987,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         var exitButton = Control<Button>("ExitButton");
         Control[] order = theme.HasShowcaseChrome
             ? [
-                Control<Button>("NotificationsButton"),
                 Control<Button>("QuickAccessButton"),
+                Control<Button>("NotificationsButton"),
                 Control<Button>("MainMenuButton"),
                 Control<Button>("InstalledPresetButton"),
                 Control<Button>("AllPresetButton"),
@@ -3004,8 +3005,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                 .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
             ]
             : [
-                Control<Button>("NotificationsButton"),
                 Control<Button>("QuickAccessButton"),
+                Control<Button>("NotificationsButton"),
                 Control<Button>("MainMenuButton"),
                 Control<Button>("ThemeButton"),
                 Control<Button>("LibraryActionsButton"),
