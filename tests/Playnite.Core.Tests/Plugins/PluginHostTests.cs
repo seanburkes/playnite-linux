@@ -1053,6 +1053,12 @@ public sealed class PluginHostTests
             Assert.False(failing.SetFullscreenPreferences(FullscreenPreferences.Default));
             Assert.Contains(failing.GetDiagnostics(PluginHost.HostStatePluginId),
                 diagnostic => diagnostic.Code == "fullscreen-preferences-persist-failed");
+
+            // Read failures fall back to defaults with a diagnostic instead of throwing.
+            using var unreadable = new PluginHost(PluginSurface.Fullscreen, settingsStore: new ThrowingReadSettingsStore());
+            Assert.Equal(FullscreenPreferences.Default, unreadable.GetFullscreenPreferences());
+            Assert.Contains(unreadable.GetDiagnostics(PluginHost.HostStatePluginId),
+                diagnostic => diagnostic.Code == "fullscreen-preferences-read-failed");
         }
         finally
         {
@@ -1745,6 +1751,15 @@ public sealed class PluginHostTests
         {
             Settings = this,
         };
+    }
+
+    private sealed class ThrowingReadSettingsStore : IPluginSettingsStore
+    {
+        public string? Get(string pluginId, string key) => throw new IOException("Read fault");
+
+        public void Set(string pluginId, string key, string? value) { }
+
+        public IReadOnlyDictionary<string, string> GetAll(string pluginId) => throw new IOException("Read fault");
     }
 
     private sealed class ThrowingWriteSettingsStore : IPluginSettingsStore

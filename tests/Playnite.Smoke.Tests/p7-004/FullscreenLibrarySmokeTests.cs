@@ -2040,6 +2040,18 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("Show quick stats: Off", showQuickStats.Content);
                     Assert.Equal(FullscreenClockFormat.TwentyFourHour, host.GetFullscreenPreferences().ClockFormat);
 
+                    // Preferences survive switching themes inside Settings without being reset.
+                    Click(themeGrid);
+                    Assert.False(clock.IsVisible);
+                    Assert.False(hintsBar.IsVisible);
+                    Assert.False(quickStats.IsVisible);
+                    Click(themePs5ish);
+                    Assert.False(clock.IsVisible);
+                    Assert.False(hintsBar.IsVisible);
+                    Assert.False(quickStats.IsVisible);
+                    Assert.Equal("Show clock: Off", showClock.Content);
+                    Assert.Equal("Selected", AutomationProperties.GetItemStatus(clockFormat24));
+
                     // Every Settings control is named and Tab remains inside the sheet.
                     var settingsButtons = settings.GetLogicalDescendants().OfType<Button>()
                         .Where(button => button.IsEffectivelyVisible).ToArray();

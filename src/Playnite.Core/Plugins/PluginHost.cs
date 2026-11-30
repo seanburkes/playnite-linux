@@ -285,18 +285,19 @@ public sealed class PluginHost : IDisposable
 
         try
         {
+            var values = settingsStore.GetAll(HostStatePluginId);
             return new FullscreenPreferences
             {
                 ShowClock = FullscreenPreferences.ParseBoolean(
-                    settingsStore.Get(HostStatePluginId, FullscreenClockShowKey),
+                    values.GetValueOrDefault(FullscreenClockShowKey),
                     FullscreenPreferences.Default.ShowClock),
                 ClockFormat = FullscreenPreferences.ParseClockFormat(
-                    settingsStore.Get(HostStatePluginId, FullscreenClockFormatKey)),
+                    values.GetValueOrDefault(FullscreenClockFormatKey)),
                 ShowControllerHints = FullscreenPreferences.ParseBoolean(
-                    settingsStore.Get(HostStatePluginId, FullscreenHintsShowKey),
+                    values.GetValueOrDefault(FullscreenHintsShowKey),
                     FullscreenPreferences.Default.ShowControllerHints),
                 ShowQuickStats = FullscreenPreferences.ParseBoolean(
-                    settingsStore.Get(HostStatePluginId, FullscreenQuickStatsShowKey),
+                    values.GetValueOrDefault(FullscreenQuickStatsShowKey),
                     FullscreenPreferences.Default.ShowQuickStats),
             };
         }

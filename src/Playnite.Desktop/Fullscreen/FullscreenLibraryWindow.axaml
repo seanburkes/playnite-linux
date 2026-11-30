@@ -192,6 +192,11 @@
       <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <Style Selector="Button.secondary-cta.active">
+      <Setter Property="Background" Value="{DynamicResource PlayniteRaisedHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
     <Style Selector="Window.filter-open :is(Control).library-chrome">
       <Setter Property="IsEnabled" Value="False" />
     </Style>

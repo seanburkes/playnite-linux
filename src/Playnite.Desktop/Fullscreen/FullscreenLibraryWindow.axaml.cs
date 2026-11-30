@@ -1040,12 +1040,6 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void OpenMainMenu()
     {
-        if (trackedLaunch)
-        {
-            SetStatus("Finish the running game before leaving fullscreen.");
-            return;
-        }
-
         if (!IsBrowseMode)
         {
             return;
@@ -1221,14 +1215,16 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
-        var saved = !persist || model.Plugins.SetFullscreenPreferences(next);
+        if (persist && !model.Plugins.SetFullscreenPreferences(next))
+        {
+            SetStatus("Could not save fullscreen settings.");
+            UpdateSettingsUi();
+            return;
+        }
+
         preferences = next;
         ApplyPreferenceVisibility();
         UpdateSettingsUi();
-        if (!saved)
-        {
-            SetStatus("Could not save fullscreen settings.");
-        }
     }
 
     private void ApplyPreferenceVisibility()

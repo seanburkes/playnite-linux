@@ -83,9 +83,8 @@ the right-docked **Main menu**. Its rows, in order, are **Select random game**,
 **Select random game** picks uniformly from the active filtered list and is disabled
 when that list is empty. **Library actions** opens the existing plugin actions sheet.
 **Switch to desktop** closes fullscreen, and **Exit Playnite** asks the desktop host to
-close the application; while a tracked game launch is running the menu reports that
-fullscreen cannot be left until the launch finishes. Destructive OS power actions and notifications are not part of this
-menu.
+close the application; both are refused while a tracked game launch is running.
+Destructive OS power actions and notifications are not part of this menu.
 
 **Settings** opens the right-docked **Fullscreen settings** sheet. Choose the
 **Grid** or **PS5ish** theme, toggle **Show clock**, choose the **System**,
