@@ -17,6 +17,8 @@ public sealed partial class FullscreenLibraryWindow
     private long gameStatusElapsedStamp;
     private bool gameStatusElapsedCounting;
     private bool gameStatusStopPending;
+    private Guid? gameStatusGameId;
+    private bool gameStatusIsPlayAction = true;
     private bool gameStatusStopRetry;
     private int gameStatusStopGeneration;
     private Control? gameStatusReturnFocus;
@@ -52,6 +54,8 @@ public sealed partial class FullscreenLibraryWindow
         gameStatusReturnFocus = fromQuickAccess
             ? null
             : FocusManager?.GetFocusedElement() as Control ?? games;
+        gameStatusGameId = row.Id;
+        gameStatusIsPlayAction = isPlayAction;
         gameStatusStopPending = false;
         gameStatusStopRetry = false;
         SetStopButtonState("Stop game", enabled: true);
@@ -69,6 +73,8 @@ public sealed partial class FullscreenLibraryWindow
             SetGameStatusState("Starting…", TimeSpan.Zero);
         }
 
+        UpdateActions();
+        UpdateActions();
         UpdateControllerHints();
         if (IsVisible)
         {
@@ -83,17 +89,22 @@ public sealed partial class FullscreenLibraryWindow
 
     private bool ReopenGameStatusOverlay(bool fromQuickAccess = false)
     {
+        var id = sessions?.CurrentSession?.GameId ?? returnGame;
         if (GameStatusPanel.IsVisible
             || ConfirmationSheet.IsVisible
-            || returnGame is not Guid id
-            || model.Rows.FirstOrDefault(row => row.Id == id) is not { } row)
+            || id is not Guid gameId
+            || model.Rows.FirstOrDefault(row => row.Id == gameId) is not { } row)
         {
             return false;
         }
 
-        ShowGameStatusOverlay(row, isPlayAction: true, fromQuickAccess: fromQuickAccess);
+        var isPlayAction = gameStatusGameId == gameId ? gameStatusIsPlayAction : true;
+        ShowGameStatusOverlay(row, isPlayAction, fromQuickAccess: fromQuickAccess);
         return GameStatusPanel.IsVisible;
     }
+
+    private static bool IsLiveSessionState(GameSessionState state) =>
+        state is not (GameSessionState.Stopped or GameSessionState.Cancelled or GameSessionState.Failed);
 
     private void UpdateGameStatus(ActiveGameSession session)
     {
@@ -181,11 +192,13 @@ public sealed partial class FullscreenLibraryWindow
         StopGameStatusTimer();
         gameStatusCover?.Dispose();
         gameStatusCover = null;
+        UpdateActions();
         if (!wasVisible && !fromQuickAccess)
         {
             return;
         }
 
+        UpdateActions();
         UpdateControllerHints();
         if (fromQuickAccess)
         {

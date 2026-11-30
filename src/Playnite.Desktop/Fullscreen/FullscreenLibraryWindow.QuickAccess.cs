@@ -41,20 +41,19 @@ public sealed partial class FullscreenLibraryWindow
     /// <summary>Gets the open host-owned route stack, bottom first.</summary>
     internal IReadOnlyList<string> QuickAccessRouteStack => quickAccessRoutes;
 
-    /// <summary>Gets whether the tracked session this window launched is still running.</summary>
+    /// <summary>Gets whether a tracked session that can open Game status is still running.</summary>
     private bool HasQuickAccessNowPlaying =>
         sessions?.CurrentSession is { } session
-        && session.State is not GameSessionState.Stopped
-            and not GameSessionState.Cancelled
-            and not GameSessionState.Failed
-        && returnGame == session.GameId
+        && IsLiveSessionState(session.State)
         && model.Rows.Any(row => row.Id == session.GameId);
 
     private bool IsQuickAccessDestinationAvailable(string routeId) => routeId switch
     {
         FullscreenRoutes.NowPlaying => HasQuickAccessNowPlaying,
         FullscreenRoutes.Notifications => true,
-        FullscreenRoutes.LibraryActions => true,
+        // The top-bar Library actions entry is disabled while an operation or tracked
+        // session owns the operation slot, so do not offer a target that is inert.
+        FullscreenRoutes.LibraryActions => !busy,
         _ => false,
     };
 
@@ -203,7 +202,9 @@ public sealed partial class FullscreenLibraryWindow
 
     private string QuickAccessRowLabel(string routeId) => routeId switch
     {
-        FullscreenRoutes.Notifications => $"Notifications, {notifications.Messages.Count} unread",
+        FullscreenRoutes.Notifications => notifications.Messages.Count == 0
+            ? "Notifications"
+            : $"Notifications, {notifications.Messages.Count} unread",
         _ => QuickAccessDestinationOrder.First(destination => destination.RouteId == routeId).Label,
     };
 
@@ -217,9 +218,16 @@ public sealed partial class FullscreenLibraryWindow
 
     private void OpenQuickAccessDestination(string routeId)
     {
-        if (!QuickAccessPanel.IsVisible || quickAccessRoutes.Contains(routeId)
-            || !IsQuickAccessDestinationAvailable(routeId))
+        if (!QuickAccessPanel.IsVisible || quickAccessRoutes.Contains(routeId))
         {
+            return;
+        }
+
+        if (!IsQuickAccessDestinationAvailable(routeId))
+        {
+            // The target vanished after the row was rendered; rebuild and keep focus on
+            // a destination that still exists instead of activating a dead row.
+            RefreshQuickAccessRows();
             return;
         }
 
@@ -228,7 +236,7 @@ public sealed partial class FullscreenLibraryWindow
         switch (routeId)
         {
             case FullscreenRoutes.NowPlaying:
-                if (!ReopenGameStatusOverlay(fromQuickAccess: true))
+                if (!OpenNowPlayingFromQuickAccess())
                 {
                     AbandonQuickAccessRoute(routeId);
                     return;
@@ -256,6 +264,22 @@ public sealed partial class FullscreenLibraryWindow
         UpdateControllerHints();
     }
 
+    private bool OpenNowPlayingFromQuickAccess()
+    {
+        if (sessions?.CurrentSession is not { } session
+            || !IsLiveSessionState(session.State)
+            || model.Rows.FirstOrDefault(row => row.Id == session.GameId) is not { } row
+            || GameStatusPanel.IsVisible
+            || ConfirmationSheet.IsVisible)
+        {
+            return false;
+        }
+
+        var isPlayAction = gameStatusGameId == session.GameId ? gameStatusIsPlayAction : true;
+        ShowGameStatusOverlay(row, isPlayAction, fromQuickAccess: true);
+        return GameStatusPanel.IsVisible;
+    }
+
     private void AbandonQuickAccessRoute(string routeId)
     {
         quickAccessRoutes.Remove(routeId);
@@ -265,19 +289,39 @@ public sealed partial class FullscreenLibraryWindow
     /// <summary>Reopens Quick Access after its target closed, restoring the invoking row.</summary>
     private void ReturnToQuickAccess(string routeId)
     {
-        // This slice has no nested targets; drop the whole route so the stack never goes stale.
-        quickAccessRoutes.Clear();
+        // This slice has no nested targets, so one pop empties the stack.
+        if (quickAccessRoutes.Count > 0 && quickAccessRoutes[^1] == routeId)
+        {
+            quickAccessRoutes.RemoveAt(quickAccessRoutes.Count - 1);
+        }
+        else
+        {
+            quickAccessRoutes.Clear();
+        }
+
         ShowQuickAccessPanel(routeId);
     }
 
     private void ClearQuickAccessState()
     {
+        var focused = FocusManager?.GetFocusedElement();
+        var restoreLibraryFocus = QuickAccessPanel.IsVisible
+            && focused is Control control
+            && (ReferenceEquals(control, QuickAccessCloseButton)
+                || QuickAccessDestinationPanel.Children.Contains(control));
+        var returnGame = quickAccessReturnGame;
         QuickAccessPanel.IsVisible = false;
         QuickAccessDestinationPanel.Children.Clear();
         quickAccessRoutes.Clear();
         quickAccessRowSignature = null;
         quickAccessReturnFocus = null;
         quickAccessReturnGame = null;
+        if (restoreLibraryFocus && !fullscreenClosed && !lifetime.IsCancellationRequested)
+        {
+            // A page refresh can dismiss the sheet from under its focused row.
+            RestoreLibrarySelection(returnGame);
+            games.Focus(NavigationMethod.Directional);
+        }
     }
 
     private void RestoreLibrarySelection(Guid? gameId)

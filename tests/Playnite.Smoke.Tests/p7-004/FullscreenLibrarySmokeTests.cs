@@ -5394,7 +5394,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("Quick access", AutomationProperties.GetName(quickAccess));
                     Assert.False(games.IsEffectivelyEnabled);
                     Assert.Contains("Choose destination", hintText.Text);
-                    Assert.Equal(["Notifications, 0 unread", "Library Actions"], Labels());
+                    Assert.Equal(["Notifications", "Library Actions"], Labels());
                     Assert.All(destinations.Children.Cast<Button>(),
                         button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
                     Assert.Same(destinations.Children[0], fullscreen.FocusManager!.GetFocusedElement());
@@ -5517,6 +5517,7 @@ public sealed class FullscreenLibrarySmokeTests
                     var overlay = fullscreen.FindControl<Border>("GameStatusOverlay")!;
                     var state = fullscreen.FindControl<TextBlock>("GameStatusState")!;
                     var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var quickAccessButton = fullscreen.FindControl<Button>("QuickAccessButton")!;
                     var destinations = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!;
 
                     string[] Labels() => destinations.Children.Cast<Button>()
@@ -5530,12 +5531,20 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(overlay.IsVisible);
                     Assert.True(sessions.HasActiveSession);
+                    Assert.True(quickAccessButton.IsEnabled);
 
-                    // Now Playing is present only while the tracked session is active.
+                    // Now Playing is present only while the tracked session is active, and
+                    // Library Actions stays out while its sheet cannot run commands.
                     fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
                     Assert.True(quickAccess.IsVisible);
-                    Assert.Equal(["Now Playing", "Notifications, 0 unread", "Library Actions"], Labels());
+                    Assert.Equal(["Now Playing", "Notifications"], Labels());
                     Assert.Same(destinations.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Empty(fullscreen.QuickAccessRouteStack);
+
+                    // F1 must not open the tracked-session overlay over the open sheet.
+                    fullscreen.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, "");
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.False(overlay.IsVisible);
                     Assert.Empty(fullscreen.QuickAccessRouteStack);
 
                     // The row opens the existing game-status overlay and Back nests to Quick Access.
@@ -5580,6 +5589,99 @@ public sealed class FullscreenLibrarySmokeTests
     }
 
     [Fact]
+    public async Task Quick_access_drops_now_playing_when_the_session_ends_while_the_sheet_is_open()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-quick-access-open-session-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var tracked = new Game(Guid.NewGuid(), "tracked", "A Tracked Game")
+            {
+                IsInstalled = true,
+                GameActions =
+                [
+                    new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" },
+                ],
+            };
+            await SeedFullscreenGamesAsync(path, token, tracked);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            var rig = new StatusSessionRig(new ProcessIdentity(99301, 100301, 99301));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var sleepInhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    rig, rig, rig.Delay, TimeProvider.System, sleepInhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()), sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var overlay = fullscreen.FindControl<Border>("GameStatusOverlay")!;
+                    var state = fullscreen.FindControl<TextBlock>("GameStatusState")!;
+                    var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var destinations = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!;
+                    var closeQuickAccess = fullscreen.FindControl<Button>("CloseQuickAccessButton")!;
+
+                    string[] Labels() => destinations.Children.Cast<Button>()
+                        .Select(button => (string)button.Content!).ToArray();
+
+                    games.Focus();
+                    Click(fullscreen.FindControl<Button>("PlayButton")!);
+                    await rig.Delay.WaitForEnterAsync(token);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.Equal(["Now Playing", "Notifications"], Labels());
+
+                    // The sheet stays open while the row's target disappears.
+                    rig.IsProcessPresent = false;
+                    rig.Delay.ReleaseOnce();
+                    await fullscreen.OperationTask;
+                    Dispatcher.UIThread.RunJobs();
+                    PumpUntil(() => !overlay.IsVisible
+                        && fullscreen.QuickAccessRouteStack.Count == 0
+                        && (!quickAccess.IsVisible
+                            || Labels().SequenceEqual(["Notifications", "Library Actions"])), token);
+
+                    Assert.False(sessions.HasActiveSession);
+                    Assert.Empty(fullscreen.QuickAccessRouteStack);
+                    var focused = fullscreen.FocusManager!.GetFocusedElement();
+                    Assert.IsAssignableFrom<Control>(focused);
+                    Assert.True(((Control)focused!).IsEffectivelyVisible);
+                    if (quickAccess.IsVisible)
+                    {
+                        Assert.Equal(["Notifications", "Library Actions"], Labels());
+                        Assert.True(ReferenceEquals(focused, closeQuickAccess)
+                            || destinations.Children.Contains(focused));
+                    }
+                    else
+                    {
+                        Assert.Same(games, focused);
+                    }
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Quick_access_shortcuts_do_not_collide_with_existing_fullscreen_actions()
     {
         var token = TestContext.Current.CancellationToken;
@@ -5603,6 +5705,7 @@ public sealed class FullscreenLibrarySmokeTests
                     await fullscreen.OperationTask;
                     var games = fullscreen.FindControl<ListBox>("GameList")!;
                     var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var quickAccessButton = fullscreen.FindControl<Button>("QuickAccessButton")!;
                     var mainMenu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
                     var gameMenu = fullscreen.FindControl<Border>("GameMenuOverlay")!;
                     var drawer = fullscreen.FindControl<Border>("NotificationsOverlay")!;
@@ -5623,6 +5726,25 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(quickAccess.IsVisible);
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(mainMenu.IsVisible);
+
+                    // Q is ignored while a sheet or the search keyboard owns input.
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(mainMenu.IsVisible);
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(mainMenu.IsVisible);
+
+                    games.Focus();
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    var search = fullscreen.FindControl<Border>("SearchPanel")!;
+                    Assert.False(quickAccessButton.IsEnabled);
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.True(search.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(search.IsVisible);
+                    Assert.True(quickAccessButton.IsEnabled);
 
                     games.Focus();
                     fullscreen.KeyPress(Key.M, RawInputModifiers.None, PhysicalKey.M, "m");

@@ -127,7 +127,16 @@ public sealed partial class FullscreenLibraryWindow : Window
                 returnGame = null;
             }
 
-            DismissMenus();
+            if (QuickAccessPanel.IsVisible)
+            {
+                // A programmatic page refresh must not tear the sheet out from under focus.
+                RefreshQuickAccessRows();
+            }
+            else
+            {
+                DismissMenus();
+            }
+
             SetDetailsVisible(false);
             UpdateLibraryCount();
             UpdateShowcase();
@@ -294,6 +303,11 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (args.Key == Key.F1)
         {
             args.Handled = true;
+            if (QuickAccessPanel.IsVisible)
+            {
+                return;
+            }
+
             if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible)
             {
                 ReopenGameStatusOverlay();
@@ -736,12 +750,17 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         _ = UpdateAmbientAudioAsync();
-        if (returnGame != session.GameId)
+        UpdateActions();
+        if (QuickAccessPanel.IsVisible)
+        {
+            RefreshQuickAccessRows();
+        }
+
+        if (returnGame != session.GameId && gameStatusGameId != session.GameId)
         {
             return;
         }
 
-        UpdateActions();
         if (GameStatusPanel.IsVisible)
         {
             UpdateGameStatus(session);
@@ -766,6 +785,9 @@ public sealed partial class FullscreenLibraryWindow : Window
             || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible
             || QuickAccessPanel.IsVisible
+            || quickAccessRoutes.Count > 0
+            || GameStatusPanel.IsVisible
+            || ConfirmationSheet.IsVisible
             || LibraryActionsPanel.IsVisible
             || GameMenuPanel.IsVisible
             || ActionSelectionPanel.IsVisible
@@ -840,6 +862,11 @@ public sealed partial class FullscreenLibraryWindow : Window
             if (!lifetime.IsCancellationRequested)
             {
                 UpdateActions();
+                if (QuickAccessPanel.IsVisible)
+                {
+                    RefreshQuickAccessRows();
+                }
+
                 UpdateFilterUi();
                 afterUpdate?.Invoke();
             }
@@ -868,7 +895,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Button>("FilterButton").IsEnabled = !busy;
         Control<Button>("LibraryActionsButton").IsEnabled = !busy;
         Control<Button>("MainMenuButton").IsEnabled = !busy;
-        Control<Button>("QuickAccessButton").IsEnabled = !busy || HasQuickAccessNowPlaying;
+        Control<Button>("QuickAccessButton").IsEnabled = CanOpenQuickAccess;
         Control<Button>("NotificationsButton").IsEnabled = !busy;
         Control<Button>("SelectRandomGameButton").IsEnabled = !busy && games.ItemCount > 0;
         Control<Button>("DetailsButton").IsEnabled = games.SelectedIndex >= 0 && (!busy || DetailsScroller.IsVisible);
@@ -1416,6 +1443,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetDetailsVisible(false);
         SearchEditor.Text = model.SearchTerm;
         SearchControls.IsVisible = true;
+        UpdateActions();
         UpdateControllerHints();
         Control<UniformGrid>("SearchKeys").Children[0].Focus(NavigationMethod.Directional);
     }
@@ -1485,6 +1513,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void OnCancelSearch(object? sender, RoutedEventArgs args)
     {
         DismissMenus();
+        UpdateActions();
         UpdateControllerHints();
         Control<Button>("SearchButton").Focus();
     }
@@ -2957,8 +2986,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         var exitButton = Control<Button>("ExitButton");
         Control[] order = theme.HasShowcaseChrome
             ? [
-                Control<Button>("QuickAccessButton"),
                 Control<Button>("NotificationsButton"),
+                Control<Button>("QuickAccessButton"),
                 Control<Button>("MainMenuButton"),
                 Control<Button>("InstalledPresetButton"),
                 Control<Button>("AllPresetButton"),
@@ -2975,8 +3004,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                 .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
             ]
             : [
-                Control<Button>("QuickAccessButton"),
                 Control<Button>("NotificationsButton"),
+                Control<Button>("QuickAccessButton"),
                 Control<Button>("MainMenuButton"),
                 Control<Button>("ThemeButton"),
                 Control<Button>("LibraryActionsButton"),
