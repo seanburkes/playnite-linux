@@ -12,6 +12,7 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Playnite.Core.Database;
+using Playnite.Core.Hosting;
 using Playnite.Core.Models;
 using Playnite.Core.Plugins;
 using Playnite.Core.Queries;
@@ -19,6 +20,8 @@ using Playnite.Desktop.Integration;
 using Playnite.Desktop.Shell;
 using Playnite.Platform.Linux;
 using Playnite.Platform.Linux.Integration;
+using Playnite.Platform.Sessions;
+using Playnite.SDK;
 
 namespace Playnite.Desktop.Fullscreen;
 
@@ -69,7 +72,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     }
 
     internal FullscreenLibraryWindow(LibraryViewModel model, SteamPlayRequest steamPlay,
-        DesktopGameSessionManager? sessions = null, HeroicPlayRequest? heroicPlay = null, LunaPlayRequest? lunaPlay = null)
+        DesktopGameSessionManager? sessions = null, HeroicPlayRequest? heroicPlay = null, LunaPlayRequest? lunaPlay = null,
+        INotificationsAPI? notifications = null)
     {
         this.model = model;
         this.model.UseContinuousListing();
@@ -77,6 +81,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         this.steamPlay = steamPlay;
         this.lunaPlay = lunaPlay ?? LunaPlayRequest.CreateDefault();
         this.sessions = sessions;
+        this.notifications = notifications ?? new NotificationsApi(new FullscreenNotificationHost());
+        pluginDiagnosticsRead = model.Plugins.Diagnostics.Count;
         this.heroicPlay = heroicPlay ?? new HeroicPlayRequest(new SteamPlayRequest.DesktopOpener());
         AvaloniaXamlLoader.Load(this);
         games = this.FindControl<ListBox>("GameList")!;
@@ -101,6 +107,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
         Closed += (_, _) =>
         {
+            fullscreenClosed = true;
+            this.notifications.Changed -= OnNotificationsChanged;
+            CancelHeroStats();
             StopController();
             StopClock();
             DisposeArtwork();
@@ -115,6 +124,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         UpdateFilterUi();
         UpdateControllerHints();
         ApplyTheme(FullscreenTheme.Resolve(model.Plugins.GetActiveFullscreenThemeId()));
+        this.notifications.Changed += OnNotificationsChanged;
+        UpdateNotifications(announce: false);
     }
 
     /// <summary>Gets or sets the injectable random index source used by Select random game.</summary>
@@ -190,7 +201,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             args.Handled = true;
             Back();
         }
-        else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible)
+        else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible)
         {
             var button = args.Key switch
             {
@@ -223,6 +234,11 @@ public sealed partial class FullscreenLibraryWindow : Window
                 args.Handled = true;
                 HandleController(input);
             }
+        }
+        else if (args.Key == Key.N && IsBrowseMode)
+        {
+            args.Handled = true;
+            OpenNotifications(fromMainMenu: false, returnFocus: games);
         }
         else if (args.Key is Key.M or Key.Apps
             && !busy
@@ -366,7 +382,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                 var stored = await model.GetStoredGameAsync(game.Id, lifetime.Token);
                 if (stored is null)
                 {
-                    SetStatus($"Could not load {game.Name}.");
+                    SetLaunchStatus(game, $"Could not load {game.Name}.", failed: true);
                     return;
                 }
 
@@ -393,29 +409,32 @@ public sealed partial class FullscreenLibraryWindow : Window
             try
             {
                 var returnToDetails = false;
+                bool failed;
                 string result;
                 if (game.HasTrackedPlayAction && sessions is not null)
                 {
-                    (result, returnToDetails) = await TrackAsync(game);
+                    (result, failed, returnToDetails) = await TrackAsync(game);
                 }
                 else
                 {
-                    result = game switch
+                    var handoff = game switch
                     {
                         { LunaPlayUrl: { } url } => await RequestLunaPlayAsync(url, game.Name),
-                        { PluginPlayUri: { } pluginUri } => await steamPlay.OpenExternalUriAsync(
+                        { PluginPlayUri: { } pluginUri } => await steamPlay.RequestExternalUriAsync(
                             pluginUri,
                             game.LaunchKind == PluginLaunchKind.BrowserHandoff,
                             game.Name,
                             lifetime.Token),
-                        { SteamPlayAppId: uint appId } => await steamPlay.SendAsync(appId, game.Name, lifetime.Token),
-                        { HeroicPlayUri: not null } => await heroicPlay.SendAsync(game.PluginId, game.GameId, game.Name, lifetime.Token),
-                        _ => $"No launch handler is available for {game.Name}.",
+                        { SteamPlayAppId: uint appId } => await steamPlay.RequestAsync(appId, game.Name, lifetime.Token),
+                        { HeroicPlayUri: not null } => await heroicPlay.RequestAsync(game.PluginId, game.GameId, game.Name, lifetime.Token),
+                        _ => new LaunchHandoff(false, $"No launch handler is available for {game.Name}."),
                     };
+                    result = handoff.Status;
+                    failed = !handoff.Requested;
                 }
+                SetLaunchStatus(game, result, failed);
                 if (!lifetime.IsCancellationRequested)
                 {
-                    SetStatus(result);
                     if (returnToDetails && model.Rows.FirstOrDefault(row => row.Id == game.Id) is { } updated)
                     {
                         games.SelectedItem = updated;
@@ -440,7 +459,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
 
             RestoreGameFocus(requireActive: waitForFocusReturn);
-        });
+        }, onFailure: () => SetLaunchStatus(game, $"Could not launch {game.Name}.", failed: true));
     }
 
     private Task PlayFileActionAsync(LibraryRow game, Game storedGame, GameAction action)
@@ -452,7 +471,8 @@ public sealed partial class FullscreenLibraryWindow : Window
 
         return StartOperation(
             () => ExecuteTrackedLaunchAsync(game, storedGame, action),
-            () => RestoreGameFocus(requireActive: false));
+            () => RestoreGameFocus(requireActive: false),
+            onFailure: () => SetLaunchStatus(game, $"Could not launch {game.Name}.", failed: true));
     }
 
     private async Task ExecuteTrackedLaunchAsync(LibraryRow game, Game storedGame, GameAction? explicitAction)
@@ -467,10 +487,10 @@ public sealed partial class FullscreenLibraryWindow : Window
             var plan = explicitAction is null
                 ? GameLaunchPlanner.TryBuildLaunchRequest(storedGame, null, model.Plugins)
                 : GameLaunchPlanner.TryBuildFileActionRequest(storedGame, explicitAction, model.Plugins);
-            var (result, returnToDetails) = await TrackPlanAsync(game, plan);
+            var (result, failed, returnToDetails) = await TrackPlanAsync(game, plan);
+            SetLaunchStatus(game, result, failed);
             if (!lifetime.IsCancellationRequested)
             {
-                SetStatus(result);
                 if (returnToDetails && model.Rows.FirstOrDefault(row => row.Id == game.Id) is { } updated)
                 {
                     games.SelectedItem = updated;
@@ -485,7 +505,20 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     }
 
-    private async Task<string> RequestLunaPlayAsync(string url, string name)
+    private void SetLaunchStatus(LibraryRow game, string status, bool failed)
+    {
+        if (!fullscreenClosed)
+        {
+            SetStatus(status);
+        }
+
+        if (failed)
+        {
+            PublishNotification($"launch:{game.Id}", status, NotificationType.Error);
+        }
+    }
+
+    private async Task<LaunchHandoff> RequestLunaPlayAsync(string url, string name)
     {
         var result = await lunaPlay.SendAsync(url, name, lifetime.Token);
         if (!result.Requested)
@@ -493,26 +526,26 @@ public sealed partial class FullscreenLibraryWindow : Window
             waitForFocusReturn = false;
         }
 
-        return result.Status;
+        return new LaunchHandoff(result.Requested, result.Status);
     }
 
-    private async Task<(string Status, bool ReturnToDetails)> TrackAsync(LibraryRow game)
+    private async Task<(string Status, bool Failed, bool ReturnToDetails)> TrackAsync(LibraryRow game)
     {
         var stored = await model.GetStoredGameAsync(game.Id, lifetime.Token);
         if (stored is null)
         {
-            return ($"Could not load {game.Name}.", false);
+            return ($"Could not load {game.Name}.", true, false);
         }
 
         var plan = GameLaunchPlanner.TryBuildLaunchRequest(stored.Value, null, model.Plugins);
         return await TrackPlanAsync(game, plan);
     }
 
-    private async Task<(string Status, bool ReturnToDetails)> TrackPlanAsync(LibraryRow game, LaunchPlanResult plan)
+    private async Task<(string Status, bool Failed, bool ReturnToDetails)> TrackPlanAsync(LibraryRow game, LaunchPlanResult plan)
     {
         if (plan.Request is null)
         {
-            return (plan.Error ?? $"Could not launch {game.Name}.", false);
+            return (plan.Error ?? $"Could not launch {game.Name}.", true, false);
         }
 
         trackedLaunch = true;
@@ -542,7 +575,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             var keepDetailsOpen = IsShowingDetails(game.Id);
             ShowPage(game.Id);
             UpdateShowcase();
-            return (completed.StatusMessage, keepDetailsOpen);
+            return (completed.StatusMessage, completed.TerminalState == GameSessionState.Failed, keepDetailsOpen);
         }
         finally
         {
@@ -564,6 +597,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             || FilterPanel.IsVisible
             || MainMenuPanel.IsVisible
             || SettingsPanel.IsVisible
+            || NotificationsPanel.IsVisible
             || LibraryActionsPanel.IsVisible
             || GameMenuPanel.IsVisible
             || ActionSelectionPanel.IsVisible
@@ -597,17 +631,17 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     }
 
-    private Task StartOperation(Func<Task> operation, Action? afterUpdate = null)
+    private Task StartOperation(Func<Task> operation, Action? afterUpdate = null, Action? onFailure = null)
     {
         if (busy || lifetime.IsCancellationRequested)
         {
             return Task.CompletedTask;
         }
 
-        return OperationTask = CompleteOperationAsync(operation, afterUpdate);
+        return OperationTask = CompleteOperationAsync(operation, afterUpdate, onFailure);
     }
 
-    private async Task CompleteOperationAsync(Func<Task> operation, Action? afterUpdate)
+    private async Task CompleteOperationAsync(Func<Task> operation, Action? afterUpdate, Action? onFailure)
     {
         busy = true;
         UpdateActions();
@@ -622,11 +656,19 @@ public sealed partial class FullscreenLibraryWindow : Window
         catch (Exception exception)
         {
             Console.Error.WriteLine($"Fullscreen library operation failed ({exception.GetType().Name}).");
-            SetStatus("The fullscreen library operation failed.");
+            if (onFailure is not null)
+            {
+                onFailure();
+            }
+            else if (!fullscreenClosed)
+            {
+                SetStatus("The fullscreen library operation failed.");
+            }
         }
         finally
         {
             busy = false;
+            PublishPluginDiagnostics();
             if (!lifetime.IsCancellationRequested)
             {
                 UpdateActions();
@@ -658,6 +700,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Button>("FilterButton").IsEnabled = !busy;
         Control<Button>("LibraryActionsButton").IsEnabled = !busy;
         Control<Button>("MainMenuButton").IsEnabled = !busy;
+        Control<Button>("NotificationsButton").IsEnabled = !busy;
         Control<Button>("SelectRandomGameButton").IsEnabled = !busy && games.ItemCount > 0;
         Control<Button>("DetailsButton").IsEnabled = games.SelectedIndex >= 0 && (!busy || DetailsScroller.IsVisible);
     }
@@ -775,6 +818,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<TextBlock>("ShowcasePlaytime").Text = row?.PlaytimeDisplay ?? string.Empty;
         Control<TextBlock>("ShowcaseLastPlayed").Text = row?.LastPlayedDisplay ?? string.Empty;
         Control<TextBlock>("ShowcaseReleaseYear").Text = row?.ReleaseYearDisplay ?? string.Empty;
+        UpdateHeroStats(preferences.ShowQuickStats ? row : null);
         if (row is not null)
         {
             showcaseBackground ??= new FullscreenArtwork(Control<Image>("ShowcaseBackgroundImage"), ArtworkLoader, ArtworkSlot.Hero, 1280);
@@ -1040,6 +1084,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         !busy && !SearchControls.IsVisible && !LibraryActionsPanel.IsVisible
         && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
+        && !NotificationsPanel.IsVisible
         && !DetailsScroller.IsVisible;
 
     private void OpenMainMenu()
@@ -1358,13 +1403,20 @@ public sealed partial class FullscreenLibraryWindow : Window
             || GameMenuPanel.IsVisible
             || ActionSelectionPanel.IsVisible
             || MainMenuPanel.IsVisible
-            || SettingsPanel.IsVisible;
+            || SettingsPanel.IsVisible
+            || NotificationsPanel.IsVisible;
         SearchControls.IsVisible = false;
         LibraryActionsPanel.IsVisible = false;
         GameMenuPanel.IsVisible = false;
         GameMenuActionButtons.Children.Clear();
         MainMenuPanel.IsVisible = false;
         SettingsPanel.IsVisible = false;
+        if (NotificationsPanel.IsVisible)
+        {
+            NotificationsPanel.IsVisible = false;
+            NotificationRows.Children.Clear();
+            notificationsFromMainMenu = false;
+        }
         sheetReturnFocus = null;
         UpdateSheetState();
         ClearActionSelectionState();
@@ -1375,7 +1427,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     }
 
     private void UpdateSheetState() =>
-        Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible);
+        Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible);
 
     private void ClearActionSelectionState()
     {
@@ -1814,6 +1866,13 @@ public sealed partial class FullscreenLibraryWindow : Window
             var result = await model.Plugins.ExecuteCommandAsync(command.Id, context, PluginSurface.Fullscreen, lifetime.Token);
             PluginLibraryChanged |= result.RefreshLibrary;
             PluginSlotsChanged |= result.RefreshSlots;
+            if (game is null && !string.IsNullOrWhiteSpace(result.Message))
+            {
+                var outcome = result.Succeeded ? $"complete:{result.Message}" : "failed";
+                PublishNotification($"library:{command.Id}:{outcome}", result.Message,
+                    result.Succeeded ? NotificationType.Info : NotificationType.Error);
+            }
+
             lifetime.Token.ThrowIfCancellationRequested();
             SetStatus(result.Message);
 
@@ -1844,6 +1903,11 @@ public sealed partial class FullscreenLibraryWindow : Window
             else if (result.RefreshSlots && !fromGameMenu && game is not null && IsShowingDetails(game.Id))
             {
                 await LoadPluginSlotsAsync(game);
+            }
+
+            if (result.RefreshSlots && !result.RefreshLibrary && heroStatsRow is { } currentHero)
+            {
+                UpdateHeroStats(currentHero, refresh: true);
             }
         }, () =>
         {
@@ -1950,7 +2014,11 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void Back()
     {
-        if (SettingsPanel.IsVisible)
+        if (NotificationsPanel.IsVisible)
+        {
+            CloseNotifications();
+        }
+        else if (SettingsPanel.IsVisible)
         {
             CloseSettings();
         }
@@ -2059,8 +2127,10 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void UpdateControllerHints()
     {
-        Control<TextBlock>("ControllerHintText").Text = SettingsPanel.IsVisible
-            ? "D-Pad / Tab: Choose setting · A / Enter: Change · B / Esc: Back"
+        Control<TextBlock>("ControllerHintText").Text = NotificationsPanel.IsVisible
+            ? "D-Pad / Tab: Choose notification · A / Enter: Dismiss · B / Esc: Back"
+            : SettingsPanel.IsVisible
+                ? "D-Pad / Tab: Choose setting · A / Enter: Change · B / Esc: Back"
             : MainMenuPanel.IsVisible
                 ? "D-Pad / Tab: Choose option · A / Enter: Select · B / Esc: Back"
                 : FilterPanel.IsVisible
@@ -2108,6 +2178,12 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         var focused = FocusManager?.GetFocusedElement();
+        if (NotificationsPanel.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused, NotificationFocusOrder());
+            return;
+        }
+
         if (SettingsPanel.IsVisible)
         {
             NavigateOverlayMenu(button, focused,
@@ -2185,6 +2261,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             var gameMenuCta = Control<Button>("GameMenuButton");
             Control[] order = theme.HasShowcaseChrome
                 ? [
+                    Control<Button>("NotificationsButton"),
                     Control<Button>("MainMenuButton"),
                     Control<Button>("InstalledPresetButton"),
                     Control<Button>("AllPresetButton"),
@@ -2201,6 +2278,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                     .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
                 ]
                 : [
+                    Control<Button>("NotificationsButton"),
                     Control<Button>("MainMenuButton"),
                     Control<Button>("ThemeButton"),
                     Control<Button>("LibraryActionsButton"),

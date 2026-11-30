@@ -1439,7 +1439,10 @@ public sealed class PluginHost : IDisposable
     /// Returns true when any active subscriber or unmaterialized lazy UI-slot plugin can populate
     /// <paramref name="slotId"/>, without loading external assemblies.
     /// </summary>
-    public bool HasUiSlotProviders(string slotId)
+    public bool HasUiSlotProviders(string slotId) => HasUiSlotProviders(slotId, surface: null);
+
+    /// <summary>Checks for potential providers targeting the requested surface without activating them.</summary>
+    public bool HasUiSlotProviders(string slotId, PluginSurface? surface)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(slotId);
         var normalizedSlot = slotId.Trim();
@@ -1448,7 +1451,8 @@ public sealed class PluginHost : IDisposable
             ThrowIfDisposed();
             if (uiSlotIndex.TryGetValue(normalizedSlot, out var activeList)
                 && activeList.Any(item => entriesById.TryGetValue(item.PluginId, out var entry)
-                    && entry.State == PluginLifecycleState.Active))
+                    && entry.State == PluginLifecycleState.Active
+                    && (surface is null || (entry.Descriptor.Surfaces & surface.Value) != 0)))
             {
                 return true;
             }
@@ -1457,6 +1461,7 @@ public sealed class PluginHost : IDisposable
             {
                 var entry = entriesById[id];
                 if (entry.State == PluginLifecycleState.Registered
+                    && (surface is null || (entry.Descriptor.Surfaces & surface.Value) != 0)
                     && entry.Descriptor.Capabilities.HasFlag(PluginCapabilityKind.UiSlots))
                 {
                     return true;
@@ -1492,6 +1497,7 @@ public sealed class PluginHost : IDisposable
         var pending = SnapshotLazyEntries(PluginCapabilityKind.UiSlots, surface);
         foreach (var lazyEntry in pending)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             ActivateEntry(lazyEntry);
         }
 

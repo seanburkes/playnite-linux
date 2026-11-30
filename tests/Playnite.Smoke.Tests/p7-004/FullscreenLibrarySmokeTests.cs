@@ -6,8 +6,10 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Playnite.Core.Database;
+using Playnite.Core.Hosting;
 using Playnite.Core.Library;
 using Playnite.Core.Models;
 using Playnite.Core.Plugins;
@@ -20,6 +22,7 @@ using Playnite.Desktop.Shell;
 using Playnite.Platform.DesktopIntegration;
 using Playnite.Platform.Linux;
 using Playnite.Platform.Sessions;
+using Playnite.SDK;
 using Playnite.Steam;
 using Playnite.Steam.Sync;
 using Xunit;
@@ -683,8 +686,10 @@ public sealed class FullscreenLibrarySmokeTests
             await DispatchAsync(session, async () =>
             {
                 var owner = new Window { Width = 1280, Height = 720 };
+                var notifications = new NotificationsApi(new FullscreenNotificationHost(osHost: null));
                 var fullscreen = new FullscreenLibraryWindow(
-                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()),
+                    notifications: notifications);
                 owner.Show();
                 var closed = fullscreen.RunAsync(owner);
                 try
@@ -721,6 +726,9 @@ public sealed class FullscreenLibrarySmokeTests
                     releaseSync.SetResult();
                     await fullscreen.OperationTask;
                     Assert.Contains("Steam sync complete: 1 added", status.Text);
+                    var summary = Assert.Single(notifications.Messages);
+                    Assert.Equal(NotificationType.Info, summary.Type);
+                    Assert.Equal(status.Text, summary.Text);
                     Assert.Equal(["Half-Life 2", "Selected game"], games.Items.Cast<LibraryRow>().Select(row => row.Name));
                     Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
                     Assert.Equal("Filter: Installed", filter.Content);
@@ -1929,7 +1937,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(games.IsEffectivelyEnabled);
                     Assert.Contains("Choose option", hintText.Text);
                     Assert.Equal(
-                        ["Select random game", "Library actions", "Settings", "Switch to desktop", "Exit Playnite"],
+                        ["Select random game", "Library actions", "Settings", "Notifications", "Switch to desktop", "Exit Playnite"],
                         menuActions.Children.Cast<Button>().Select(button => (string)button.Content!));
                     Assert.All(menuActions.Children.Cast<Button>(),
                         button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
@@ -2992,6 +3000,413 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fullscreen_notifications_drawer_tracks_unread_messages_and_restores_focus(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-notifications-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var game = new Game(Guid.NewGuid(), "test", "Test Game") { IsInstalled = true };
+            await SeedFullscreenGamesAsync(path, token, game);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            var notifications = new NotificationsApi(new FullscreenNotificationHost(osHost: null));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var desktop = new LibraryGridView(new SteamPlayRequest(new Opener()), fullscreenPreview: true,
+                    steamSync: null, artworkLoaderFactory: null, sessionManager: null, notifications: notifications);
+                var owner = new Window { Width = 1280, Height = 720, Content = desktop };
+                try
+                {
+                    await model.LoadAsync(token);
+                    owner.Show();
+                    desktop.Apply(model);
+                    var fullscreenButton = desktop.FindControl<Button>("FullscreenButton")!;
+                    Click(fullscreenButton);
+                    var fullscreen = Assert.IsType<FullscreenLibraryWindow>(Assert.Single(owner.OwnedWindows));
+                    await fullscreen.OperationTask;
+
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var indicator = fullscreen.FindControl<Button>("NotificationsButton")!;
+                    var badge = fullscreen.FindControl<Avalonia.Controls.Shapes.Ellipse>("NotificationsBadgeDot")!;
+                    var count = fullscreen.FindControl<TextBlock>("NotificationsCountText")!;
+                    var drawer = fullscreen.FindControl<Border>("NotificationsOverlay")!;
+                    var dismissAll = fullscreen.FindControl<Button>("DismissAllNotificationsButton")!;
+                    var close = fullscreen.FindControl<Button>("CloseNotificationsButton")!;
+                    var rows = fullscreen.FindControl<StackPanel>("NotificationsList")!;
+                    var empty = fullscreen.FindControl<TextBlock>("NoNotificationsText")!;
+                    var status = fullscreen.FindControl<TextBlock>("StatusText")!;
+                    Assert.Equal("Notifications", AutomationProperties.GetName(indicator));
+                    Assert.False(badge.IsEffectivelyVisible);
+                    Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(status));
+
+                    await notifications.PublishAsync(new NotificationMessage("sync", "Library synced."), token);
+                    await Task.Run(() => notifications.PublishAsync(
+                        new NotificationMessage("launch", "Launch failed.", NotificationType.Error), token), token);
+                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    Assert.True(badge.IsEffectivelyVisible);
+                    Assert.Equal("2", count.Text);
+                    Assert.Equal("Notifications, 2 unread", AutomationProperties.GetName(indicator));
+                    Assert.Equal("Launch failed.", status.Text);
+
+                    indicator.Focus();
+                    Click(indicator);
+                    Assert.True(drawer.IsVisible);
+                    Assert.Equal("Notifications", AutomationProperties.GetName(drawer));
+                    Assert.False(games.IsEffectivelyEnabled);
+                    Assert.False(empty.IsVisible);
+                    Assert.Equal(["Info: Library synced.", "Error: Launch failed."],
+                        rows.Children.Cast<Button>().Select(row => row.Content));
+                    Assert.Same(dismissAll, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(rows.Children[0], fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Equal("Dismiss Info: Library synced.", AutomationProperties.GetName(rows.Children[0]));
+                    fullscreen.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "");
+                    Assert.Same(Assert.Single(rows.Children), fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Equal("1", count.Text);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(close, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(dismissAll, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(drawer.IsVisible);
+                    Assert.True(games.IsEffectivelyEnabled);
+                    Assert.Same(indicator, fullscreen.FocusManager.GetFocusedElement());
+
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.Start);
+                    var menu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
+                    var menuNotifications = fullscreen.FindControl<Button>("MainMenuNotificationsButton")!;
+                    Click(menuNotifications);
+                    Assert.True(drawer.IsVisible);
+                    Assert.False(menu.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.True(menu.IsVisible);
+                    Assert.Same(menuNotifications, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    fullscreen.KeyPress(Key.N, RawInputModifiers.None, PhysicalKey.N, "n");
+                    Assert.False(drawer.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.KeyPress(Key.N, RawInputModifiers.None, PhysicalKey.N, "n");
+                    Assert.True(drawer.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.Empty(rows.Children);
+                    Assert.True(empty.IsVisible);
+                    Assert.Equal("No notifications.", empty.Text);
+                    Assert.False(dismissAll.IsVisible);
+                    Assert.False(badge.IsEffectivelyVisible);
+                    Assert.Same(close, fullscreen.FocusManager.GetFocusedElement());
+                    Click(close);
+                    Assert.False(drawer.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    await notifications.PublishAsync(new NotificationMessage("library", "Still in the session."), token);
+                    var closedStatus = status.Text;
+                    fullscreen.Close();
+                    await desktop.FullscreenTask;
+                    await Task.Run(() => notifications.PublishAsync(new NotificationMessage("after-close", "Another update."), token), token);
+                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    Assert.Equal(closedStatus, status.Text);
+
+                    Click(fullscreenButton);
+                    var reopened = Assert.IsType<FullscreenLibraryWindow>(Assert.Single(owner.OwnedWindows));
+                    await reopened.OperationTask;
+                    Assert.Equal("2", reopened.FindControl<TextBlock>("NotificationsCountText")!.Text);
+                    Click(reopened.FindControl<Button>("NotificationsButton")!);
+                    Assert.Equal(["Info: Still in the session.", "Info: Another update."],
+                        reopened.FindControl<StackPanel>("NotificationsList")!.Children.Cast<Button>().Select(row => row.Content));
+                }
+                finally
+                {
+                    foreach (var window in owner.OwnedWindows.ToArray())
+                    {
+                        window.Close();
+                    }
+
+                    await desktop.FullscreenTask;
+                    owner.Close();
+                    model.Dispose();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fullscreen_sync_and_launch_failures_publish_once_until_dismissed(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-failure-notifications-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token, new Game(Guid.NewGuid(), "220", "Half-Life 2")
+            {
+                IsInstalled = true,
+                PluginId = StoreCatalog.SteamPluginId,
+            });
+            using var host = new PluginHost(PluginSurface.Fullscreen);
+            var sync = new FailingSteamSync();
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin(sync)));
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            var notifications = new NotificationsApi(new FullscreenNotificationHost(osHost: null));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1280, Height = 720 };
+                var opener = new Opener(exitCode: 1);
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(opener),
+                    notifications: notifications);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var libraryActions = fullscreen.FindControl<Button>("LibraryActionsButton")!;
+                    var play = fullscreen.FindControl<Button>("PlayButton")!;
+                    for (var retry = 0; retry < 2; retry++)
+                    {
+                        Click(libraryActions);
+                        Click(Assert.IsType<Button>(Assert.Single(fullscreen.FindControl<StackPanel>("LibraryPluginActions")!.Children)));
+                        await fullscreen.OperationTask;
+                        Click(play);
+                        await fullscreen.OperationTask;
+                    }
+
+                    Assert.Equal(2, sync.Calls);
+                    Assert.Equal(2, opener.Requests.Count);
+                    Click(fullscreen.FindControl<Button>("NotificationsButton")!);
+                    var messages = notifications.Messages;
+                    Assert.Collection(messages,
+                        result =>
+                        {
+                            Assert.Equal(NotificationType.Error, result.Type);
+                            Assert.Contains("Steam sync failed: Sync attempt 1", result.Text);
+                        },
+                        result =>
+                        {
+                            Assert.Equal(NotificationType.Error, result.Type);
+                            Assert.Contains("did not accept", result.Text);
+                        });
+                    Assert.Equal(messages.Select(item => $"Error: {item.Text}"),
+                        fullscreen.FindControl<StackPanel>("NotificationsList")!.Children.Cast<Button>().Select(row => row.Content));
+
+                    Click(fullscreen.FindControl<Button>("DismissAllNotificationsButton")!);
+                    Click(fullscreen.FindControl<Button>("CloseNotificationsButton")!);
+                    Click(libraryActions);
+                    Click(Assert.IsType<Button>(Assert.Single(fullscreen.FindControl<StackPanel>("LibraryPluginActions")!.Children)));
+                    await fullscreen.OperationTask;
+                    Assert.Contains("Sync attempt 3", Assert.Single(notifications.Messages).Text);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Ps5ish_hero_stats_without_a_provider_have_no_fallback_rows()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+        var desktopOnly = new HeroStatsPlugin("desktop.stats", (_, _) => throw new InvalidOperationException(),
+            PluginSurface.Desktop);
+        Assert.True(host.RegisterBuiltIn(desktopOnly));
+        Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+        await InFullscreenWithHeroAsync(host, async fullscreen =>
+        {
+            await fullscreen.HeroStatsTask;
+            Assert.True(fullscreen.FindControl<Border>("ShowcaseQuickStats")!.IsVisible);
+            var stats = fullscreen.FindControl<StackPanel>("ShowcaseHeroPluginStats")!;
+            Assert.False(stats.IsVisible);
+            Assert.Empty(stats.Children);
+            Assert.Same(Task.CompletedTask, fullscreen.HeroStatsTask);
+            Assert.Empty(host.Diagnostics);
+        }, token);
+    }
+
+    [Fact]
+    public async Task Ps5ish_hero_stats_render_bounded_plugin_fields_and_isolate_provider_faults()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var host = new PluginHost(PluginSurface.Fullscreen);
+        var bad = new HeroStatsPlugin("failed.stats", (_, _) => throw new InvalidOperationException("Trophy service offline."));
+        var good = new HeroStatsPlugin("trophies", (_, _) => Task.FromResult<PluginUiSectionField[]>(
+            [new("Trophies", "18 / 43"), new("Completion", "42%"), new("Gold", "2"), new("Silver", "6"), new("Bronze", "10")]));
+        Assert.True(host.RegisterBuiltIn(bad));
+        Assert.True(host.RegisterBuiltIn(good));
+
+        await InFullscreenWithHeroAsync(host, async fullscreen =>
+        {
+            var quickStats = fullscreen.FindControl<Border>("ShowcaseQuickStats")!;
+            var stats = fullscreen.FindControl<StackPanel>("ShowcaseHeroPluginStats")!;
+            Assert.False(quickStats.IsVisible);
+            Assert.Same(Task.CompletedTask, fullscreen.HeroStatsTask);
+            Assert.Empty(host.Diagnostics);
+
+            Click(fullscreen.FindControl<Button>("ThemeButton")!);
+            await fullscreen.HeroStatsTask;
+            Assert.True(stats.IsEffectivelyVisible);
+            Assert.Equal(["Trophies: 18 / 43", "Completion: 42%", "Gold: 2", "Silver: 6"],
+                stats.Children.Cast<TextBlock>().Select(field => field.Text));
+            Assert.Contains(host.Diagnostics, diagnostic => diagnostic.PluginId == bad.Descriptor.Id && diagnostic.Code == "ui-slot-failed");
+
+            Click(fullscreen.FindControl<Button>("NotificationsButton")!);
+            var diagnostic = Assert.IsType<Button>(Assert.Single(fullscreen.FindControl<StackPanel>("NotificationsList")!.Children));
+            Assert.Contains("Trophy service offline.", Assert.IsType<string>(diagnostic.Content));
+            fullscreen.HandleController(GamepadButton.Back);
+
+            Click(fullscreen.FindControl<Button>("ShowcaseDetailsButton")!);
+            await fullscreen.OperationTask;
+            var sections = fullscreen.FindControl<StackPanel>("DetailsPluginSections")!;
+            var section = Assert.IsType<StackPanel>(Assert.Single(sections.Children));
+            Assert.Contains(section.Children.OfType<TextBlock>(), field => field.Text == "Trophies: 18 / 43");
+            fullscreen.HandleController(GamepadButton.Back);
+
+            fullscreen.HandleController(GamepadButton.Start);
+            Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+            Click(fullscreen.FindControl<Button>("ShowQuickStatsToggle")!);
+            Assert.False(quickStats.IsVisible);
+            Assert.Empty(stats.Children);
+            Assert.Same(Task.CompletedTask, fullscreen.HeroStatsTask);
+            Click(fullscreen.FindControl<Button>("ShowQuickStatsToggle")!);
+            await fullscreen.HeroStatsTask;
+            Assert.True(stats.IsEffectivelyVisible);
+            Assert.Equal("Trophies: 18 / 43", Assert.IsType<TextBlock>(stats.Children[0]).Text);
+        }, token);
+    }
+
+    [Fact]
+    public async Task Ps5ish_rapid_navigation_cancels_hero_stats_and_disregards_late_results()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var host = new PluginHost(PluginSurface.Fullscreen);
+        Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+        var started = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var plugin = new HeroStatsPlugin("trophies", async (game, selectionToken) =>
+        {
+            if (game.Name == "Alpha")
+            {
+                using var registration = selectionToken.Register(() => cancelled.TrySetResult());
+                started.TrySetResult(Environment.CurrentManagedThreadId);
+                await finishSlow.Task;
+            }
+
+            return [new("Trophies", game.Name == "Alpha" ? "1 / 10" : "7 / 10")];
+        });
+        Assert.True(host.RegisterBuiltIn(plugin));
+        await InFullscreenWithHeroAsync(host, async fullscreen =>
+        {
+            var slow = fullscreen.HeroStatsTask;
+            try
+            {
+                Assert.NotEqual(Environment.CurrentManagedThreadId, await started.Task.WaitAsync(TimeSpan.FromSeconds(10), token));
+                var games = fullscreen.FindControl<ListBox>("GameList")!;
+                games.Focus();
+                fullscreen.HandleController(GamepadButton.Right);
+                Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+                await slow.WaitAsync(TimeSpan.FromSeconds(10), token);
+
+                var stats = fullscreen.FindControl<StackPanel>("ShowcaseHeroPluginStats")!;
+                await fullscreen.HeroStatsTask.WaitAsync(TimeSpan.FromSeconds(10), token);
+                Assert.Equal("Trophies: 7 / 10", Assert.IsType<TextBlock>(Assert.Single(stats.Children)).Text);
+                finishSlow.SetResult();
+                Assert.Equal("Trophies: 7 / 10", Assert.IsType<TextBlock>(Assert.Single(stats.Children)).Text);
+            }
+            finally
+            {
+                finishSlow.TrySetResult();
+            }
+        }, token);
+    }
+
+    private static async Task InFullscreenWithHeroAsync(
+        PluginHost host, Func<FullscreenLibraryWindow, Task> action, CancellationToken token)
+    {
+        var directory = Directory.CreateTempSubdirectory("playnite-hero-stats-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "alpha", "Alpha") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "bravo", "Bravo") { IsInstalled = true });
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1280, Height = 720 };
+                var notifications = new NotificationsApi(new FullscreenNotificationHost(osHost: null));
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()),
+                    notifications: notifications);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    await action(fullscreen);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task SeedFullscreenGamesAsync(string path, CancellationToken token, params Game[] games)
+    {
+        var database = await LibraryDatabase.OpenAsync(path, token);
+        await database.WriteAsync(async session =>
+        {
+            foreach (var game in games)
+            {
+                await session.Games.AddAsync(new StoredGame(game));
+            }
+
+            return true;
+        }, token);
+    }
+
     private static Task DispatchAsync(HeadlessUnitTestSession session, Func<Task> action, CancellationToken token) =>
         session.Dispatch(async () =>
         {
@@ -3073,14 +3488,42 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
-    private sealed class Opener : ISteamUriOpener
+    private sealed class HeroStatsPlugin(
+        string id, Func<PluginGameSnapshot, CancellationToken, Task<PluginUiSectionField[]>> resolve,
+        PluginSurface surface = PluginSurface.Fullscreen) : IPlaynitePlugin, IUiSlotCapability
+    {
+        public PluginDescriptor Descriptor { get; } = new(id, Guid.NewGuid(), id, new Version(1, 0),
+            PluginLoadKind.BuiltIn, surface, PluginCapabilityKind.UiSlots, new PluginEntryPoints());
+
+        public IReadOnlyList<string> SubscribedSlots { get; } = [PluginUiSlots.FullscreenHeroStats, PluginUiSlots.DetailsSection];
+
+        public PluginRegistration Setup(PluginContext context) => new() { UiSlotProviders = [this] };
+
+        public async Task<PluginUiSlotContribution?> ResolveSlotAsync(
+            string slotId, PluginGameSnapshot game, CancellationToken cancellationToken)
+        {
+            var fields = await resolve(game, cancellationToken);
+            return new PluginUiSlotContribution(Descriptor.Id, slotId,
+                Sections: [new PluginUiSection("achievements", "Achievements", Fields: fields)]);
+        }
+    }
+
+    private sealed class FailingSteamSync : ILibrarySteamSync
+    {
+        public int Calls { get; private set; }
+
+        public Task<SteamSyncResult> SyncAsync(string databasePath, CancellationToken cancellationToken) =>
+            throw new IOException($"Sync attempt {++Calls}");
+    }
+
+    private sealed class Opener(int exitCode = 0) : ISteamUriOpener
     {
         public List<LaunchRequest> Requests { get; } = [];
 
         public Task<int> OpenAsync(LaunchRequest request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return Task.FromResult(0);
+            return Task.FromResult(exitCode);
         }
     }
 

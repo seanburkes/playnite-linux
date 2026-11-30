@@ -1,3 +1,4 @@
+using Playnite.Desktop.Integration;
 using Playnite.Platform.Sessions;
 using Playnite.Steam;
 
@@ -13,11 +14,18 @@ internal sealed class HeroicPlayRequest(ISteamUriOpener opener, TimeSpan? launch
         Guid pluginId,
         string gameId,
         string gameName,
+        CancellationToken cancellationToken) =>
+        (await RequestAsync(pluginId, gameId, gameName, cancellationToken).ConfigureAwait(false)).Status;
+
+    public async Task<LaunchHandoff> RequestAsync(
+        Guid pluginId,
+        string gameId,
+        string gameName,
         CancellationToken cancellationToken)
     {
         if (!StoreCatalog.TryBuildHeroicLaunchUri(pluginId, gameId, out var uri))
         {
-            return $"Cannot launch {gameName}: invalid or unsupported Heroic store identifier.";
+            return new(false, $"Cannot launch {gameName}: invalid or unsupported Heroic store identifier.");
         }
 
         var request = new LaunchRequest(DesktopOpenerExecutable, [uri]);
@@ -27,16 +35,16 @@ internal sealed class HeroicPlayRequest(ISteamUriOpener opener, TimeSpan? launch
         {
             var exitCode = await opener.OpenAsync(request, deadline.Token).ConfigureAwait(false);
             return exitCode == 0
-                ? $"Launch requested for {gameName} via Heroic. Check Heroic to see if it started."
-                : $"The desktop did not accept the Heroic launch request for {gameName}.";
+                ? new(true, $"Launch requested for {gameName} via Heroic. Check Heroic to see if it started.")
+                : new(false, $"The desktop did not accept the Heroic launch request for {gameName}.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return $"The Heroic launch request for {gameName} was not confirmed. Check Heroic before trying again.";
+            return new(false, $"The Heroic launch request for {gameName} was not confirmed. Check Heroic before trying again.");
         }
         catch (IOException)
         {
-            return $"Could not open Heroic for {gameName}. Check that Heroic Games Launcher is installed.";
+            return new(false, $"Could not open Heroic for {gameName}. Check that Heroic Games Launcher is installed.");
         }
     }
 }

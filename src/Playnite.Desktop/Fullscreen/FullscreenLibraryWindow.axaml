@@ -299,6 +299,16 @@
     </Grid>
     <DockPanel Classes="library-chrome" Margin="32,28,32,0">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+        <Button x:Name="NotificationsButton" Click="OnOpenNotifications" AutomationProperties.Name="Notifications">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="Notifications" />
+            <StackPanel x:Name="NotificationsBadge" Orientation="Horizontal" Spacing="4" IsVisible="False">
+              <Ellipse x:Name="NotificationsBadgeDot" Width="8" Height="8" VerticalAlignment="Center"
+                       Fill="{DynamicResource PlayniteAccentBrush}" />
+              <TextBlock x:Name="NotificationsCountText" FontWeight="SemiBold" />
+            </StackPanel>
+          </StackPanel>
+        </Button>
         <Button x:Name="MainMenuButton" Content="Menu" Click="OnOpenMainMenu"
                 AutomationProperties.Name="Main menu button" />
         <TextBlock x:Name="ClockText" IsVisible="False" FontSize="24" FontWeight="Light"
@@ -361,19 +371,23 @@
         <Border x:Name="ShowcaseQuickStats" Grid.Column="1" IsVisible="False" VerticalAlignment="Bottom"
                 CornerRadius="12" Padding="18,12" Background="{DynamicResource ShowcaseCardSurfaceBrush}"
                 BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
-          <StackPanel Orientation="Horizontal" Spacing="24">
-            <StackPanel Spacing="2">
-              <TextBlock Classes="section-label" Text="PLAYTIME" />
-              <TextBlock x:Name="ShowcasePlaytime" FontWeight="SemiBold" />
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="24">
+              <StackPanel Spacing="2">
+                <TextBlock Classes="section-label" Text="PLAYTIME" />
+                <TextBlock x:Name="ShowcasePlaytime" FontWeight="SemiBold" />
+              </StackPanel>
+              <StackPanel Spacing="2">
+                <TextBlock Classes="section-label" Text="LAST PLAYED" />
+                <TextBlock x:Name="ShowcaseLastPlayed" FontWeight="SemiBold" />
+              </StackPanel>
+              <StackPanel Spacing="2">
+                <TextBlock Classes="section-label" Text="RELEASE YEAR" />
+                <TextBlock x:Name="ShowcaseReleaseYear" FontWeight="SemiBold" />
+              </StackPanel>
             </StackPanel>
-            <StackPanel Spacing="2">
-              <TextBlock Classes="section-label" Text="LAST PLAYED" />
-              <TextBlock x:Name="ShowcaseLastPlayed" FontWeight="SemiBold" />
-            </StackPanel>
-            <StackPanel Spacing="2">
-              <TextBlock Classes="section-label" Text="RELEASE YEAR" />
-              <TextBlock x:Name="ShowcaseReleaseYear" FontWeight="SemiBold" />
-            </StackPanel>
+            <StackPanel x:Name="ShowcaseHeroPluginStats" Spacing="4" MaxWidth="{StaticResource FilterSheetWidth}"
+                        HorizontalAlignment="Left" IsVisible="False" />
           </StackPanel>
         </Border>
       </Grid>
@@ -533,6 +547,8 @@
                     Content="Library actions" Click="OnMainMenuLibraryActions" />
             <Button x:Name="MainMenuSettingsButton" Classes="secondary-cta overlay-menu-item"
                     Content="Settings" Click="OnOpenSettings" />
+            <Button x:Name="MainMenuNotificationsButton" Classes="secondary-cta overlay-menu-item"
+                    Content="Notifications" Click="OnMainMenuNotifications" AutomationProperties.Name="Notifications" />
             <Button x:Name="SwitchToDesktopButton" Classes="secondary-cta overlay-menu-item"
                     Content="Switch to desktop" Click="OnSwitchToDesktop" />
             <Button x:Name="ExitPlayniteButton" Classes="secondary-cta overlay-menu-item"
@@ -543,6 +559,28 @@
                        IsVisible="{Binding #StatusText.Text, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
                        AutomationProperties.LiveSetting="Polite" />
           </StackPanel>
+        </Grid>
+      </Border>
+    </Border>
+    <Border x:Name="NotificationsOverlay" Grid.RowSpan="6" IsVisible="False" Background="{StaticResource FilterSheetScrim}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Notifications">
+      <Border Width="400" HorizontalAlignment="Right" Margin="24" CornerRadius="12" Padding="24"
+              Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="16">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Notifications" Classes="h1" />
+            <Button x:Name="DismissAllNotificationsButton" Classes="secondary-cta overlay-menu-item"
+                    Content="Dismiss all" Click="OnDismissAllNotifications" AutomationProperties.Name="Dismiss all notifications" />
+          </StackPanel>
+          <ScrollViewer x:Name="NotificationsScroller" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel Spacing="8">
+              <TextBlock x:Name="NoNotificationsText" Text="No notifications." TextWrapping="Wrap" />
+              <StackPanel x:Name="NotificationsList" Spacing="4" />
+            </StackPanel>
+          </ScrollViewer>
+          <Button x:Name="CloseNotificationsButton" Grid.Row="2" Classes="secondary-cta overlay-menu-item"
+                  Content="Close" Click="OnCloseNotifications" AutomationProperties.Name="Close notifications" />
         </Grid>
       </Border>
     </Border>

@@ -10,6 +10,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Playnite.Core.Database;
+using Playnite.Core.Hosting;
 using Playnite.Core.Library;
 using Playnite.Core.Models;
 using Playnite.Core.Plugins;
@@ -21,6 +22,7 @@ using Playnite.Desktop.Integration;
 using Playnite.Desktop.Plugins;
 using Playnite.Desktop.Themes;
 using Playnite.Platform.Sessions;
+using Playnite.SDK;
 
 namespace Playnite.Desktop.Shell;
 
@@ -150,6 +152,7 @@ public sealed partial class LibraryGridView : UserControl
     private volatile bool disposed;
 
     private LibraryViewModel? model;
+    private readonly INotificationsAPI notifications;
 
     public LibraryGridView() : this(
         new SteamPlayRequest(new SteamPlayRequest.DesktopOpener()),
@@ -192,10 +195,12 @@ public sealed partial class LibraryGridView : UserControl
         HeroicPlayRequest? heroicPlay = null,
         LunaPlayRequest? lunaPlay = null,
         string? externalThemesRoot = null,
-        bool defaultInstalledFilter = false)
+        bool defaultInstalledFilter = false,
+        INotificationsAPI? notifications = null)
     {
         this.defaultInstalledFilter = defaultInstalledFilter;
         this.steamPlay = steamPlay;
+        this.notifications = notifications ?? new NotificationsApi(new FullscreenNotificationHost());
         this.lunaPlay = lunaPlay ?? LunaPlayRequest.CreateDefault();
         this.heroicPlay = heroicPlay ?? new HeroicPlayRequest(new SteamPlayRequest.DesktopOpener());
         usesCustomSteamSync = steamSync is not null;
@@ -1574,7 +1579,8 @@ public sealed partial class LibraryGridView : UserControl
         var exitRequested = false;
         try
         {
-            var window = new FullscreenLibraryWindow(library.CreateIndependentView(), steamPlay, sessionManager, heroicPlay, lunaPlay);
+            var window = new FullscreenLibraryWindow(
+                library.CreateIndependentView(), steamPlay, sessionManager, heroicPlay, lunaPlay, notifications);
             await window.RunAsync(owner);
             exitRequested = window.ExitApplicationRequested;
             if (exitRequested)
