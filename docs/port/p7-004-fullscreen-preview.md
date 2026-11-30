@@ -167,12 +167,14 @@ subscription.
 Destructive choices use a reusable centered **Confirmation** overlay with a title, a message,
 **Cancel** (the default focus) and a confirm button, modelled on PS5ish
 [`source/Views/MessageBox.xaml`](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/source/Views/MessageBox.xaml)
-and the v10 `legacy/source/Playnite.FullscreenApp/Windows/TextInputWindow.xaml.cs` dialog role.
-It traps controller and Tab focus, **B** or **Escape** cancels, and cancelling restores focus to
-the control that opened it without changing anything. **Reset to defaults** in **Fullscreen
-settings** always asks first, and **Exit Playnite** asks while any tracked game session is
-active — for example one started from the desktop library — instead of silently refusing.
-**Switch to desktop** stays unavailable while this window holds a tracked launch.
+and the v10 `legacy/source/Playnite.FullscreenApp/Windows/MessageBoxWindow.xaml.cs`
+and `legacy/source/Playnite.FullscreenApp/Themes/Fullscreen/Default/Views/MessageBox.xaml`
+dialog role. It traps controller and Tab focus, **B** or **Escape** cancels, and cancelling
+restores focus to the control that opened it without changing anything. **Reset to defaults** in
+**Fullscreen settings** always asks first, and **Exit Playnite** asks while any tracked game
+session is active — for example one started from the desktop library — instead of silently
+refusing; confirming stops that session before the application exits. **Switch to desktop**
+stays unavailable while this window holds a tracked launch.
 
 **Search** now opens a framed card holding the query field, the D-pad letter and digit grid,
 the **Space**, **Backspace**, **Clear**, **Apply search** and **Cancel** actions, and a second
@@ -180,7 +182,8 @@ action row with **Caps: Off/On**, `-`, `'` and `:`. The Caps toggle relabels the
 between lowercase and uppercase and types what it shows, matching the v10 `TextInputWindow`
 keypad; the punctuation keys append their literal character and Caps returns to off whenever
 the keyboard closes. Typing, controller navigation and apply/cancel keep the existing focus
-order: keys first, then the action row, then the Caps and punctuation keys.
+order: keys first, then the action row, then the Caps and punctuation keys, with Down and Up
+moving between the two action rows.
 
 ### Adding another native fullscreen theme
 

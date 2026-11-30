@@ -340,10 +340,25 @@ public sealed partial class FullscreenLibraryWindow
             return;
         }
 
+        var returnFocus = confirmationReturnFocus;
         ConfirmationSheet.IsVisible = false;
         confirmationAction = null;
         confirmationReturnFocus = null;
         UpdateControllerHints();
         await confirm();
+
+        // A confirm action that does not move focus itself must not leave it on the hidden dialog.
+        if (fullscreenClosed || lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var focused = FocusManager?.GetFocusedElement();
+        if ((focused is null || ReferenceEquals(focused, ConfirmConfirmationButton)
+                || ReferenceEquals(focused, CancelConfirmationButton))
+            && returnFocus is { IsEffectivelyVisible: true, IsEnabled: true })
+        {
+            returnFocus.Focus(NavigationMethod.Directional);
+        }
     }
 }

@@ -1401,12 +1401,16 @@ public sealed partial class FullscreenLibraryWindow : Window
                 "Exit Playnite",
                 "A game session is still running. Exit Playnite and end the session?",
                 "Exit Playnite",
-                () =>
+                async () =>
                 {
+                    if (sessions is not null)
+                    {
+                        await sessions.CancelAndWaitActiveSessionAsync();
+                    }
+
                     exitApplicationRequested = true;
                     CloseMainMenu(restoreFocus: false);
                     Close();
-                    return Task.CompletedTask;
                 });
             return;
         }
@@ -2488,9 +2492,22 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         var keys = Control<UniformGrid>("SearchKeys").Children.ToArray();
-        Control[] order = [.. keys, Control<Button>("SpaceButton"), Control<Button>("EraseButton"),
-            Control<Button>("ClearButton"), Control<Button>("ApplyButton"), Control<Button>("CancelSearchButton"),
-            CapsToggle, Control<Button>("DashButton"), Control<Button>("ApostropheButton"), Control<Button>("ColonButton")];
+        Control[] actions = [Control<Button>("SpaceButton"), Control<Button>("EraseButton"),
+            Control<Button>("ClearButton"), Control<Button>("ApplyButton"), Control<Button>("CancelSearchButton")];
+        Control[] symbols = [CapsToggle, Control<Button>("DashButton"), Control<Button>("ApostropheButton"),
+            Control<Button>("ColonButton")];
+        if (button is GamepadButton.Up or GamepadButton.Down && focused is Control current)
+        {
+            var (from, to) = button == GamepadButton.Down ? (actions, symbols) : (symbols, actions);
+            var rowIndex = Array.IndexOf(from, current);
+            if (rowIndex >= 0)
+            {
+                to[Math.Min(rowIndex, to.Length - 1)].Focus(NavigationMethod.Directional);
+                return;
+            }
+        }
+
+        Control[] order = [.. keys, .. actions, .. symbols];
         MoveFocus(order, focused, button, 10);
     }
 

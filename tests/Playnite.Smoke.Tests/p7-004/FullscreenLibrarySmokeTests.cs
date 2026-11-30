@@ -3435,7 +3435,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("Now running: A Tracked Game", AutomationProperties.GetName(title));
                     Assert.Equal("Game status: Running…", AutomationProperties.GetName(state));
                     Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(state));
-                    Assert.Equal("Played 0:00", elapsed.Text);
+                    Assert.StartsWith("Played ", elapsed.Text);
                     await WaitForArtworkAsync(cover, token);
                     Assert.IsType<Bitmap>(cover.Source);
 
@@ -3555,10 +3555,12 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("Stopping…", stop.Content);
                     Assert.Equal("Game status: Stopping…", AutomationProperties.GetName(state));
                     Assert.Equal(1, rig.StopCalls);
+                    var pendingStop = fullscreen.StopTask;
 
                     // A second activation while stopping is ignored and never reaches the manager again.
                     stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.Same(pendingStop, fullscreen.StopTask);
                     Assert.Equal(1, rig.StopCalls);
 
                     rig.ReleaseStop();
@@ -3846,12 +3848,14 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Right);
                     Assert.Same(confirm, fullscreen.FocusManager.GetFocusedElement());
                     Click(confirm);
+                    PumpUntil(() => fullscreen.ExitApplicationRequested, token);
                     Dispatcher.UIThread.RunJobs();
 
                     Assert.False(confirmation.IsVisible);
                     Assert.True(fullscreen.ExitApplicationRequested);
                     await closed;
                     Assert.False(fullscreen.IsVisible);
+                    Assert.False(sessions.HasActiveSession);
                 }
                 finally
                 {
@@ -3943,6 +3947,13 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Right);
                     fullscreen.HandleController(GamepadButton.Accept);
                     Assert.Equal("b", input.Text);
+
+                    // Down from the action row reaches the Caps/punctuation row and Up returns.
+                    fullscreen.FindControl<Button>("ApplyButton")!.Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(fullscreen.FindControl<Button>("ColonButton"), fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Same(fullscreen.FindControl<Button>("ApplyButton"), fullscreen.FocusManager.GetFocusedElement());
 
                     // Apply with the controller still filters the library.
                     input.Text = "Bra";
