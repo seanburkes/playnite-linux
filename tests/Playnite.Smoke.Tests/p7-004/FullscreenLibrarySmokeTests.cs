@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -7,8 +8,10 @@ using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Playnite.Core.Database;
+using Playnite.Core.Library;
 using Playnite.Core.Models;
 using Playnite.Core.Plugins;
+using Playnite.Core.Queries;
 using Playnite.Core.Themes;
 using Playnite.Desktop.Fullscreen;
 using Playnite.Desktop.Integration;
@@ -286,10 +289,11 @@ public sealed class FullscreenLibrarySmokeTests
                     var filter = fullscreen.FindControl<Button>("FilterButton")!;
                     Assert.Equal("Filter: Installed", filter.Content);
                     Assert.Equal(["Game 04", "Game 08"], games.Items.Cast<LibraryRow>().Select(row => row.Name));
-                    Click(filter);
-                    await fullscreen.OperationTask;
+                    await ChooseQuickFilterAsync(fullscreen, LibraryFilterMode.All);
                     Assert.Equal("Filter: All", filter.Content);
                     var play = fullscreen.FindControl<Button>("PlayButton")!;
+                    Assert.Equal(4, games.SelectedIndex);
+                    fullscreen.KeyPress(Key.Home, RawInputModifiers.None, PhysicalKey.Home, "");
                     Assert.Equal(0, games.SelectedIndex);
                     Assert.False(play.IsEnabled);
 
@@ -346,19 +350,17 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(fullscreen.FindControl<StackPanel>("SearchPanel")!.IsVisible);
 
-                    // Cycle from All through Uninstalled -> Hidden -> Favorite -> Installed via controller on FilterButton.
+                    // Open the sheet from Search and select Installed with the controller.
                     fullscreen.HandleController(GamepadButton.Right);
-                    for (var step = 0; step < 4; step++)
-                    {
-                        if (step > 0)
-                        {
-                            filter.Focus();
-                        }
-                        fullscreen.HandleController(GamepadButton.Accept);
-                        await fullscreen.OperationTask;
-                    }
+                    Assert.Same(filter, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    fullscreen.HandleController(GamepadButton.Back);
                     Assert.Equal("Filter: Installed", filter.Content);
                     Assert.Equal(["Game 04", "Game 08"], games.Items.Cast<LibraryRow>().Select(row => row.Name));
+                    fullscreen.KeyPress(Key.Home, RawInputModifiers.None, PhysicalKey.Home, "");
                     fullscreen.FindControl<Button>("DetailsButton")!.Focus();
                     fullscreen.HandleController(GamepadButton.Accept);
                     await fullscreen.OperationTask;
@@ -485,8 +487,7 @@ public sealed class FullscreenLibrarySmokeTests
                         var filter = fullscreen.FindControl<Button>("FilterButton")!;
                         Assert.Equal("Filter: Installed", filter.Content);
                         Assert.Empty(games.Items);
-                        Click(filter);
-                        await fullscreen.OperationTask;
+                        await ChooseQuickFilterAsync(fullscreen, LibraryFilterMode.All);
                         Assert.Equal("Filter: All", filter.Content);
                         fullscreen.HandleController(GamepadButton.Accept);
                         await fullscreen.OperationTask;
@@ -1262,14 +1263,15 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal(featuredId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
                     Assert.Equal("1 of 1 game", countText.Text);
 
-                    Click(filter);
-                    await fullscreen.OperationTask;
+                    await ChooseQuickFilterAsync(fullscreen, LibraryFilterMode.All);
                     Assert.Equal("Filter: All", filter.Content);
 
                     Assert.Null(fullscreen.FindControl<Button>("PreviousButton"));
                     Assert.Null(fullscreen.FindControl<Button>("NextButton"));
                     Assert.Null(fullscreen.FindControl<TextBlock>("PageText"));
                     Assert.Equal(totalGames, games.ItemCount);
+                    Assert.Equal(featuredId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    fullscreen.KeyPress(Key.Home, RawInputModifiers.None, PhysicalKey.Home, "");
                     Assert.Equal(0, games.SelectedIndex);
                     Assert.Equal("1 of 65 games", countText.Text);
 
@@ -1493,9 +1495,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.True(favoritesPreset.Classes.Contains("active"));
                     Assert.Equal(["Half-Life 2", "Uninstalled Favorite"], games.Items.Cast<LibraryRow>().Select(r => r.Name));
 
-                    // Cycling FilterButton once moves Favorite -> Installed and re-activates InstalledPresetButton.
-                    Click(filter);
-                    await fullscreen.OperationTask;
+                    await ChooseQuickFilterAsync(fullscreen, LibraryFilterMode.Installed);
                     Assert.Equal("Filter: Installed", filter.Content);
                     Assert.True(installedPreset.Classes.Contains("active"));
                     Assert.False(favoritesPreset.Classes.Contains("active"));
@@ -1571,6 +1571,276 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(quickStats.IsVisible);
                     Assert.False(showcaseDetails.IsVisible);
                     Assert.False(hintsBar.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fullscreen_filter_sheet_applies_live_choices_and_keeps_focus_in_both_themes(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-fullscreen-filters-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var collectionId = Guid.NewGuid();
+            var date = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var arcade = new Game(Guid.NewGuid(), "220", "Arcade")
+            {
+                PluginId = StoreCatalog.SteamPluginId, IsInstalled = true, Favorite = true,
+                LastActivity = date.AddDays(3), Added = date.AddDays(6),
+                ReleaseDate = new ReleaseDate(2019), Playtime = 30, UserScore = 60,
+            };
+            var bridge = new Game(Guid.NewGuid(), "440", "Bridge")
+            {
+                PluginId = StoreCatalog.SteamPluginId, CategoryIds = [collectionId],
+                LastActivity = date.AddDays(1), Added = date.AddDays(5),
+                ReleaseDate = new ReleaseDate(2021), Playtime = 10, UserScore = 90,
+            };
+            var circuit = new Game(Guid.NewGuid(), "local", "Circuit")
+            {
+                IsInstalled = true, CategoryIds = [collectionId],
+                LastActivity = date.AddDays(2), Added = date.AddDays(4),
+                ReleaseDate = new ReleaseDate(2020), Playtime = 20, UserScore = 30,
+            };
+            await database.WriteAsync(async session =>
+            {
+                await session.Metadata<Category>().AddAsync(new StoredMetadata<Category>(
+                    new Category(collectionId) { Name = "Weekend games" }));
+                await session.Games.AddAsync(new StoredGame(arcade));
+                await session.Games.AddAsync(new StoredGame(bridge));
+                await session.Games.AddAsync(new StoredGame(circuit));
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "hidden", "Hidden game")
+                {
+                    Hidden = true, IsInstalled = true, LastActivity = date.AddDays(7), Added = date.AddDays(7),
+                    ReleaseDate = new ReleaseDate(2022), Playtime = 40, UserScore = 100,
+                }));
+                return true;
+            }, token);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var filter = fullscreen.FindControl<Button>("FilterButton")!;
+                    var overlay = fullscreen.FindControl<Border>("FilterOverlay")!;
+                    var close = fullscreen.FindControl<Button>("CloseFilterButton")!;
+                    Assert.False(overlay.IsVisible);
+                    Assert.Equal(ps5ish, fullscreen.FindControl<StackPanel>("FilterPresetStrip")!.IsVisible);
+                    AssertResults("Arcade", "Circuit");
+                    games.SelectedIndex = 1;
+
+                    filter.Focus();
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.True(overlay.IsVisible);
+                    Assert.Equal("Filter and sort", AutomationProperties.GetName(overlay));
+                    Assert.Contains("Choose filter or sort", fullscreen.FindControl<TextBlock>("ControllerHintText")!.Text);
+                    Assert.False(games.IsEffectivelyEnabled);
+                    Assert.Same(Active("QuickFilterChoices", "Installed"), fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.KeyPress(Key.M, RawInputModifiers.None, PhysicalKey.M, "m");
+                    Assert.False(fullscreen.FindControl<Border>("GameMenuOverlay")!.IsVisible);
+                    fullscreen.HandleController(GamepadButton.RightShoulder);
+                    Assert.Equal(circuit.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+
+                    // Keyboard Tab visits the same controls as the controller and wraps inside the sheet.
+                    var buttons = overlay.GetLogicalDescendants().OfType<Button>().ToArray();
+                    Assert.All(buttons, button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
+                    close.Focus();
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(buttons[0], fullscreen.FocusManager.GetFocusedElement());
+                    for (var i = 1; i < buttons.Length; i++)
+                    {
+                        fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                        Assert.Same(buttons[i], fullscreen.FocusManager.GetFocusedElement());
+                    }
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.Shift, PhysicalKey.Tab, "\t");
+                    Assert.Same(close, fullscreen.FocusManager.GetFocusedElement());
+
+                    buttons[0].Focus();
+                    foreach (var button in buttons.Skip(1))
+                    {
+                        fullscreen.HandleController(GamepadButton.Down);
+                        Assert.Same(button, fullscreen.FocusManager.GetFocusedElement());
+                    }
+
+                    Choice("QuickFilterChoices", "Installed").Focus();
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Same(Choice("QuickFilterChoices", "All"), fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
+                    await fullscreen.OperationTask;
+                    AssertMode("All", "Arcade", "Bridge", "Circuit", "Hidden game");
+                    Assert.Equal(circuit.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(Choice("QuickFilterChoices", "All"), fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    AssertClosed(circuit.Id);
+
+                    Click(filter);
+                    foreach (var (mode, expected) in new (string, string[])[]
+                    {
+                        ("Uninstalled", ["Bridge"]),
+                        ("Hidden", ["Hidden game"]),
+                        ("Favorite", ["Arcade"]),
+                        ("Installed", ["Arcade", "Circuit"]),
+                        ("All", ["Arcade", "Bridge", "Circuit", "Hidden game"]),
+                    })
+                    {
+                        await ChooseAsync("QuickFilterChoices", mode);
+                        AssertMode(mode, expected);
+                    }
+
+                    await ChooseAsync("SourceFilterChoices", "Steam");
+                    AssertResults("Arcade", "Bridge");
+                    await ChooseAsync("CollectionFilterChoices", "Weekend games");
+                    AssertResults("Bridge");
+                    Assert.Equal(StoreCatalog.SteamPluginId, model.SourcePluginFilterId);
+                    Assert.Equal(collectionId, model.CollectionId);
+                    await ChooseAsync("QuickFilterChoices", "Uninstalled");
+                    await ChooseAsync("SortKeyChoices", "User Score");
+                    await ChooseAsync("SortDirectionChoices", "Descending");
+                    Click(fullscreen.FindControl<Button>("ResetFiltersButton")!);
+                    await fullscreen.OperationTask;
+                    AssertMode("All", "Hidden game", "Bridge", "Arcade", "Circuit");
+                    Active("SourceFilterChoices", model.SourceFilterOptions[0].Label);
+                    Active("CollectionFilterChoices", "All collections");
+                    Active("SortKeyChoices", "User Score");
+                    Active("SortDirectionChoices", "Descending");
+                    Assert.Null(model.SourcePluginFilterId);
+                    Assert.Null(model.CollectionId);
+
+                    await ChooseAsync("SortDirectionChoices", "Ascending");
+                    AssertResults("Circuit", "Arcade", "Bridge", "Hidden game");
+                    Assert.Equal(
+                        ["Name", "Last Activity", "Recent Activity", "Release Date", "Playtime", "User Score"],
+                        fullscreen.FindControl<StackPanel>("SortKeyChoices")!.Children.Cast<Button>().Select(button => (string)button.Content!));
+                    foreach (var (key, label, expected) in new (SortOrder, string, string[])[]
+                    {
+                        (SortOrder.Name, "Name", ["Arcade", "Bridge", "Circuit", "Hidden game"]),
+                        (SortOrder.LastActivity, "Last Activity", ["Bridge", "Circuit", "Arcade", "Hidden game"]),
+                        (SortOrder.RecentActivity, "Recent Activity", ["Circuit", "Bridge", "Arcade", "Hidden game"]),
+                        (SortOrder.ReleaseDate, "Release Date", ["Arcade", "Circuit", "Bridge", "Hidden game"]),
+                        (SortOrder.Playtime, "Playtime", ["Bridge", "Circuit", "Arcade", "Hidden game"]),
+                        (SortOrder.UserScore, "User Score", ["Circuit", "Arcade", "Bridge", "Hidden game"]),
+                    })
+                    {
+                        await ChooseAsync("SortKeyChoices", label);
+                        Assert.Equal(key, model.SortBy);
+                        AssertResults(expected);
+                    }
+
+                    // Back leaves the current query running and its eventual result keeps the selected game.
+                    var releaseQuery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var service = new LibraryService(database);
+                    model.QueryExecutor = async (query, queryToken) =>
+                    {
+                        await releaseQuery.Task.WaitAsync(queryToken);
+                        return await service.ListAsync(query, queryToken);
+                    };
+                    var descending = Choice("SortDirectionChoices", "Descending");
+                    Click(descending);
+                    var pending = fullscreen.OperationTask;
+                    try
+                    {
+                        Assert.False(pending.IsCompleted);
+                        fullscreen.HandleController(GamepadButton.Back);
+                        AssertClosed(bridge.Id);
+                        // A stale event from a now-hidden button cannot change the active query.
+                        Click(Choice("QuickFilterChoices", "Favorite"));
+                        Assert.Same(pending, fullscreen.OperationTask);
+                    }
+                    finally
+                    {
+                        releaseQuery.SetResult();
+                    }
+                    await pending;
+                    AssertModeWithoutSheet("All");
+                    AssertResults("Hidden game", "Bridge", "Arcade", "Circuit");
+                    AssertClosed(bridge.Id);
+                    Click(Choice("QuickFilterChoices", "Favorite"));
+                    Assert.Same(pending, fullscreen.OperationTask);
+
+                    Click(filter);
+                    Active("QuickFilterChoices", "All");
+                    Active("SortDirectionChoices", "Descending");
+                    Click(close);
+                    AssertClosed(bridge.Id);
+
+                    Button Choice(string panel, string label) => FilterChoice(fullscreen, panel, label);
+
+                    Button Active(string panel, string label)
+                    {
+                        var items = fullscreen.FindControl<StackPanel>(panel)!.Children.Cast<Button>();
+                        var active = Assert.Single(items, button => button.Classes.Contains("active"));
+                        Assert.Equal(label, active.Content);
+                        Assert.Equal("Selected", AutomationProperties.GetItemStatus(active));
+                        return active;
+                    }
+
+                    async Task ChooseAsync(string panel, string label)
+                    {
+                        Click(Choice(panel, label));
+                        await fullscreen.OperationTask;
+                        Assert.True(overlay.IsVisible);
+                        Active(panel, label);
+                    }
+
+                    void AssertResults(params string[] expected) =>
+                        Assert.Equal(expected, games.Items.Cast<LibraryRow>().Select(row => row.Name));
+
+                    void AssertModeWithoutSheet(string mode)
+                    {
+                        Assert.Equal($"Filter: {mode}", filter.Content);
+                        Assert.Equal(mode, model.FilterMode.ToString());
+                        foreach (var preset in new[] { "Installed", "All", "Favorite" })
+                        {
+                            var name = preset == "Favorite" ? "Favorites" : preset;
+                            Assert.Equal(mode == preset, fullscreen.FindControl<Button>($"{name}PresetButton")!.Classes.Contains("active"));
+                        }
+                    }
+
+                    void AssertMode(string mode, params string[] expected)
+                    {
+                        AssertModeWithoutSheet(mode);
+                        Active("QuickFilterChoices", mode);
+                        AssertResults(expected);
+                    }
+
+                    void AssertClosed(Guid selection)
+                    {
+                        Assert.False(overlay.IsVisible);
+                        Assert.True(games.IsEffectivelyEnabled);
+                        Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                        Assert.Equal(selection, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    }
                 }
                 finally
                 {
@@ -1741,11 +2011,7 @@ public sealed class FullscreenLibrarySmokeTests
                     var storedLocal = (await database.ReadAsync(db => db.Games.GetAsync(localGame.Id), token))!.Value;
                     Assert.True(storedLocal.Hidden);
 
-                    for (var step = 0; step < 3; step++)
-                    {
-                        Click(filterButton);
-                        await fullscreen.OperationTask;
-                    }
+                    await ChooseQuickFilterAsync(fullscreen, LibraryFilterMode.Hidden);
                     Assert.Equal("Filter: Hidden", filterButton.Content);
                     Assert.Equal(localGame.Id, Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Id);
 
@@ -1760,11 +2026,7 @@ public sealed class FullscreenLibrarySmokeTests
                     storedLocal = (await database.ReadAsync(db => db.Games.GetAsync(localGame.Id), token))!.Value;
                     Assert.False(storedLocal.Hidden);
 
-                    for (var step = 0; step < 2; step++)
-                    {
-                        Click(filterButton);
-                        await fullscreen.OperationTask;
-                    }
+                    await ChooseQuickFilterAsync(fullscreen, LibraryFilterMode.Installed);
                     Assert.Equal("Filter: Installed", filterButton.Content);
                     Assert.Equal(2, games.ItemCount);
                     Assert.Equal(steamGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
@@ -2029,6 +2291,17 @@ public sealed class FullscreenLibrarySmokeTests
             await action();
             return true;
         }, token);
+
+    private static Button FilterChoice(FullscreenLibraryWindow fullscreen, string panel, string label) =>
+        Assert.Single(fullscreen.FindControl<StackPanel>(panel)!.Children.OfType<Button>(), button => Equals(button.Content, label));
+
+    private static async Task ChooseQuickFilterAsync(FullscreenLibraryWindow fullscreen, LibraryFilterMode mode)
+    {
+        Click(fullscreen.FindControl<Button>("FilterButton")!);
+        Click(FilterChoice(fullscreen, "QuickFilterChoices", mode.ToString()));
+        await fullscreen.OperationTask;
+        fullscreen.HandleController(GamepadButton.Back);
+    }
 
     private static string RepositoryRoot()
     {
