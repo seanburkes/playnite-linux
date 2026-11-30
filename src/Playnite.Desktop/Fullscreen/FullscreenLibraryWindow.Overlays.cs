@@ -15,7 +15,10 @@ public sealed partial class FullscreenLibraryWindow
     private DispatcherTimer? gameStatusTimer;
     private TimeSpan gameStatusElapsedBase;
     private long gameStatusElapsedStamp;
+    private bool gameStatusElapsedCounting;
     private bool gameStatusStopPending;
+    private bool gameStatusStopRetry;
+    private int gameStatusStopGeneration;
     private Control? gameStatusReturnFocus;
     private Func<Task>? confirmationAction;
     private Control? confirmationReturnFocus;
@@ -39,7 +42,7 @@ public sealed partial class FullscreenLibraryWindow
 
     private Control[] ConfirmationFocusOrder() => [CancelConfirmationButton, ConfirmConfirmationButton];
 
-    private void ShowGameStatusOverlay(LibraryRow row)
+    private void ShowGameStatusOverlay(LibraryRow row, bool isPlayAction)
     {
         if (fullscreenClosed || lifetime.IsCancellationRequested)
         {
@@ -48,13 +51,22 @@ public sealed partial class FullscreenLibraryWindow
 
         gameStatusReturnFocus = FocusManager?.GetFocusedElement() as Control ?? games;
         gameStatusStopPending = false;
-        StopGameButton.Content = "Stop game";
-        StopGameButton.IsEnabled = true;
+        gameStatusStopRetry = false;
+        SetStopButtonState("Stop game", enabled: true);
+        Control<TextBlock>("GameStatusSectionLabel").Text = isPlayAction ? "NOW PLAYING" : "RUNNING ACTION";
         Control<TextBlock>("GameStatusTitle").Text = row.Name;
-        AutomationProperties.SetName(Control<TextBlock>("GameStatusTitle"), $"Now playing: {row.Name}");
+        AutomationProperties.SetName(Control<TextBlock>("GameStatusTitle"), $"Now running: {row.Name}");
         Control<TextBlock>("GameStatusCoverFallback").Text = row.Name;
-        SetGameStatusState("Starting…", TimeSpan.Zero);
         GameStatusPanel.IsVisible = true;
+        if (sessions?.CurrentSession is { } active)
+        {
+            UpdateGameStatus(active);
+        }
+        else
+        {
+            SetGameStatusState("Starting…", TimeSpan.Zero);
+        }
+
         UpdateControllerHints();
         if (IsVisible)
         {
@@ -67,6 +79,19 @@ public sealed partial class FullscreenLibraryWindow
         HideOverlayButton.Focus(NavigationMethod.Directional);
     }
 
+    private void ReopenGameStatusOverlay()
+    {
+        if (GameStatusPanel.IsVisible
+            || ConfirmationSheet.IsVisible
+            || returnGame is not Guid id
+            || model.Rows.FirstOrDefault(row => row.Id == id) is not { } row)
+        {
+            return;
+        }
+
+        ShowGameStatusOverlay(row, isPlayAction: true);
+    }
+
     private void UpdateGameStatus(ActiveGameSession session)
     {
         if (!GameStatusPanel.IsVisible)
@@ -74,26 +99,38 @@ public sealed partial class FullscreenLibraryWindow
             return;
         }
 
-        SetGameStatusState(session.State switch
+        var terminal = session.State is GameSessionState.Stopped or GameSessionState.Cancelled or GameSessionState.Failed;
+        SetGameStatusState(gameStatusStopPending && !terminal
+            ? "Stopping…"
+            : session.State switch
+            {
+                GameSessionState.Starting => "Starting…",
+                GameSessionState.Running when session.IsDegraded => "Running (degraded)",
+                GameSessionState.Running => "Running…",
+                GameSessionState.Stopping => "Stopping…",
+                GameSessionState.Stopped => "Stopped",
+                GameSessionState.Cancelled => "Stopped",
+                GameSessionState.Failed => "Session failed",
+                _ => session.State.ToString(),
+            },
+            session.ElapsedPlaytime,
+            countElapsed: !gameStatusStopPending && session.State == GameSessionState.Running);
+
+        if (gameStatusStopRetry && session.State == GameSessionState.Running)
         {
-            GameSessionState.Starting => "Starting…",
-            GameSessionState.Running when session.IsDegraded => "Running (degraded)",
-            GameSessionState.Running => "Running…",
-            GameSessionState.Stopping => "Stopping…",
-            GameSessionState.Stopped => "Stopped",
-            GameSessionState.Cancelled => "Stopped",
-            GameSessionState.Failed => "Session failed",
-            _ => session.State.ToString(),
-        }, session.ElapsedPlaytime);
+            gameStatusStopRetry = false;
+            StopTask = StopGameSessionAsync(gameStatusStopGeneration);
+        }
     }
 
-    private void SetGameStatusState(string state, TimeSpan elapsed)
+    private void SetGameStatusState(string state, TimeSpan elapsed, bool countElapsed = false)
     {
         var stateText = Control<TextBlock>("GameStatusState");
         stateText.Text = state;
         AutomationProperties.SetName(stateText, $"Game status: {state}");
         gameStatusElapsedBase = elapsed;
         gameStatusElapsedStamp = Environment.TickCount64;
+        gameStatusElapsedCounting = countElapsed;
         Control<TextBlock>("GameStatusElapsed").Text = $"Played {FormatElapsed(elapsed)}";
     }
 
@@ -121,7 +158,7 @@ public sealed partial class FullscreenLibraryWindow
 
     private void RefreshGameStatusElapsed()
     {
-        if (!GameStatusPanel.IsVisible)
+        if (!GameStatusPanel.IsVisible || !gameStatusElapsedCounting)
         {
             return;
         }
@@ -135,6 +172,8 @@ public sealed partial class FullscreenLibraryWindow
         var wasVisible = GameStatusPanel.IsVisible;
         GameStatusPanel.IsVisible = false;
         gameStatusStopPending = false;
+        gameStatusStopRetry = false;
+        gameStatusElapsedCounting = false;
         StopGameStatusTimer();
         gameStatusCover?.Dispose();
         gameStatusCover = null;
@@ -171,6 +210,13 @@ public sealed partial class FullscreenLibraryWindow
 
     private void OnHideGameStatus(object? sender, RoutedEventArgs args) => HideGameStatusOverlay(restoreFocus: true);
 
+    private void SetStopButtonState(string label, bool enabled)
+    {
+        StopGameButton.Content = label;
+        StopGameButton.IsEnabled = enabled;
+        AutomationProperties.SetName(StopGameButton, label);
+    }
+
     private async void OnStopGame(object? sender, RoutedEventArgs args)
     {
         if (gameStatusStopPending || !GameStatusPanel.IsVisible || sessions is null || fullscreenClosed)
@@ -179,15 +225,16 @@ public sealed partial class FullscreenLibraryWindow
         }
 
         gameStatusStopPending = true;
-        StopGameButton.IsEnabled = false;
-        StopGameButton.Content = "Stopping…";
+        gameStatusStopRetry = false;
+        SetStopButtonState("Stopping…", enabled: false);
         SetGameStatusState("Stopping…", sessions.CurrentSession?.ElapsedPlaytime ?? TimeSpan.Zero);
-        var task = StopGameSessionAsync();
+        var generation = ++gameStatusStopGeneration;
+        var task = StopGameSessionAsync(generation);
         StopTask = task;
         await task;
     }
 
-    private async Task StopGameSessionAsync()
+    private async Task StopGameSessionAsync(int generation)
     {
         try
         {
@@ -197,7 +244,24 @@ public sealed partial class FullscreenLibraryWindow
                 return;
             }
 
-            if (!await sessions.StopActiveSessionAsync(CancellationToken.None))
+            if (await sessions.StopActiveSessionAsync(CancellationToken.None))
+            {
+                return;
+            }
+
+            // The manager has no tracker yet while the process is still spawning; keep the request
+            // pending and retry once the session reports Running instead of hiding the only stop control.
+            if (sessions.HasActiveSession)
+            {
+                if (generation == gameStatusStopGeneration)
+                {
+                    gameStatusStopRetry = true;
+                }
+
+                return;
+            }
+
+            if (generation == gameStatusStopGeneration && !fullscreenClosed)
             {
                 SetStatus("The game session already ended.");
                 HideGameStatusOverlay(restoreFocus: true);
@@ -206,12 +270,12 @@ public sealed partial class FullscreenLibraryWindow
         catch (Exception exception)
         {
             Console.Error.WriteLine($"Fullscreen stop failed ({exception.GetType().Name}).");
-            if (!fullscreenClosed)
+            if (!fullscreenClosed && generation == gameStatusStopGeneration)
             {
                 SetStatus("Could not stop the game.");
                 gameStatusStopPending = false;
-                StopGameButton.Content = "Stop game";
-                StopGameButton.IsEnabled = true;
+                gameStatusStopRetry = false;
+                SetStopButtonState("Stop game", enabled: true);
             }
         }
     }

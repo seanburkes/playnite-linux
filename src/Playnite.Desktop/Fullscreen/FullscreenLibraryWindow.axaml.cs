@@ -105,7 +105,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         foreach (var key in "abcdefghijklmnopqrstuvwxyz0123456789")
         {
             var button = new Button { Content = key.ToString(), Tag = key.ToString() };
-            AutomationProperties.SetName(button, $"Insert {char.ToUpperInvariant(key)}");
+            AutomationProperties.SetName(button, $"Insert {key}");
             button.Click += (_, _) => SearchEditor.Text += button.Content as string ?? "";
             keys.Children.Add(button);
             if (char.IsAsciiLetter(key))
@@ -205,7 +205,15 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (args.Key == Key.F1)
         {
             args.Handled = true;
-            ToggleMainMenu();
+            if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible)
+            {
+                ReopenGameStatusOverlay();
+            }
+            else
+            {
+                ToggleMainMenu();
+            }
+
             return;
         }
 
@@ -501,7 +509,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             var plan = explicitAction is null
                 ? GameLaunchPlanner.TryBuildLaunchRequest(storedGame, null, model.Plugins)
                 : GameLaunchPlanner.TryBuildFileActionRequest(storedGame, explicitAction, model.Plugins);
-            var (result, failed, returnToDetails) = await TrackPlanAsync(game, plan);
+            var (result, failed, returnToDetails) =
+                await TrackPlanAsync(game, plan, explicitAction is null || explicitAction.IsPlayAction);
             SetLaunchStatus(game, result, failed);
             if (!lifetime.IsCancellationRequested)
             {
@@ -555,7 +564,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         return await TrackPlanAsync(game, plan);
     }
 
-    private async Task<(string Status, bool Failed, bool ReturnToDetails)> TrackPlanAsync(LibraryRow game, LaunchPlanResult plan)
+    private async Task<(string Status, bool Failed, bool ReturnToDetails)> TrackPlanAsync(
+        LibraryRow game, LaunchPlanResult plan, bool isPlayAction = true)
     {
         if (plan.Request is null)
         {
@@ -565,7 +575,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         trackedLaunch = true;
         try
         {
-            ShowGameStatusOverlay(game);
+            ShowGameStatusOverlay(game, isPlayAction);
             await model.TryPublishSessionEventAsync(
                 PluginEvents.GameStarting,
                 game.Id,
@@ -912,15 +922,18 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<UniformGrid>("SearchKeys").Children[0].Focus(NavigationMethod.Directional);
     }
 
-    private void OnToggleCaps(object? sender, RoutedEventArgs args)
+    private void OnToggleCaps(object? sender, RoutedEventArgs args) => SetSearchCaps(!searchCapsEnabled);
+
+    private void SetSearchCaps(bool enabled)
     {
-        searchCapsEnabled = !searchCapsEnabled;
-        CapsToggle.Content = $"Caps: {(searchCapsEnabled ? "On" : "Off")}";
+        searchCapsEnabled = enabled;
+        CapsToggle.Content = $"Caps: {(enabled ? "On" : "Off")}";
         AutomationProperties.SetName(CapsToggle, (string)CapsToggle.Content);
         foreach (var button in searchLetterKeys)
         {
             var key = (string)button.Tag!;
-            button.Content = searchCapsEnabled ? key.ToUpperInvariant() : key;
+            button.Content = enabled ? key.ToUpperInvariant() : key;
+            AutomationProperties.SetName(button, $"Insert {button.Content}");
         }
     }
 
@@ -1481,6 +1494,11 @@ public sealed partial class FullscreenLibraryWindow : Window
             || MainMenuPanel.IsVisible
             || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible;
+        if (SearchControls.IsVisible)
+        {
+            SetSearchCaps(false);
+        }
+
         SearchControls.IsVisible = false;
         LibraryActionsPanel.IsVisible = false;
         GameMenuPanel.IsVisible = false;
@@ -2257,6 +2275,10 @@ public sealed partial class FullscreenLibraryWindow : Window
             if (SettingsPanel.IsVisible || MainMenuPanel.IsVisible)
             {
                 Back();
+            }
+            else if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible)
+            {
+                ReopenGameStatusOverlay();
             }
             else
             {

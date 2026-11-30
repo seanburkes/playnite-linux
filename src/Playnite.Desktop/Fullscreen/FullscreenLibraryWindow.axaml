@@ -667,7 +667,7 @@
             </Grid>
           </Border>
           <StackPanel Grid.Column="1" Spacing="12" VerticalAlignment="Center">
-            <TextBlock Classes="section-label" Text="NOW PLAYING" />
+            <TextBlock x:Name="GameStatusSectionLabel" Classes="section-label" Text="NOW PLAYING" />
             <TextBlock x:Name="GameStatusTitle" FontSize="32" FontWeight="SemiBold" TextWrapping="Wrap" />
             <TextBlock x:Name="GameStatusState" FontSize="18" TextWrapping="Wrap"
                        AutomationProperties.LiveSetting="Polite" />

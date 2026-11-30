@@ -3431,7 +3431,8 @@ public sealed class FullscreenLibrarySmokeTests
                     PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
 
                     Assert.Equal("Game status", AutomationProperties.GetName(overlay));
-                    Assert.Equal("Now playing: A Tracked Game", AutomationProperties.GetName(title));
+                    Assert.Equal("NOW PLAYING", fullscreen.FindControl<TextBlock>("GameStatusSectionLabel")!.Text);
+                    Assert.Equal("Now running: A Tracked Game", AutomationProperties.GetName(title));
                     Assert.Equal("Game status: Running…", AutomationProperties.GetName(state));
                     Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(state));
                     Assert.Equal("Played 0:00", elapsed.Text);
@@ -3447,6 +3448,20 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal(0, rig.StopCalls);
                     Assert.Null(cover.Source);
                     Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Controller Start reopens the overlay while the session runs, so Stop stays reachable.
+                    fullscreen.HandleController(GamepadButton.Start);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
+                    Assert.Same(hide, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.StartsWith("Played ", elapsed.Text);
+                    await WaitForArtworkAsync(cover, token);
+                    Assert.IsType<Bitmap>(cover.Source);
+
+                    // B / Escape hides it again without stopping the session.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+                    Assert.True(sessions.HasActiveSession);
+                    Assert.Equal(0, rig.StopCalls);
 
                     // Hiding leaves the session running; the overlay stays dismissed until the game exits.
                     rig.Delay.ReleaseOnce();
@@ -3560,6 +3575,98 @@ public sealed class FullscreenLibrarySmokeTests
                 }
                 finally
                 {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Game_status_overlay_retries_stop_requested_before_the_process_is_tracked(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-game-status-early-stop-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var tracked = new Game(Guid.NewGuid(), "tracked", "A Tracked Game")
+            {
+                IsInstalled = true,
+                GameActions =
+                [
+                    new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" },
+                ],
+            };
+            await SeedFullscreenGamesAsync(path, token, tracked);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            var rig = new StatusSessionRig(new ProcessIdentity(99107, 100107, 99107));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var sleepInhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    rig, rig, rig.Delay, TimeProvider.System, sleepInhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()), sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var overlay = fullscreen.FindControl<Border>("GameStatusOverlay")!;
+                    var state = fullscreen.FindControl<TextBlock>("GameStatusState")!;
+                    var hide = fullscreen.FindControl<Button>("GameStatusHideButton")!;
+                    var stop = fullscreen.FindControl<Button>("GameStatusStopButton")!;
+
+                    // The process spawn is held open, so the session is still Starting when Stop is pressed.
+                    rig.HoldStart();
+                    Click(fullscreen.FindControl<Button>("PlayButton")!);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Starting…", token);
+                    Assert.Same(hide, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    fullscreen.HandleController(GamepadButton.Accept);
+
+                    // The manager has no tracker yet; the request stays pending instead of hiding the overlay.
+                    Assert.True(overlay.IsVisible);
+                    Assert.False(stop.IsEnabled);
+                    Assert.Equal("Game status: Stopping…", AutomationProperties.GetName(state));
+                    Assert.Equal(0, rig.StopCalls);
+                    Assert.True(sessions.HasActiveSession);
+
+                    // Once the process is tracked and Running, the pending request stops it exactly once.
+                    rig.ReleaseStart();
+                    PumpUntil(() => rig.StopCalls == 1, token);
+                    rig.Delay.ReleaseOnce();
+                    await fullscreen.StopTask;
+                    await fullscreen.OperationTask;
+                    Dispatcher.UIThread.RunJobs();
+
+                    Assert.Equal(1, rig.StopCalls);
+                    Assert.False(sessions.HasActiveSession);
+                    Assert.False(overlay.IsVisible);
+                    Assert.Equal(tracked.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    rig.ReleaseStart();
                     fullscreen.Close();
                     await closed;
                     owner.Close();
@@ -4129,6 +4236,7 @@ public sealed class FullscreenLibrarySmokeTests
     {
         private int processPresent = 1;
         private TaskCompletionSource stopGate = CompletedGate();
+        private TaskCompletionSource? startGate;
 
         public GateSessionDelay Delay { get; } = new();
 
@@ -4140,8 +4248,24 @@ public sealed class FullscreenLibrarySmokeTests
             set => Volatile.Write(ref processPresent, value ? 1 : 0);
         }
 
-        public Task<IGameProcess> StartAsync(LaunchRequest request, CancellationToken cancellationToken) =>
-            Task.FromResult<IGameProcess>(new FakeGameProcess(identity, DateTimeOffset.UtcNow));
+        public async Task<IGameProcess> StartAsync(LaunchRequest request, CancellationToken cancellationToken)
+        {
+            if (startGate is { } gate)
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+
+            return new FakeGameProcess(identity, DateTimeOffset.UtcNow);
+        }
+
+        public void HoldStart() =>
+            startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseStart()
+        {
+            startGate?.TrySetResult();
+            startGate = null;
+        }
 
         public Task<bool> IsRunningAsync(IGameProcess process, CancellationToken cancellationToken) =>
             Task.FromResult(IsProcessPresent);

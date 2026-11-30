@@ -145,34 +145,42 @@ extra metadata/trophy integrations have not been ported.
 ### Game status, confirmation and search keyboard
 
 A tracked executable launch opens a full-window **Game status** overlay over the library,
-matching the PS5ish `GameStatus.xaml` role. It shows the game's cover art through the same
-bounded artwork loader as the carousel, the game title, and the live session state reported by
+matching the PS5ish [`source/Views/GameStatus.xaml`](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/source/Views/GameStatus.xaml)
+role. It shows the game's cover art through the same bounded artwork loader as the carousel,
+the game title, and the live session state reported by
 `DesktopGameSessionManager.SessionUpdated` — **Starting…**, **Running…** (or **Running
-(degraded)**), **Stopping…** — with the elapsed playtime counted from the last session update.
-Focus starts on **Hide overlay** so an accidental **A**/Enter never stops a running game;
-**Left**/**Right**/**Tab** moves between **Hide overlay** and **Stop game**, **A**/Enter
-activates the focused button, and **B**/**Escape** hides the overlay without touching the
-session. **Stop game** calls the session manager's manual stop, is disabled and relabelled
-**Stopping…** while the stop is pending, and ignores repeated activation. Hiding leaves the
-session running; the overlay dismisses itself when the session completes, releases the cover
-bitmap through the artwork lifecycle, and restores the previous selection and focus. Closing
-the window disposes the cover and detaches the session subscription.
+(degraded)**), **Stopping…** — with the elapsed playtime counted from the last session update
+while the session is running. A tracked non-play file action shows **RUNNING ACTION** instead of
+**NOW PLAYING**. Focus starts on **Hide overlay** so an accidental **A**/Enter never stops a
+running game; **Left**/**Right**/**Tab** moves between **Hide overlay** and **Stop game**,
+**A**/Enter activates the focused button, and **B**/**Escape** hides the overlay without
+touching the session. Pressing the controller **Start** button or **F1** while the overlay is
+hidden brings it back, so **Stop game** stays reachable for the rest of the session. **Stop
+game** calls the session manager's manual stop, is disabled and relabelled **Stopping…** while
+the stop is pending, and ignores repeated activation; a stop requested while the process is
+still spawning stays pending and is retried once the session reports running instead of
+dropping the request. Hiding leaves the session running; the overlay dismisses itself when the
+session completes, releases the cover bitmap through the artwork lifecycle, and restores the
+previous selection and focus. Closing the window disposes the cover and detaches the session
+subscription.
 
 Destructive choices use a reusable centered **Confirmation** overlay with a title, a message,
-**Cancel** (the default focus) and a confirm button. It traps controller and Tab focus, **B**
-or **Escape** cancels, and cancelling restores focus to the control that opened it without
-changing anything. **Reset to defaults** in **Fullscreen settings** always asks first, and
-**Exit Playnite** asks while any tracked game session is active instead of silently refusing.
-The v10 reference for the dialog role is
-`legacy/source/Playnite.FullscreenApp/Windows/TextInputWindow.xaml.cs`.
+**Cancel** (the default focus) and a confirm button, modelled on PS5ish
+[`source/Views/MessageBox.xaml`](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/source/Views/MessageBox.xaml)
+and the v10 `legacy/source/Playnite.FullscreenApp/Windows/TextInputWindow.xaml.cs` dialog role.
+It traps controller and Tab focus, **B** or **Escape** cancels, and cancelling restores focus to
+the control that opened it without changing anything. **Reset to defaults** in **Fullscreen
+settings** always asks first, and **Exit Playnite** asks while any tracked game session is
+active — for example one started from the desktop library — instead of silently refusing.
+**Switch to desktop** stays unavailable while this window holds a tracked launch.
 
 **Search** now opens a framed card holding the query field, the D-pad letter and digit grid,
 the **Space**, **Backspace**, **Clear**, **Apply search** and **Cancel** actions, and a second
 action row with **Caps: Off/On**, `-`, `'` and `:`. The Caps toggle relabels the letter keys
 between lowercase and uppercase and types what it shows, matching the v10 `TextInputWindow`
-keypad; the punctuation keys append their literal character. Typing, controller navigation and
-apply/cancel keep the existing focus order: keys first, then the action row, then the Caps and
-punctuation keys.
+keypad; the punctuation keys append their literal character and Caps returns to off whenever
+the keyboard closes. Typing, controller navigation and apply/cancel keep the existing focus
+order: keys first, then the action row, then the Caps and punctuation keys.
 
 ### Adding another native fullscreen theme
 
