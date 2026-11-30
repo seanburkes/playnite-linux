@@ -846,6 +846,13 @@ public sealed class FullscreenLibrarySmokeTests
                             Assert.Equal(["steam://rungameid/220"], Assert.Single(opener.Requests).Arguments);
 
                             Click(theme);
+                            Assert.Equal("Theme: Compact", theme.Content);
+                            fullscreen.UpdateLayout();
+                            Assert.Contains(games.GetVisualDescendants().OfType<VirtualizingStackPanel>(),
+                                panel => panel.Orientation == Avalonia.Layout.Orientation.Vertical);
+                            Assert.Contains("compact-list", games.Classes);
+                            Click(theme);
+                            Assert.Equal("Theme: Grid", theme.Content);
                             Assert.Null(backdrop.Source);
                             Click(theme);
                             await fullscreen.BackdropTask;
@@ -868,6 +875,8 @@ public sealed class FullscreenLibrarySmokeTests
                         await reopened.OperationTask;
                         var theme = reopened.FindControl<Button>("ThemeButton")!;
                         Assert.Equal("Theme: PS5ish", theme.Content);
+                        Click(theme);
+                        Assert.Equal("Theme: Compact", theme.Content);
                         Click(theme);
                         Assert.Equal("Theme: Grid", theme.Content);
                         Assert.Null(restartedHost.GetActiveFullscreenThemeId());
@@ -1064,6 +1073,8 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
 
                     // Switch back to Grid theme and verify inline details still renders cleanly.
+                    Click(themeButton);
+                    Assert.Equal("Theme: Compact", themeButton.Content);
                     Click(themeButton);
                     Assert.Equal("Theme: Grid", themeButton.Content);
                     fullscreen.HandleController(GamepadButton.Left);
@@ -1344,6 +1355,8 @@ public sealed class FullscreenLibrarySmokeTests
 
                     // Switch to Grid while on Game 55: selection and full continuous list stay intact.
                     Click(fullscreen.FindControl<Button>("ThemeButton")!);
+                    Assert.Equal("Theme: Compact", fullscreen.FindControl<Button>("ThemeButton")!.Content);
+                    Click(fullscreen.FindControl<Button>("ThemeButton")!);
                     Assert.Equal("Theme: Grid", fullscreen.FindControl<Button>("ThemeButton")!.Content);
                     Assert.Equal(totalGames, games.ItemCount);
                     Assert.Equal(55, games.SelectedIndex);
@@ -1572,8 +1585,10 @@ public sealed class FullscreenLibrarySmokeTests
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
                     Assert.True(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
                     Click(themeButton);
-                    Assert.Equal("Theme: Grid", themeButton.Content);
+                    Assert.Equal("Theme: Compact", themeButton.Content);
                     Assert.False(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
+                    Click(themeButton);
+                    Assert.Equal("Theme: Grid", themeButton.Content);
                     Assert.DoesNotContain("showcase-theme", fullscreen.Classes);
                     Assert.False(presets.IsVisible);
                     Assert.False(clock.IsVisible);
@@ -1915,8 +1930,9 @@ public sealed class FullscreenLibrarySmokeTests
                     var random = fullscreen.FindControl<Button>("SelectRandomGameButton")!;
                     var settingsButton = fullscreen.FindControl<Button>("MainMenuSettingsButton")!;
                     var closeSettings = fullscreen.FindControl<Button>("CloseSettingsButton")!;
-                    var themeGrid = fullscreen.FindControl<Button>("SettingsThemeGridButton")!;
-                    var themePs5ish = fullscreen.FindControl<Button>("SettingsThemePs5ishButton")!;
+                    var themeGrid = ThemeChoice(fullscreen, FullscreenTheme.Grid.Id);
+                    var themePs5ish = ThemeChoice(fullscreen, FullscreenTheme.Ps5ishId);
+                    var themeCompact = ThemeChoice(fullscreen, FullscreenTheme.CompactId);
                     var showClock = fullscreen.FindControl<Button>("ShowClockToggle")!;
                     var showHints = fullscreen.FindControl<Button>("ShowHintsToggle")!;
                     var showQuickStats = fullscreen.FindControl<Button>("ShowQuickStatsToggle")!;
@@ -2016,9 +2032,23 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.True((ps5ish ? themePs5ish : themeGrid).Classes.Contains("secondary-cta"));
 
                     // Switching theme keeps the sheet open and applies the opposite layout immediately.
+                    Assert.Equal(
+                        ["Grid", "PS5ish", "Compact"],
+                        fullscreen.FindControl<StackPanel>("SettingsThemeChoices")!.Children.Cast<Button>()
+                            .Select(button => (string)button.Content!));
+                    Assert.All(fullscreen.FindControl<StackPanel>("SettingsThemeChoices")!.Children.Cast<Button>(),
+                        button => Assert.StartsWith("Theme: ", AutomationProperties.GetName(button)));
                     Click(ps5ish ? themeGrid : themePs5ish);
                     Assert.True(settings.IsVisible);
                     Assert.Equal(ps5ish ? "Theme: Grid" : "Theme: PS5ish", themeButton.Content);
+                    Click(themeCompact);
+                    Assert.True(settings.IsVisible);
+                    Assert.Equal("Theme: Compact", themeButton.Content);
+                    Assert.Contains("compact-list", games.Classes);
+                    Assert.True(clock.IsVisible);
+                    Assert.True(hintsBar.IsVisible);
+                    Assert.True(quickStats.IsVisible);
+                    Assert.Same(themeCompact, fullscreen.FocusManager.GetFocusedElement());
                     Click(themePs5ish);
                     Assert.True(settings.IsVisible);
                     Assert.Contains("showcase-theme", fullscreen.Classes);
@@ -2114,7 +2144,7 @@ public sealed class FullscreenLibrarySmokeTests
                     var restartedHints = restarted.FindControl<Border>("ControllerHintsBar")!;
                     var restartedQuickStats = restarted.FindControl<Border>("ShowcaseQuickStats")!;
                     var restartedStatus = restarted.FindControl<TextBlock>("StatusText")!;
-                    var restartedPs5ish = restarted.FindControl<Button>("SettingsThemePs5ishButton")!;
+                    var restartedPs5ish = ThemeChoice(restarted, FullscreenTheme.Ps5ishId);
 
                     Assert.Contains("showcase-theme", restarted.Classes);
                     Assert.False(restartedClock.IsVisible);
@@ -2432,6 +2462,8 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(details.IsVisible);
 
                     // Grid theme also exposes GameMenuButton and closes via CloseGameMenuButton.
+                    Click(themeButton);
+                    Assert.Equal("Theme: Compact", themeButton.Content);
                     Click(themeButton);
                     Assert.Equal("Theme: Grid", themeButton.Content);
                     Assert.True(gameMenuButton.IsVisible);
@@ -2951,6 +2983,9 @@ public sealed class FullscreenLibrarySmokeTests
                     await fullscreen.OperationTask;
                     Assert.True(details.IsVisible);
                     Click(themeButton);
+                    Assert.Equal("Theme: Compact", themeButton.Content);
+                    Assert.True(details.IsVisible);
+                    Click(themeButton);
                     Assert.Equal("Theme: Grid", themeButton.Content);
                     Assert.True(details.IsVisible);
                     Assert.True(fullscreen.FindControl<TextBlock>("DetailsText")!.IsVisible);
@@ -2964,6 +2999,8 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(details.IsVisible);
 
+                    Click(themeButton);
+                    Assert.Equal("Theme: Compact", themeButton.Content);
                     Click(themeButton);
                     Assert.Equal("Theme: Grid", themeButton.Content);
                     Assert.False(fullscreen.FindControl<StackPanel>("ShowcaseSummary")!.IsVisible);
@@ -3652,11 +3689,687 @@ public sealed class FullscreenLibrarySmokeTests
                     File.Delete(trailer);
                     File.Move(replacement, trailer);
                     Click(fullscreen.FindControl<Button>("ThemeButton")!);
+                    Click(fullscreen.FindControl<Button>("ThemeButton")!);
                     games.SelectedIndex = 0;
                     Click(details);
                     await fullscreen.OperationTask;
                     Assert.False(action.IsVisible);
                     Assert.Single(opener.Requests);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, 1.0, 13, (int)FullscreenCompactBand.Standard)]
+    [InlineData(1280, 800, 1.0, 13, (int)FullscreenCompactBand.Compact)]
+    [InlineData(2560, 1080, 1.0, 13, (int)FullscreenCompactBand.UltraWide)]
+    [InlineData(3000, 1080, 1.0, 13, (int)FullscreenCompactBand.UltraWide)]
+    [InlineData(1920, 1080, 1.0, 20, (int)FullscreenCompactBand.Compact)]
+    [InlineData(2560, 1080, 1.0, 20, (int)FullscreenCompactBand.UltraWide)]
+    [InlineData(1920, 720, 1.0, 13, (int)FullscreenCompactBand.Compact)]
+    [InlineData(1920, 1080, 0.75, 13, (int)FullscreenCompactBand.Compact)]
+    [InlineData(1920, 1080, 1.5, 13, (int)FullscreenCompactBand.Standard)]
+    public void Compact_layout_resolves_bands_from_logical_size_scale_and_text(
+        double width, double height, double scale, double fontSize, int expected)
+    {
+        Assert.Equal((FullscreenCompactBand)expected,
+            FullscreenCompactLayout.Resolve(width, height, scale, fontSize));
+    }
+
+    [Fact]
+    public void Compact_layout_rejects_unusable_size_measurements()
+    {
+        Assert.Equal(FullscreenCompactBand.Standard,
+            FullscreenCompactLayout.Resolve(double.NaN, 1080, 1, 13));
+        Assert.Equal(FullscreenCompactBand.Standard,
+            FullscreenCompactLayout.Resolve(1920, double.PositiveInfinity, 1, 13));
+        Assert.Equal(FullscreenCompactBand.Standard,
+            FullscreenCompactLayout.Resolve(0, 0, double.NaN, double.NaN));
+    }
+
+    [Fact]
+    public async Task Compact_theme_cycles_persists_and_unknown_ids_fall_back_to_Grid()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-compact-theme-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var settingsRoot = Path.Combine(directory.FullName, "plugin-settings");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "alpha", "Alpha") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "bravo", "Bravo") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "charlie", "Charlie") { IsInstalled = true });
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1280, Height = 800 };
+                using (var host = new PluginHost(
+                    PluginSurface.Desktop | PluginSurface.Fullscreen,
+                    settingsStore: new FilePluginSettingsStore(settingsRoot)))
+                {
+                    var fullscreen = new FullscreenLibraryWindow(
+                        new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                    owner.Show();
+                    var closed = fullscreen.RunAsync(owner);
+                    try
+                    {
+                        await fullscreen.OperationTask;
+                        var games = fullscreen.FindControl<ListBox>("GameList")!;
+                        var theme = fullscreen.FindControl<Button>("ThemeButton")!;
+                        var selected = Assert.IsType<LibraryRow>(games.SelectedItem);
+                        Assert.Equal("Theme: Grid", theme.Content);
+
+                        Click(theme);
+                        Assert.Equal("Theme: PS5ish", theme.Content);
+                        Click(theme);
+                        Assert.Equal("Theme: Compact", theme.Content);
+                        Assert.Equal(FullscreenTheme.CompactId, host.GetActiveFullscreenThemeId());
+                        Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                        Assert.Contains("compact-list", games.Classes);
+                        fullscreen.UpdateLayout();
+                        Assert.Contains(games.GetVisualDescendants().OfType<VirtualizingStackPanel>(),
+                            panel => panel.Orientation == Avalonia.Layout.Orientation.Vertical);
+
+                        fullscreen.HandleController(GamepadButton.Start);
+                        Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+                        Assert.Equal(
+                            ["Grid", "PS5ish", "Compact"],
+                            fullscreen.FindControl<StackPanel>("SettingsThemeChoices")!.Children.Cast<Button>()
+                                .Select(button => (string)button.Content!));
+                        fullscreen.HandleController(GamepadButton.Back);
+                        fullscreen.HandleController(GamepadButton.Back);
+                    }
+                    finally
+                    {
+                        fullscreen.Close();
+                        await closed;
+                    }
+                }
+
+                using (var restartedHost = new PluginHost(
+                    PluginSurface.Desktop | PluginSurface.Fullscreen,
+                    settingsStore: new FilePluginSettingsStore(settingsRoot)))
+                {
+                    Assert.Equal(FullscreenTheme.CompactId, restartedHost.GetActiveFullscreenThemeId());
+                    var reopened = new FullscreenLibraryWindow(
+                        new LibraryViewModel(path, restartedHost, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                    var reopenedClosed = reopened.RunAsync(owner);
+                    try
+                    {
+                        await reopened.OperationTask;
+                        Assert.Equal("Theme: Compact", reopened.FindControl<Button>("ThemeButton")!.Content);
+                        Assert.DoesNotContain("carousel", reopened.FindControl<ListBox>("GameList")!.Classes);
+
+                        Assert.True(restartedHost.SetActiveFullscreenThemeId("Playnite_builtin_UnknownCompact"));
+                    }
+                    finally
+                    {
+                        reopened.Close();
+                        await reopenedClosed;
+                    }
+
+                    var fallback = new FullscreenLibraryWindow(
+                        new LibraryViewModel(path, restartedHost, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                    var fallbackClosed = fallback.RunAsync(owner);
+                    try
+                    {
+                        await fallback.OperationTask;
+                        Assert.Equal("Theme: Grid", fallback.FindControl<Button>("ThemeButton")!.Content);
+                        Assert.DoesNotContain("compact-list", fallback.FindControl<ListBox>("GameList")!.Classes);
+                        Assert.Equal("Playnite_builtin_UnknownCompact",
+                            restartedHost.GetActiveFullscreenThemeId());
+                    }
+                    finally
+                    {
+                        fallback.Close();
+                        await fallbackClosed;
+                    }
+                }
+
+                owner.Close();
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Compact_preserves_the_selected_game_and_scrolls_it_into_view_across_all_presets()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-compact-selection-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var games = Enumerable.Range(0, 65)
+                .Select(index => new Game(Guid.NewGuid(), $"local-{index}", $"Game {index:D2}") { IsInstalled = true })
+                .ToArray();
+            await SeedFullscreenGamesAsync(path, token, games);
+            var expected = games[55];
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                using var host = new PluginHost(PluginSurface.Fullscreen);
+                var owner = new Window { Width = 1280, Height = 800 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var list = fullscreen.FindControl<ListBox>("GameList")!;
+                    var theme = fullscreen.FindControl<Button>("ThemeButton")!;
+                    list.SelectedIndex = 55;
+                    fullscreen.UpdateLayout();
+                    Assert.Equal(expected.Id, Assert.IsType<LibraryRow>(list.SelectedItem).Id);
+
+                    foreach (var label in new[] { "PS5ish", "Compact", "Grid" })
+                    {
+                        Click(theme);
+                        Assert.Equal($"Theme: {label}", theme.Content);
+                        Assert.Equal(expected.Id, Assert.IsType<LibraryRow>(list.SelectedItem).Id);
+                        fullscreen.UpdateLayout();
+                        PumpUntil(() =>
+                        {
+                            fullscreen.UpdateLayout();
+                            return list.ContainerFromIndex(55) is not null;
+                        }, token);
+                        Assert.NotNull(list.ContainerFromIndex(55));
+                    }
+
+                    Assert.Equal("Theme: Grid", theme.Content);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Compact_controller_and_keyboard_navigation_stay_in_the_vertical_list_and_jump_by_stride()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-compact-nav-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                Enumerable.Range(0, 40)
+                    .Select(index => new Game(Guid.NewGuid(), $"local-{index}", $"Game {index:D2}")
+                    {
+                        IsInstalled = true,
+                        GameActions =
+                        [
+                            new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" },
+                        ],
+                    })
+                    .ToArray());
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                using var host = new PluginHost(PluginSurface.Fullscreen);
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.CompactId));
+                var owner = new Window { Width = 1280, Height = 800 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    Assert.Equal(0, games.SelectedIndex);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Equal(1, games.SelectedIndex);
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Equal(0, games.SelectedIndex);
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Equal(0, games.SelectedIndex);
+
+                    fullscreen.HandleController(GamepadButton.RightShoulder);
+                    Assert.Equal(FullscreenTheme.CompactJumpStride, games.SelectedIndex);
+                    fullscreen.HandleController(GamepadButton.RightShoulder);
+                    Assert.Equal(FullscreenTheme.CompactJumpStride * 2, games.SelectedIndex);
+                    fullscreen.HandleController(GamepadButton.LeftShoulder);
+                    Assert.Equal(FullscreenTheme.CompactJumpStride, games.SelectedIndex);
+
+                    fullscreen.KeyPress(Key.Down, RawInputModifiers.None, PhysicalKey.ArrowDown, "");
+                    Assert.Equal(FullscreenTheme.CompactJumpStride + 1, games.SelectedIndex);
+                    fullscreen.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, "");
+                    Assert.Equal(FullscreenTheme.CompactJumpStride, games.SelectedIndex);
+                    fullscreen.KeyPress(Key.PageDown, RawInputModifiers.None, PhysicalKey.PageDown, "");
+                    Assert.Equal(FullscreenTheme.CompactJumpStride * 2, games.SelectedIndex);
+                    fullscreen.KeyPress(Key.PageUp, RawInputModifiers.None, PhysicalKey.PageUp, "");
+                    Assert.Equal(FullscreenTheme.CompactJumpStride, games.SelectedIndex);
+
+                    // Left reaches the host details action; Right returns to the list.
+                    fullscreen.HandleController(GamepadButton.Left);
+                    Assert.Same(fullscreen.FindControl<Button>("DetailsButton"),
+                        fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.True(fullscreen.FindControl<Button>("PlayButton")!.IsEffectivelyVisible);
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(fullscreen.FindControl<Button>("ShowcaseDetailsButton"),
+                        fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Compact_opens_details_filters_search_main_menu_and_notifications_and_restores_focus()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-compact-overlays-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "alpha", "Alpha") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "bravo", "Bravo") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "charlie", "Charlie") { IsInstalled = true });
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                using var host = new PluginHost(PluginSurface.Fullscreen);
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.CompactId));
+                var owner = new Window { Width = 1280, Height = 800 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var detailsButton = fullscreen.FindControl<Button>("DetailsButton")!;
+                    Click(detailsButton);
+                    await fullscreen.OperationTask;
+                    Assert.True(details.IsVisible);
+                    Assert.Contains("immersive", details.Classes);
+                    fullscreen.UpdateLayout();
+                    var compactTitle = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(),
+                        text => text.Name == "CompactDetailsTitle");
+                    Assert.Equal("Alpha", compactTitle.Text);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+
+                    var filter = fullscreen.FindControl<Button>("FilterButton")!;
+                    Click(filter);
+                    Assert.True(fullscreen.FindControl<Border>("FilterOverlay")!.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("FilterOverlay")!.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    var search = fullscreen.FindControl<Button>("SearchButton")!;
+                    search.Focus();
+                    Click(search);
+                    Assert.True(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
+                    Assert.Same(search, fullscreen.FocusManager.GetFocusedElement());
+
+                    var menu = fullscreen.FindControl<Button>("MainMenuButton")!;
+                    menu.Focus();
+                    Click(menu);
+                    Assert.True(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+                    Assert.Same(menu, fullscreen.FocusManager.GetFocusedElement());
+
+                    var notifications = fullscreen.FindControl<Button>("NotificationsButton")!;
+                    notifications.Focus();
+                    Click(notifications);
+                    Assert.True(fullscreen.FindControl<Border>("NotificationsOverlay")!.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("NotificationsOverlay")!.IsVisible);
+                    Assert.Same(notifications, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Compact_game_status_overlay_hides_and_restores_the_list_focus()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-compact-status-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var tracked = new Game(Guid.NewGuid(), "tracked", "A Tracked Game")
+            {
+                IsInstalled = true,
+                GameActions =
+                [
+                    new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" },
+                ],
+            };
+            await SeedFullscreenGamesAsync(path, token, tracked);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.CompactId));
+            var rig = new StatusSessionRig(new ProcessIdentity(99113, 100113, 99113));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var inhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    rig, rig, rig.Delay, TimeProvider.System, inhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 800 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()), sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var overlay = fullscreen.FindControl<Border>("GameStatusOverlay")!;
+                    Click(fullscreen.FindControl<Button>("PlayButton")!);
+                    await rig.Delay.WaitForEnterAsync(token);
+                    PumpUntil(() => overlay.IsVisible, token);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(overlay.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+
+                    rig.IsProcessPresent = false;
+                    rig.Delay.ReleaseOnce();
+                    await fullscreen.OperationTask;
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.False(sessions.HasActiveSession);
+                    Assert.False(overlay.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, 13, (int)FullscreenCompactBand.Standard)]
+    [InlineData(1280, 800, 13, (int)FullscreenCompactBand.Compact)]
+    [InlineData(2560, 1080, 13, (int)FullscreenCompactBand.UltraWide)]
+    [InlineData(1920, 1080, 20, (int)FullscreenCompactBand.Compact)]
+    public async Task Compact_keeps_selection_action_and_hints_readable_at_each_target_size(
+        double width, double height, double fontSize, int expectedBandValue)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-compact-size-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            const string longTitle = "Contrôle parental — これは非常に長い翻訳済みのゲームタイトルです";
+            var game = new Game(Guid.NewGuid(), "long", longTitle) { IsInstalled = true };
+            await SeedFullscreenGamesAsync(path, token,
+                game,
+                new Game(Guid.NewGuid(), "missing", "Missing artwork") { IsInstalled = true });
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                using var host = new PluginHost(PluginSurface.Fullscreen);
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.CompactId));
+                var owner = new Window { Width = (int)width, Height = (int)height };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()))
+                {
+                    WindowState = WindowState.Normal,
+                    Width = width,
+                    Height = height,
+                    FontSize = fontSize,
+                };
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    fullscreen.UpdateLayout();
+                    var expectedBand = (FullscreenCompactBand)expectedBandValue;
+                    Assert.Equal(expectedBand, fullscreen.CompactBand);
+                    Assert.True(fullscreen.Classes.Contains("compact-layout"));
+                    Assert.Equal(expectedBand == FullscreenCompactBand.Compact,
+                        fullscreen.Classes.Contains("compact-band-compact"));
+                    Assert.Equal(expectedBand == FullscreenCompactBand.UltraWide,
+                        fullscreen.Classes.Contains("compact-band-ultrawide"));
+
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    Assert.Contains("compact-list", games.Classes);
+                    fullscreen.UpdateLayout();
+                    Assert.Contains(games.GetVisualDescendants().OfType<VirtualizingStackPanel>(),
+                        panel => panel.Orientation == Avalonia.Layout.Orientation.Vertical);
+
+                    var title = fullscreen.FindControl<TextBlock>("ShowcaseTitle")!;
+                    Assert.True(title.IsEffectivelyVisible);
+                    Assert.Equal(longTitle, title.Text);
+                    Assert.True(fullscreen.FindControl<Button>("PlayButton")!.IsEffectivelyVisible);
+                    var hints = fullscreen.FindControl<TextBlock>("ControllerHintText")!;
+                    Assert.True(fullscreen.FindControl<Border>("ControllerHintsBar")!.IsEffectivelyVisible);
+                    Assert.Contains("Up/Down Browse", hints.Text);
+                    Assert.Contains("B / Esc", hints.Text);
+                    Assert.Contains("Left/Right Actions", hints.Text);
+
+                    var selected = Assert.Single(games.GetVisualDescendants().OfType<ListBoxItem>(),
+                        item => item.IsSelected);
+                    fullscreen.UpdateLayout();
+                    Assert.NotEmpty(selected.GetVisualDescendants().OfType<TextBlock>()
+                        .Where(text => text.Text == longTitle && text.IsEffectivelyVisible));
+                    var fallback = selected.GetVisualDescendants().OfType<TextBlock>()
+                        .FirstOrDefault(text => text.Name == "CompactFallbackTitle");
+                    Assert.NotNull(fallback);
+                    Assert.True(fallback.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Compact_virtualizes_ten_thousand_games_and_band_changes_do_no_reload_or_artwork_decode()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-compact-10000-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var malformed = Path.Combine(directory.FullName, "cover.png");
+            await File.WriteAllTextAsync(malformed, "this is not an image", token);
+            var seeded = Enumerable.Range(0, 10_000)
+                .Select(index => new Game(Guid.NewGuid(), $"local-{index}", $"Game {index:D5}")
+                {
+                    IsInstalled = true,
+                    CoverImage = index < 12 ? "cover.png" : null,
+                })
+                .ToArray();
+            await SeedFullscreenGamesAsync(path, token, seeded);
+
+            var lazyActivations = 0;
+            using var host = new PluginHost(PluginSurface.Fullscreen);
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.CompactId));
+            host.RegisterLazy(
+                new PluginDescriptor("smoke.compact-unused", Guid.Empty, "Unused compact plugin", new Version(1, 0),
+                    PluginLoadKind.ExternalAssembly, PluginSurface.Fullscreen,
+                    PluginCapabilityKind.Commands, new PluginEntryPoints(Fullscreen: "unused.dll")),
+                () =>
+                {
+                    lazyActivations++;
+                    throw new InvalidOperationException("A band change activated a plugin.");
+                });
+
+            var opener = new Opener();
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1920, Height = 1080 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(opener))
+                {
+                    WindowState = WindowState.Normal,
+                    Width = 1920,
+                    Height = 1080,
+                };
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    fullscreen.UpdateLayout();
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    Assert.Equal(10_000, games.ItemCount);
+                    Assert.Equal(FullscreenCompactBand.Standard, fullscreen.CompactBand);
+
+                    var realized = games.GetVisualDescendants().OfType<ListBoxItem>().Count();
+                    Assert.InRange(realized, 1, 64);
+
+                    var selected = Assert.IsType<LibraryRow>(games.SelectedItem);
+                    var source = games.ItemsSource;
+                    var applications = fullscreen.CompactLayoutApplications;
+                    var diagnostics = host.Diagnostics.Count;
+
+                    // A band change keeps the same page, selection, plugin state and network/launch work.
+                    fullscreen.Width = 2560;
+                    fullscreen.Height = 1080;
+                    fullscreen.UpdateLayout();
+                    PumpUntil(() => fullscreen.CompactBand == FullscreenCompactBand.UltraWide, token);
+                    Assert.Equal(applications + 1, fullscreen.CompactLayoutApplications);
+                    Assert.Same(source, games.ItemsSource);
+                    Assert.Equal(10_000, games.ItemCount);
+                    Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal(0, lazyActivations);
+                    Assert.Equal(diagnostics, host.Diagnostics.Count);
+                    Assert.Empty(opener.Requests);
+
+                    // A resize inside the same band does not re-apply the variant.
+                    fullscreen.Width = 2570;
+                    fullscreen.UpdateLayout();
+                    PumpUntil(() => Math.Abs(fullscreen.Bounds.Width - 2570) < 2, token);
+                    Assert.Equal(applications + 1, fullscreen.CompactLayoutApplications);
+
+                    // Crossing back to the handheld band re-applies once and keeps the selection.
+                    fullscreen.Width = 1280;
+                    fullscreen.Height = 800;
+                    fullscreen.UpdateLayout();
+                    PumpUntil(() => fullscreen.CompactBand == FullscreenCompactBand.Compact, token);
+                    Assert.Equal(applications + 2, fullscreen.CompactLayoutApplications);
+                    Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal(0, lazyActivations);
+                    Assert.Empty(opener.Requests);
+
+                    // Controller movement starts artwork work asynchronously; the handler itself stays cheap.
+                    var timings = new List<double>();
+                    for (var step = 0; step < 6; step++)
+                    {
+                        var watch = System.Diagnostics.Stopwatch.StartNew();
+                        fullscreen.HandleController(GamepadButton.Down);
+                        watch.Stop();
+                        timings.Add(watch.Elapsed.TotalMilliseconds);
+                    }
+
+                    var max = timings.Max();
+                    Console.WriteLine($"Compact navigation timings (ms): {string.Join(", ", timings.Select(ms => ms.ToString("F2")))}");
+                    Assert.True(max < 33,
+                        $"Compact navigation added a frame above 33 ms: max {max:F2} ms, samples {string.Join(", ", timings.Select(ms => ms.ToString("F2")))}.");
+
+                    // Malformed art never blocks the handler and falls back to readable text.
+                    var selectedTile = Assert.Single(games.GetVisualDescendants().OfType<ListBoxItem>(),
+                        item => item.IsSelected);
+                    var fallback = selectedTile.GetVisualDescendants().OfType<TextBlock>()
+                        .FirstOrDefault(text => text.Name == "CompactFallbackTitle");
+                    Assert.NotNull(fallback);
+                    PumpUntil(() => fallback.IsVisible, token);
+                    Assert.Equal(Assert.IsType<LibraryRow>(games.SelectedItem).Name, fallback.Text);
+
+                    // A layout switch is measured separately from navigation.
+                    var switchWatch = System.Diagnostics.Stopwatch.StartNew();
+                    Click(fullscreen.FindControl<Button>("ThemeButton")!);
+                    switchWatch.Stop();
+                    Console.WriteLine($"Compact layout switch (ms): {switchWatch.Elapsed.TotalMilliseconds:F2}");
+                    Assert.Equal("Theme: Grid", fullscreen.FindControl<Button>("ThemeButton")!.Content);
+                    Assert.True(switchWatch.Elapsed.TotalMilliseconds < 33,
+                        $"Compact layout switch added a frame above 33 ms: {switchWatch.Elapsed.TotalMilliseconds:F2} ms.");
+                    Click(fullscreen.FindControl<Button>("ThemeButton")!);
+                    Assert.Equal("Theme: PS5ish", fullscreen.FindControl<Button>("ThemeButton")!.Content);
+                    Click(fullscreen.FindControl<Button>("ThemeButton")!);
+                    Assert.Equal("Theme: Compact", fullscreen.FindControl<Button>("ThemeButton")!.Content);
+                    Assert.Equal(10_000, games.ItemCount);
+                    Assert.Equal(0, lazyActivations);
+                    Assert.Empty(opener.Requests);
                 }
                 finally
                 {
@@ -4405,6 +5118,10 @@ public sealed class FullscreenLibrarySmokeTests
 
     private static Button FilterChoice(FullscreenLibraryWindow fullscreen, string panel, string label) =>
         Assert.Single(fullscreen.FindControl<StackPanel>(panel)!.Children.OfType<Button>(), button => Equals(button.Content, label));
+
+    private static Button ThemeChoice(FullscreenLibraryWindow fullscreen, string id) =>
+        Assert.Single(fullscreen.FindControl<StackPanel>("SettingsThemeChoices")!.Children.OfType<Button>(),
+            button => Equals(button.Tag, id));
 
     private static async Task ChooseQuickFilterAsync(FullscreenLibraryWindow fullscreen, LibraryFilterMode mode)
     {

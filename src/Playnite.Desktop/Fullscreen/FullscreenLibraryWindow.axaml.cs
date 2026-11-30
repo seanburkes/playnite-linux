@@ -67,6 +67,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     private FullscreenPreferences preferences = FullscreenPreferences.Default;
     private Control? sheetReturnFocus;
     private bool exitApplicationRequested;
+    private (bool Compact, FullscreenCompactBand Band)? appliedCompactLayout;
+    private int compactLayoutApplications;
 
     public FullscreenLibraryWindow() : this(
         new LibraryViewModel(Path.Combine(XdgDirectories.Resolve(new LinuxEnvironment()).Data, "library.sqlite")),
@@ -92,6 +94,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         this.heroicPlay = heroicPlay ?? new HeroicPlayRequest(new SteamPlayRequest.DesktopOpener());
         AvaloniaXamlLoader.Load(this);
         games = this.FindControl<ListBox>("GameList")!;
+        BuildThemeChoices();
+        SizeChanged += (_, _) => UpdateCompactLayout();
         games.SelectionChanged += (_, _) =>
         {
             if (!launchPending && returnGame is Guid id && games.SelectedItem is LibraryRow row
@@ -164,6 +168,13 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     /// <summary>Gets whether the user asked to exit the whole application from the Main Menu.</summary>
     internal bool ExitApplicationRequested => exitApplicationRequested;
+
+    /// <summary>Gets the Compact presentation band currently applied to the window.</summary>
+    internal FullscreenCompactBand CompactBand =>
+        appliedCompactLayout?.Band ?? FullscreenCompactBand.Standard;
+
+    /// <summary>Gets how many times a band or preset change actually re-applied Compact layout.</summary>
+    internal int CompactLayoutApplications => compactLayoutApplications;
 
     internal Task OperationTask { get; private set; } = Task.CompletedTask;
 
@@ -336,14 +347,33 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (direction is { } button)
         {
             args.Handled = true;
-            MoveInGrid(button);
+            if (theme.IsCompact && button is GamepadButton.Left or GamepadButton.Right)
+            {
+                MoveFocus(BrowseFocusOrder(), games, button);
+            }
+            else
+            {
+                MoveInGrid(button);
+            }
         }
     }
 
     private bool MoveInGrid(GamepadButton button)
     {
         var index = games.SelectedIndex;
-        return index >= 0 && SelectInGrid(theme.Move(index, button));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        if (theme.IsCompact && button is GamepadButton.Up or GamepadButton.Down
+            && (button == GamepadButton.Up ? index == 0 : index == games.ItemCount - 1))
+        {
+            // Keep compact Up/Down inside the vertical list at its edges.
+            return true;
+        }
+
+        return SelectInGrid(theme.Move(index, games.ItemCount, button));
     }
 
     private bool JumpInGrid(GamepadButton button) =>
@@ -837,15 +867,18 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<TextBlock>("ClockText").IsVisible = theme.HasShowcaseChrome && preferences.ShowClock;
         Control<Border>("ControllerHintsBar").IsVisible = theme.HasShowcaseChrome && preferences.ShowControllerHints;
         Control<Button>("ThemeButton").Content = $"Theme: {theme.Label}";
-        games.Classes.Set("carousel", theme.GridColumns is null);
-        AutomationProperties.SetName(games, theme.GridColumns is null ? "Fullscreen game carousel" : "Fullscreen game grid");
+        games.Classes.Set("carousel", theme.IsCarousel);
+        games.Classes.Set("compact-list", theme.IsCompact);
+        AutomationProperties.SetName(games, theme.Layout switch
+        {
+            FullscreenThemeLayout.Carousel => "Fullscreen game carousel",
+            FullscreenThemeLayout.Compact => "Fullscreen compact game list",
+            _ => "Fullscreen game grid",
+        });
         games.ItemsPanel = (ITemplate<Panel?>)Resources[theme.PanelKey]!;
         games.ItemTemplate = (IDataTemplate)Resources[theme.TileKey]!;
         games.SelectedItem = game;
-        if (games.SelectedIndex >= 0)
-        {
-            games.ScrollIntoView(games.SelectedIndex);
-        }
+        ScrollSelectionIntoView();
 
         var activeDetailsRow = DetailsScroller.IsVisible
             ? model.Selected is { } selectedModel && game is LibraryRow selectedRow && selectedModel.Id == selectedRow.Id
@@ -869,9 +902,85 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetDetailsVisible(DetailsScroller.IsVisible, activeDetailsRow);
         UpdateShowcase();
         UpdateControllerHints();
+        UpdateCompactLayout(force: true);
     }
 
     private LibraryArtworkLoader ArtworkLoader => artworkLoader ??= new LibraryArtworkLoader(model.DatabasePath);
+
+    private void BuildThemeChoices()
+    {
+        var choices = Control<StackPanel>("SettingsThemeChoices");
+        choices.Children.Clear();
+        foreach (var option in FullscreenTheme.BuiltIns)
+        {
+            var button = new Button { Content = option.Label, Tag = option.Id, Classes = { "secondary-cta" } };
+            AutomationProperties.SetName(button, $"Theme: {option.Label}");
+            button.Click += (_, _) => ChooseSettingsTheme(option);
+            choices.Children.Add(button);
+        }
+    }
+
+    private Button? ThemeChoice(string id) =>
+        Control<StackPanel>("SettingsThemeChoices").Children.OfType<Button>()
+            .FirstOrDefault(button => string.Equals(button.Tag as string, id, StringComparison.Ordinal));
+
+    private void UpdateCompactLayout(bool force = false)
+    {
+        var compact = theme.IsCompact;
+        var band = FullscreenCompactLayout.Resolve(Bounds.Width, Bounds.Height, RenderScaling, FontSize);
+        var signature = (Compact: compact, Band: band);
+        if (!force && appliedCompactLayout == signature)
+        {
+            return;
+        }
+
+        appliedCompactLayout = signature;
+        compactLayoutApplications++;
+        Classes.Set("compact-layout", compact);
+        Classes.Set("compact-band-compact", compact && band == FullscreenCompactBand.Compact);
+        Classes.Set("compact-band-ultrawide", compact && band == FullscreenCompactBand.UltraWide);
+        games.MaxWidth = compact
+            ? band switch
+            {
+                FullscreenCompactBand.Compact => 560,
+                FullscreenCompactBand.UltraWide => 980,
+                _ => 720,
+            }
+            : double.PositiveInfinity;
+        if (compact && games.SelectedIndex >= 0)
+        {
+            ScrollSelectionIntoView();
+        }
+    }
+
+    private void ScrollSelectionIntoView()
+    {
+        var index = games.SelectedIndex;
+        if (index < 0)
+        {
+            return;
+        }
+
+        // The panel template may not have realized containers yet, so retry after the next
+        // dispatcher turn when the item is still the selection.
+        games.ScrollIntoView(index);
+        Dispatcher.Post(() =>
+        {
+            if (!lifetime.IsCancellationRequested && games.SelectedIndex == index)
+            {
+                games.ScrollIntoView(index);
+            }
+        });
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == FontSizeProperty && games is not null)
+        {
+            UpdateCompactLayout();
+        }
+    }
 
     private void UpdateShowcase()
     {
@@ -1307,12 +1416,6 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Button>("MainMenuSettingsButton").Focus(NavigationMethod.Directional);
     }
 
-    private void OnSettingsThemeGrid(object? sender, RoutedEventArgs args) =>
-        ChooseSettingsTheme(FullscreenTheme.Grid);
-
-    private void OnSettingsThemePs5ish(object? sender, RoutedEventArgs args) =>
-        ChooseSettingsTheme(FullscreenTheme.Resolve(FullscreenTheme.Ps5ishId));
-
     private void ChooseSettingsTheme(FullscreenTheme next)
     {
         if (busy || !SettingsPanel.IsVisible)
@@ -1330,9 +1433,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         ActiveThemeButton().Focus(NavigationMethod.Directional);
     }
 
-    private Button ActiveThemeButton() => theme.Id == FullscreenTheme.Ps5ishId
-        ? Control<Button>("SettingsThemePs5ishButton")
-        : Control<Button>("SettingsThemeGridButton");
+    private Button ActiveThemeButton() =>
+        ThemeChoice(theme.Id) ?? Control<StackPanel>("SettingsThemeChoices").Children.OfType<Button>().First();
 
     private void OnToggleShowClock(object? sender, RoutedEventArgs args) =>
         ApplyPreferences(preferences with { ShowClock = !preferences.ShowClock });
@@ -1467,12 +1569,12 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void UpdateSettingsUi()
     {
-        var themeGrid = Control<Button>("SettingsThemeGridButton");
-        var themePs5ish = Control<Button>("SettingsThemePs5ishButton");
-        SetFilterChoiceActive(themeGrid, theme.Id != FullscreenTheme.Ps5ishId);
-        SetFilterChoiceActive(themePs5ish, theme.Id == FullscreenTheme.Ps5ishId);
-        AutomationProperties.SetName(themeGrid, "Theme: Grid");
-        AutomationProperties.SetName(themePs5ish, "Theme: PS5ish");
+        foreach (var button in Control<StackPanel>("SettingsThemeChoices").Children.OfType<Button>())
+        {
+            var id = button.Tag as string;
+            SetFilterChoiceActive(button, string.Equals(id, theme.Id, StringComparison.Ordinal));
+            AutomationProperties.SetName(button, $"Theme: {button.Content}");
+        }
 
         SetToggleState("ShowClockToggle", "Show clock", preferences.ShowClock);
         SetToggleState("ShowHintsToggle", "Show controller hints", preferences.ShowControllerHints);
@@ -2236,7 +2338,9 @@ public sealed partial class FullscreenLibraryWindow : Window
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
                         ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
-                        : "D-pad Navigate · A Select · B Back · LB/RB Jump"
+                        : theme.IsCompact
+                            ? "Up/Down Browse · Left/Right Actions · A Select · B Back · LB/RB Jump"
+                            : "D-pad Navigate · A Select · B Back · LB/RB Jump"
                 : "Connect a controller.";
         };
         controllerTimer.Start();
@@ -2292,7 +2396,9 @@ public sealed partial class FullscreenLibraryWindow : Window
                             ? "D-Pad: Type · A / Enter: Apply · B / Esc: Cancel"
                             : DetailsScroller.IsVisible
                                 ? "Left / Right: Choose action · Up / Down: Scroll · A / Enter: Select · B / Esc: Back"
-                                : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · M: Game menu · B / Esc: Exit";
+                                : theme.IsCompact
+                                    ? "Up/Down Browse · Left/Right Actions · A / Enter: Play · B / Esc: Back · LB/RB: Jump"
+                                    : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · M: Game menu · B / Esc: Exit";
     }
 
     private void StopController()
@@ -2419,44 +2525,74 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
         else if (!inGrid || !MoveInGrid(button))
         {
-            var detailsCta = Control<Button>("ShowcaseDetailsButton");
-            var gameMenuCta = Control<Button>("GameMenuButton");
-            Control[] order = theme.HasShowcaseChrome
-                ? [
-                    Control<Button>("NotificationsButton"),
-                    Control<Button>("MainMenuButton"),
-                    Control<Button>("InstalledPresetButton"),
-                    Control<Button>("AllPresetButton"),
-                    Control<Button>("FavoritesPresetButton"),
-                    Control<Button>("ThemeButton"),
-                    Control<Button>("LibraryActionsButton"),
-                    Control<Button>("SearchButton"),
-                    Control<Button>("FilterButton"),
-                    Control<Button>("DetailsButton"),
-                    Control<Button>("ExitButton"),
-                    games,
-                    Control<Button>("PlayButton"),
-                    .. (detailsCta.IsVisible ? [detailsCta] : Array.Empty<Control>()),
-                    .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
-                ]
-                : [
-                    Control<Button>("NotificationsButton"),
-                    Control<Button>("MainMenuButton"),
-                    Control<Button>("ThemeButton"),
-                    Control<Button>("LibraryActionsButton"),
-                    Control<Button>("SearchButton"),
-                    Control<Button>("FilterButton"),
-                    Control<Button>("DetailsButton"),
-                    Control<Button>("ExitButton"),
-                    games,
-                    Control<Button>("PlayButton"),
-                    .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
-                ];
-            if (!inGrid || button is GamepadButton.Up or GamepadButton.Down)
+            if (theme.IsCompact && button is GamepadButton.Left or GamepadButton.Right)
             {
-                MoveFocus(order, inGrid ? games : focused, button);
+                MoveFocus(BrowseFocusOrder(), inGrid ? games : focused, button);
+            }
+            else if (!inGrid || button is GamepadButton.Up or GamepadButton.Down)
+            {
+                MoveFocus(BrowseFocusOrder(), inGrid ? games : focused, button);
             }
         }
+    }
+
+    private Control[] BrowseFocusOrder()
+    {
+        var detailsCta = Control<Button>("ShowcaseDetailsButton");
+        var gameMenuCta = Control<Button>("GameMenuButton");
+        if (theme.IsCompact)
+        {
+            return
+            [
+                Control<Button>("NotificationsButton"),
+                Control<Button>("MainMenuButton"),
+                Control<Button>("InstalledPresetButton"),
+                Control<Button>("AllPresetButton"),
+                Control<Button>("FavoritesPresetButton"),
+                Control<Button>("ThemeButton"),
+                Control<Button>("LibraryActionsButton"),
+                Control<Button>("SearchButton"),
+                Control<Button>("FilterButton"),
+                Control<Button>("ExitButton"),
+                Control<Button>("DetailsButton"),
+                games,
+                Control<Button>("PlayButton"),
+                .. (detailsCta.IsVisible ? [detailsCta] : Array.Empty<Control>()),
+                .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
+            ];
+        }
+
+        return theme.HasShowcaseChrome
+            ? [
+                Control<Button>("NotificationsButton"),
+                Control<Button>("MainMenuButton"),
+                Control<Button>("InstalledPresetButton"),
+                Control<Button>("AllPresetButton"),
+                Control<Button>("FavoritesPresetButton"),
+                Control<Button>("ThemeButton"),
+                Control<Button>("LibraryActionsButton"),
+                Control<Button>("SearchButton"),
+                Control<Button>("FilterButton"),
+                Control<Button>("DetailsButton"),
+                Control<Button>("ExitButton"),
+                games,
+                Control<Button>("PlayButton"),
+                .. (detailsCta.IsVisible ? [detailsCta] : Array.Empty<Control>()),
+                .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
+            ]
+            : [
+                Control<Button>("NotificationsButton"),
+                Control<Button>("MainMenuButton"),
+                Control<Button>("ThemeButton"),
+                Control<Button>("LibraryActionsButton"),
+                Control<Button>("SearchButton"),
+                Control<Button>("FilterButton"),
+                Control<Button>("DetailsButton"),
+                Control<Button>("ExitButton"),
+                games,
+                Control<Button>("PlayButton"),
+                .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
+            ];
     }
 
     private void NavigateOverlayMenu(GamepadButton button, IInputElement? focused, StackPanel items, Button closeButton) =>
