@@ -35,9 +35,13 @@ internal static class FullscreenCompactLayout
     internal const double MinimumUltraWideAspect = 2.1;
     internal const double DefaultFontSize = 13;
     internal const double LargeTextFontSize = 18;
+    internal const double HysteresisWidth = 40;
+    internal const double HysteresisHeight = 40;
+    internal const double HysteresisAspect = 0.05;
 
     internal static FullscreenCompactBand Resolve(
-        double width, double height, double renderScaling, double fontSize)
+        double width, double height, double renderScaling, double fontSize,
+        FullscreenCompactBand? previousBand = null)
     {
         if (!IsUsable(width) || !IsUsable(height))
         {
@@ -50,8 +54,25 @@ internal static class FullscreenCompactLayout
         var scale = IsUsable(renderScaling) && renderScaling < 1 ? Math.Max(renderScaling, 0.25) : 1;
         var effectiveWidth = width * scale / textScale;
         var effectiveHeight = height * scale / textScale;
+        var aspect = width / height;
 
-        if (width >= MinimumUltraWideWidth && width / height >= MinimumUltraWideAspect)
+        // Stay in the previous band until the window passes its boundary by a margin. This keeps a
+        // drag that hovers on a threshold from alternating covers, widths and scroll requests.
+        if (previousBand == FullscreenCompactBand.UltraWide
+            && width >= MinimumUltraWideWidth - HysteresisWidth
+            && aspect >= MinimumUltraWideAspect - HysteresisAspect)
+        {
+            return FullscreenCompactBand.UltraWide;
+        }
+
+        if (previousBand == FullscreenCompactBand.Compact
+            && (effectiveWidth < MinimumStandardWidth + HysteresisWidth
+                || effectiveHeight < MinimumStandardHeight + HysteresisHeight))
+        {
+            return FullscreenCompactBand.Compact;
+        }
+
+        if (width >= MinimumUltraWideWidth && aspect >= MinimumUltraWideAspect)
         {
             return FullscreenCompactBand.UltraWide;
         }

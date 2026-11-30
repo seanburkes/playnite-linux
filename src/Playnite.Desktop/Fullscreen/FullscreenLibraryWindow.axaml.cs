@@ -96,6 +96,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         games = this.FindControl<ListBox>("GameList")!;
         BuildThemeChoices();
         SizeChanged += (_, _) => UpdateCompactLayout();
+        ScalingChanged += (_, _) => UpdateCompactLayout();
         games.SelectionChanged += (_, _) =>
         {
             if (!launchPending && returnGame is Guid id && games.SelectedItem is LibraryRow row
@@ -171,7 +172,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     /// <summary>Gets the Compact presentation band currently applied to the window.</summary>
     internal FullscreenCompactBand CompactBand =>
-        appliedCompactLayout?.Band ?? FullscreenCompactBand.Standard;
+        appliedCompactLayout is { Compact: true, Band: var band } ? band : FullscreenCompactBand.Standard;
 
     /// <summary>Gets how many times a band or preset change actually re-applied Compact layout.</summary>
     internal int CompactLayoutApplications => compactLayoutApplications;
@@ -927,7 +928,10 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void UpdateCompactLayout(bool force = false)
     {
         var compact = theme.IsCompact;
-        var band = FullscreenCompactLayout.Resolve(Bounds.Width, Bounds.Height, RenderScaling, FontSize);
+        var previousBand = appliedCompactLayout is { Compact: true, Band: var applied }
+            ? applied
+            : (FullscreenCompactBand?)null;
+        var band = FullscreenCompactLayout.Resolve(Bounds.Width, Bounds.Height, RenderScaling, FontSize, previousBand);
         var signature = (Compact: compact, Band: band);
         if (!force && appliedCompactLayout == signature)
         {
@@ -2540,29 +2544,9 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         var detailsCta = Control<Button>("ShowcaseDetailsButton");
         var gameMenuCta = Control<Button>("GameMenuButton");
-        if (theme.IsCompact)
-        {
-            return
-            [
-                Control<Button>("NotificationsButton"),
-                Control<Button>("MainMenuButton"),
-                Control<Button>("InstalledPresetButton"),
-                Control<Button>("AllPresetButton"),
-                Control<Button>("FavoritesPresetButton"),
-                Control<Button>("ThemeButton"),
-                Control<Button>("LibraryActionsButton"),
-                Control<Button>("SearchButton"),
-                Control<Button>("FilterButton"),
-                Control<Button>("ExitButton"),
-                Control<Button>("DetailsButton"),
-                games,
-                Control<Button>("PlayButton"),
-                .. (detailsCta.IsVisible ? [detailsCta] : Array.Empty<Control>()),
-                .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
-            ];
-        }
-
-        return theme.HasShowcaseChrome
+        var detailsButton = Control<Button>("DetailsButton");
+        var exitButton = Control<Button>("ExitButton");
+        Control[] order = theme.HasShowcaseChrome
             ? [
                 Control<Button>("NotificationsButton"),
                 Control<Button>("MainMenuButton"),
@@ -2573,8 +2557,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                 Control<Button>("LibraryActionsButton"),
                 Control<Button>("SearchButton"),
                 Control<Button>("FilterButton"),
-                Control<Button>("DetailsButton"),
-                Control<Button>("ExitButton"),
+                detailsButton,
+                exitButton,
                 games,
                 Control<Button>("PlayButton"),
                 .. (detailsCta.IsVisible ? [detailsCta] : Array.Empty<Control>()),
@@ -2587,12 +2571,26 @@ public sealed partial class FullscreenLibraryWindow : Window
                 Control<Button>("LibraryActionsButton"),
                 Control<Button>("SearchButton"),
                 Control<Button>("FilterButton"),
-                Control<Button>("DetailsButton"),
-                Control<Button>("ExitButton"),
+                detailsButton,
+                exitButton,
                 games,
                 Control<Button>("PlayButton"),
                 .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
             ];
+
+        if (theme.IsCompact)
+        {
+            // Compact puts Details immediately before the list so Left from a row reaches the
+            // selected game's details action and Right reaches Play.
+            var detailsIndex = Array.IndexOf(order, detailsButton);
+            var exitIndex = Array.IndexOf(order, exitButton);
+            if (detailsIndex >= 0 && exitIndex > detailsIndex)
+            {
+                (order[detailsIndex], order[exitIndex]) = (order[exitIndex], order[detailsIndex]);
+            }
+        }
+
+        return order;
     }
 
     private void NavigateOverlayMenu(GamepadButton button, IInputElement? focused, StackPanel items, Button closeButton) =>

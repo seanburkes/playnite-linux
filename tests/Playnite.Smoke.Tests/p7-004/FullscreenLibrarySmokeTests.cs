@@ -3739,6 +3739,22 @@ public sealed class FullscreenLibrarySmokeTests
     }
 
     [Fact]
+    public void Compact_layout_hysteresis_holds_a_band_across_its_boundary()
+    {
+        // 1520x800 is inside the dead zone: a cold resolve is Standard, but a Compact window holds.
+        Assert.Equal(FullscreenCompactBand.Standard,
+            FullscreenCompactLayout.Resolve(1520, 800, 1, 13));
+        Assert.Equal(FullscreenCompactBand.Compact,
+            FullscreenCompactLayout.Resolve(1520, 800, 1, 13, FullscreenCompactBand.Compact));
+
+        // 2220x1080 is below the ultrawide entry aspect but inside the ultrawide hold zone.
+        Assert.Equal(FullscreenCompactBand.UltraWide,
+            FullscreenCompactLayout.Resolve(2220, 1080, 1, 13, FullscreenCompactBand.UltraWide));
+        Assert.Equal(FullscreenCompactBand.Standard,
+            FullscreenCompactLayout.Resolve(2220, 1080, 1, 13));
+    }
+
+    [Fact]
     public async Task Compact_theme_cycles_persists_and_unknown_ids_fall_back_to_Grid()
     {
         var token = TestContext.Current.CancellationToken;
@@ -3771,6 +3787,7 @@ public sealed class FullscreenLibrarySmokeTests
                         var theme = fullscreen.FindControl<Button>("ThemeButton")!;
                         var selected = Assert.IsType<LibraryRow>(games.SelectedItem);
                         Assert.Equal("Theme: Grid", theme.Content);
+                        Assert.Equal(FullscreenCompactBand.Standard, fullscreen.CompactBand);
 
                         Click(theme);
                         Assert.Equal("Theme: PS5ish", theme.Content);
@@ -3779,6 +3796,7 @@ public sealed class FullscreenLibrarySmokeTests
                         Assert.Equal(FullscreenTheme.CompactId, host.GetActiveFullscreenThemeId());
                         Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
                         Assert.Contains("compact-list", games.Classes);
+                        Assert.Equal(FullscreenCompactBand.Compact, fullscreen.CompactBand);
                         fullscreen.UpdateLayout();
                         Assert.Contains(games.GetVisualDescendants().OfType<VirtualizingStackPanel>(),
                             panel => panel.Orientation == Avalonia.Layout.Orientation.Vertical);
@@ -4225,6 +4243,18 @@ public sealed class FullscreenLibrarySmokeTests
                         .FirstOrDefault(text => text.Name == "CompactFallbackTitle");
                     Assert.NotNull(fallback);
                     Assert.True(fallback.IsVisible);
+
+                    Click(fullscreen.FindControl<Button>("DetailsButton")!);
+                    await fullscreen.OperationTask;
+                    fullscreen.UpdateLayout();
+                    var detailTitle = Assert.Single(
+                        fullscreen.FindControl<ScrollViewer>("DetailsPanel")!.GetVisualDescendants().OfType<TextBlock>(),
+                        text => text.Name == "CompactDetailsTitle");
+                    Assert.True(detailTitle.IsEffectivelyVisible);
+                    Assert.Equal(longTitle, detailTitle.Text);
+                    Assert.True(detailTitle.Bounds.Height > 0);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<ScrollViewer>("DetailsPanel")!.IsVisible);
                 }
                 finally
                 {
@@ -4294,6 +4324,14 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal(10_000, games.ItemCount);
                     Assert.Equal(FullscreenCompactBand.Standard, fullscreen.CompactBand);
 
+                    games.SelectedIndex = 5000;
+                    fullscreen.UpdateLayout();
+                    PumpUntil(() =>
+                    {
+                        fullscreen.UpdateLayout();
+                        return games.ContainerFromIndex(5000) is not null;
+                    }, token);
+
                     var realized = games.GetVisualDescendants().OfType<ListBoxItem>().Count();
                     Assert.InRange(realized, 1, 64);
 
@@ -4311,6 +4349,11 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Same(source, games.ItemsSource);
                     Assert.Equal(10_000, games.ItemCount);
                     Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    PumpUntil(() =>
+                    {
+                        fullscreen.UpdateLayout();
+                        return games.ContainerFromIndex(games.SelectedIndex) is not null;
+                    }, token);
                     Assert.Equal(0, lazyActivations);
                     Assert.Equal(diagnostics, host.Diagnostics.Count);
                     Assert.Empty(opener.Requests);
@@ -4328,6 +4371,11 @@ public sealed class FullscreenLibrarySmokeTests
                     PumpUntil(() => fullscreen.CompactBand == FullscreenCompactBand.Compact, token);
                     Assert.Equal(applications + 2, fullscreen.CompactLayoutApplications);
                     Assert.Equal(selected.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    PumpUntil(() =>
+                    {
+                        fullscreen.UpdateLayout();
+                        return games.ContainerFromIndex(games.SelectedIndex) is not null;
+                    }, token);
                     Assert.Equal(0, lazyActivations);
                     Assert.Empty(opener.Requests);
 
