@@ -157,8 +157,9 @@ src/Playnite.Desktop/Fullscreen/FullscreenArtwork.cs	p7-004	f24c096a97899b695045
 src/Playnite.Desktop/Fullscreen/FullscreenCompactLayout.cs	p7-004	758641008f9ff90382c4028dcbc6b0ff1567693d	pull/291
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.HeroStats.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Media.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
-src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Notifications.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
-src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Overlays.cs	p7-004	8b87b78eb3049fca4eb6ec70e4652ae333251b86	pull/288
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Notifications.cs	p7-004	8d4382af889c946cffcd18e300d214a0dee8c21a	pull/293
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Overlays.cs	p7-004	8d4382af889c946cffcd18e300d214a0dee8c21a	pull/293
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.QuickAccess.cs	p7-004	8d4382af889c946cffcd18e300d214a0dee8c21a	pull/293
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 src/Playnite.Desktop/Fullscreen/FullscreenMediaLocator.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
