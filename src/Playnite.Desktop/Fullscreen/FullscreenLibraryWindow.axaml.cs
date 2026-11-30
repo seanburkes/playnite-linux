@@ -58,6 +58,9 @@ public sealed partial class FullscreenLibraryWindow : Window
     private bool handedOffFocus;
     private bool waitForFocusReturn;
     private bool busy;
+    private FullscreenPreferences preferences = FullscreenPreferences.Default;
+    private Control? sheetReturnFocus;
+    private bool exitApplicationRequested;
 
     public FullscreenLibraryWindow() : this(
         new LibraryViewModel(Path.Combine(XdgDirectories.Resolve(new LinuxEnvironment()).Data, "library.sqlite")),
@@ -107,11 +110,18 @@ public sealed partial class FullscreenLibraryWindow : Window
         games.AddHandler(KeyDownEvent, OnGridKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
         Opened += OnOpened;
+        preferences = model.Plugins.GetFullscreenPreferences();
         UpdateClock();
         UpdateFilterUi();
         UpdateControllerHints();
         ApplyTheme(FullscreenTheme.Resolve(model.Plugins.GetActiveFullscreenThemeId()));
     }
+
+    /// <summary>Gets or sets the injectable random index source used by Select random game.</summary>
+    internal Func<int, int>? RandomIndexProvider { get; set; }
+
+    /// <summary>Gets whether the user asked to exit the whole application from the Main Menu.</summary>
+    internal bool ExitApplicationRequested => exitApplicationRequested;
 
     internal Task OperationTask { get; private set; } = Task.CompletedTask;
 
@@ -168,10 +178,34 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        if (args.Key == Key.F1)
+        {
+            args.Handled = true;
+            ToggleMainMenu();
+            return;
+        }
+
         if (args.Key == Key.Escape)
         {
             args.Handled = true;
             Back();
+        }
+        else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible)
+        {
+            var button = args.Key switch
+            {
+                Key.Enter => GamepadButton.Accept,
+                Key.Up => GamepadButton.Up,
+                Key.Down => GamepadButton.Down,
+                Key.Left => GamepadButton.Left,
+                Key.Right => GamepadButton.Right,
+                _ => (GamepadButton?)null,
+            };
+            if (button is { } input)
+            {
+                args.Handled = true;
+                HandleController(input);
+            }
         }
         else if (FilterPanel.IsVisible)
         {
@@ -528,6 +562,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         if ((requireActive && !IsActive)
             || FilterPanel.IsVisible
+            || MainMenuPanel.IsVisible
+            || SettingsPanel.IsVisible
             || LibraryActionsPanel.IsVisible
             || GameMenuPanel.IsVisible
             || ActionSelectionPanel.IsVisible
@@ -621,6 +657,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Button>("ThemeButton").IsEnabled = !busy;
         Control<Button>("FilterButton").IsEnabled = !busy;
         Control<Button>("LibraryActionsButton").IsEnabled = !busy;
+        Control<Button>("MainMenuButton").IsEnabled = !busy;
+        Control<Button>("SelectRandomGameButton").IsEnabled = !busy && games.ItemCount > 0;
         Control<Button>("DetailsButton").IsEnabled = games.SelectedIndex >= 0 && (!busy || DetailsScroller.IsVisible);
     }
 
@@ -647,8 +685,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     }
 
-    private void ApplyTheme(FullscreenTheme selected)
+    private void ApplyTheme(FullscreenTheme selected, bool preserveSheets = false)
     {
+        var mainMenuOpen = preserveSheets && MainMenuPanel.IsVisible;
+        var settingsOpen = preserveSheets && SettingsPanel.IsVisible;
         theme = selected;
         var game = games.SelectedItem;
         if (showcasePalette is not null)
@@ -679,8 +719,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         Classes.Set("showcase-theme", theme.HasShowcaseChrome);
         Control<Grid>("ShowcaseBackdrop").IsVisible = hasShowcase;
         Control<StackPanel>("FilterPresetStrip").IsVisible = theme.HasShowcaseChrome;
-        Control<TextBlock>("ClockText").IsVisible = theme.HasShowcaseChrome;
-        Control<Border>("ControllerHintsBar").IsVisible = theme.HasShowcaseChrome;
+        Control<TextBlock>("ClockText").IsVisible = theme.HasShowcaseChrome && preferences.ShowClock;
+        Control<Border>("ControllerHintsBar").IsVisible = theme.HasShowcaseChrome && preferences.ShowControllerHints;
         Control<Button>("ThemeButton").Content = $"Theme: {theme.Label}";
         games.Classes.Set("carousel", theme.GridColumns is null);
         AutomationProperties.SetName(games, theme.GridColumns is null ? "Fullscreen game carousel" : "Fullscreen game grid");
@@ -697,6 +737,18 @@ public sealed partial class FullscreenLibraryWindow : Window
                 ? selectedModel
                 : game as LibraryRow
             : null;
+        if (mainMenuOpen)
+        {
+            MainMenuPanel.IsVisible = true;
+        }
+
+        if (settingsOpen)
+        {
+            SettingsPanel.IsVisible = true;
+        }
+
+        UpdateSheetState();
+        UpdateSettingsUi();
         UpdateFilterUi();
         SetDetailsVisible(DetailsScroller.IsVisible, activeDetailsRow);
         UpdateShowcase();
@@ -710,7 +762,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         var row = theme.HasShowcaseChrome ? games.SelectedItem as LibraryRow : null;
         var visible = row is not null;
         Control<StackPanel>("ShowcaseSummary").IsVisible = visible;
-        Control<Border>("ShowcaseQuickStats").IsVisible = visible;
+        Control<Border>("ShowcaseQuickStats").IsVisible = visible && preferences.ShowQuickStats;
         Control<Button>("ShowcaseDetailsButton").IsVisible = visible;
         Control<TextBlock>("ShowcaseTitle").Text = row?.Name;
         Control<TextBlock>("ShowcaseSubtitle").Text = row is null ? null : $"{row.SourceDisplay} · {row.StatusLabel}";
@@ -958,6 +1010,320 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private Border FilterPanel => Control<Border>("FilterOverlay");
 
+    private Border MainMenuPanel => Control<Border>("MainMenuOverlay");
+
+    private StackPanel MainMenuActionButtons => Control<StackPanel>("MainMenuActions");
+
+    private Border SettingsPanel => Control<Border>("SettingsOverlay");
+
+    private void OnOpenMainMenu(object? sender, RoutedEventArgs args) => OpenMainMenu();
+
+    private void ToggleMainMenu()
+    {
+        if (SettingsPanel.IsVisible || MainMenuPanel.IsVisible)
+        {
+            Back();
+        }
+        else
+        {
+            OpenMainMenu();
+        }
+    }
+
+    private bool IsBrowseMode =>
+        !busy && !SearchControls.IsVisible && !LibraryActionsPanel.IsVisible
+        && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
+        && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
+        && !DetailsScroller.IsVisible;
+
+    private void OpenMainMenu()
+    {
+        if (!IsBrowseMode)
+        {
+            return;
+        }
+
+        sheetReturnFocus = FocusManager?.GetFocusedElement() as Control;
+        DismissMenus();
+        SetDetailsVisible(false);
+        UpdateMainMenuUi();
+        MainMenuPanel.IsVisible = true;
+        UpdateSheetState();
+        UpdateControllerHints();
+        if (IsVisible)
+        {
+            UpdateLayout();
+        }
+
+        (MainMenuActionButtons.Children.OfType<Button>().FirstOrDefault(button => button.IsEnabled)
+            ?? Control<Button>("SelectRandomGameButton")).Focus(NavigationMethod.Directional);
+    }
+
+    private void UpdateMainMenuUi()
+    {
+        Control<Button>("SelectRandomGameButton").IsEnabled = !busy && games.ItemCount > 0;
+    }
+
+    private void CloseMainMenu(bool restoreFocus = true)
+    {
+        MainMenuPanel.IsVisible = false;
+        SettingsPanel.IsVisible = false;
+        UpdateSheetState();
+        UpdateControllerHints();
+        if (restoreFocus)
+        {
+            RestoreSheetFocus();
+        }
+    }
+
+    private void RestoreSheetFocus()
+    {
+        var target = sheetReturnFocus;
+        sheetReturnFocus = null;
+        if (lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (target is { IsEffectivelyVisible: true, IsEnabled: true })
+        {
+            target.Focus();
+        }
+        else
+        {
+            games.Focus();
+        }
+    }
+
+    private void OnSelectRandomGame(object? sender, RoutedEventArgs args)
+    {
+        var count = model.Rows.Count;
+        if (count == 0)
+        {
+            SetStatus("There are no games to choose from.");
+            return;
+        }
+
+        var index = Math.Clamp(RandomIndexProvider?.Invoke(count) ?? Random.Shared.Next(count), 0, count - 1);
+        var row = model.Rows[index];
+        CloseMainMenu(restoreFocus: false);
+        SelectInGrid(index);
+        UpdateShowcase();
+        SetStatus($"Selected {row.Name}.");
+    }
+
+    private void OnMainMenuLibraryActions(object? sender, RoutedEventArgs args)
+    {
+        CloseMainMenu(restoreFocus: false);
+        OnLibraryActions(null, new RoutedEventArgs());
+    }
+
+    private void OnOpenSettings(object? sender, RoutedEventArgs args)
+    {
+        if (busy || !MainMenuPanel.IsVisible)
+        {
+            return;
+        }
+
+        MainMenuPanel.IsVisible = false;
+        SettingsPanel.IsVisible = true;
+        UpdateSheetState();
+        UpdateSettingsUi();
+        UpdateControllerHints();
+        if (IsVisible)
+        {
+            UpdateLayout();
+        }
+
+        ActiveThemeButton().Focus(NavigationMethod.Directional);
+    }
+
+    private void OnCloseSettings(object? sender, RoutedEventArgs args) => CloseSettings();
+
+    private void CloseSettings()
+    {
+        if (!SettingsPanel.IsVisible)
+        {
+            return;
+        }
+
+        SettingsPanel.IsVisible = false;
+        MainMenuPanel.IsVisible = true;
+        UpdateSheetState();
+        UpdateMainMenuUi();
+        UpdateControllerHints();
+        if (IsVisible)
+        {
+            UpdateLayout();
+        }
+
+        Control<Button>("MainMenuSettingsButton").Focus(NavigationMethod.Directional);
+    }
+
+    private void OnSettingsThemeGrid(object? sender, RoutedEventArgs args) =>
+        ChooseSettingsTheme(FullscreenTheme.Grid);
+
+    private void OnSettingsThemePs5ish(object? sender, RoutedEventArgs args) =>
+        ChooseSettingsTheme(FullscreenTheme.Resolve(FullscreenTheme.Ps5ishId));
+
+    private void ChooseSettingsTheme(FullscreenTheme next)
+    {
+        if (busy || !SettingsPanel.IsVisible)
+        {
+            return;
+        }
+
+        if (!model.Plugins.SetActiveFullscreenThemeId(next.Id))
+        {
+            SetStatus("Could not save the fullscreen theme.");
+            return;
+        }
+
+        ApplyTheme(next, preserveSheets: true);
+        ActiveThemeButton().Focus(NavigationMethod.Directional);
+    }
+
+    private Button ActiveThemeButton() => theme.Id == FullscreenTheme.Ps5ishId
+        ? Control<Button>("SettingsThemePs5ishButton")
+        : Control<Button>("SettingsThemeGridButton");
+
+    private void OnToggleShowClock(object? sender, RoutedEventArgs args) =>
+        ApplyPreferences(preferences with { ShowClock = !preferences.ShowClock });
+
+    private void OnClockFormatSystem(object? sender, RoutedEventArgs args) =>
+        ApplyPreferences(preferences with { ClockFormat = FullscreenClockFormat.System });
+
+    private void OnClockFormatTwelveHour(object? sender, RoutedEventArgs args) =>
+        ApplyPreferences(preferences with { ClockFormat = FullscreenClockFormat.TwelveHour });
+
+    private void OnClockFormatTwentyFourHour(object? sender, RoutedEventArgs args) =>
+        ApplyPreferences(preferences with { ClockFormat = FullscreenClockFormat.TwentyFourHour });
+
+    private void OnToggleShowHints(object? sender, RoutedEventArgs args) =>
+        ApplyPreferences(preferences with { ShowControllerHints = !preferences.ShowControllerHints });
+
+    private void OnToggleShowQuickStats(object? sender, RoutedEventArgs args) =>
+        ApplyPreferences(preferences with { ShowQuickStats = !preferences.ShowQuickStats });
+
+    private void ApplyPreferences(FullscreenPreferences next, bool persist = true)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        var saved = !persist || model.Plugins.SetFullscreenPreferences(next);
+        preferences = next;
+        ApplyPreferenceVisibility();
+        UpdateSettingsUi();
+        if (!saved)
+        {
+            SetStatus("Could not save fullscreen settings.");
+        }
+    }
+
+    private void ApplyPreferenceVisibility()
+    {
+        var hasShowcase = theme.HasShowcaseChrome;
+        Control<TextBlock>("ClockText").IsVisible = hasShowcase && preferences.ShowClock;
+        Control<Border>("ControllerHintsBar").IsVisible = hasShowcase && preferences.ShowControllerHints;
+        UpdateClock();
+        UpdateShowcase();
+    }
+
+    private void OnResetSettings(object? sender, RoutedEventArgs args)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        var preferencesSaved = model.Plugins.SetFullscreenPreferences(FullscreenPreferences.Default);
+        var themeSaved = model.Plugins.SetActiveFullscreenThemeId(FullscreenTheme.Grid.Id);
+        preferences = FullscreenPreferences.Default;
+        ApplyTheme(FullscreenTheme.Grid, preserveSheets: true);
+        ApplyPreferenceVisibility();
+        UpdateSettingsUi();
+        SetStatus(preferencesSaved && themeSaved
+            ? "Fullscreen settings reset to defaults."
+            : "Could not save fullscreen settings.");
+        ActiveThemeButton().Focus(NavigationMethod.Directional);
+    }
+
+    private void OnSwitchToDesktop(object? sender, RoutedEventArgs args)
+    {
+        if (RefuseWhileGameRunning())
+        {
+            return;
+        }
+
+        CloseMainMenu(restoreFocus: false);
+        Close();
+    }
+
+    private void OnExitPlaynite(object? sender, RoutedEventArgs args)
+    {
+        if (RefuseWhileGameRunning())
+        {
+            return;
+        }
+
+        exitApplicationRequested = true;
+        CloseMainMenu(restoreFocus: false);
+        Close();
+    }
+
+    private bool RefuseWhileGameRunning()
+    {
+        if (!trackedLaunch)
+        {
+            return false;
+        }
+
+        SetStatus("Finish the running game before leaving fullscreen.");
+        return true;
+    }
+
+    private void UpdateSettingsUi()
+    {
+        var themeGrid = Control<Button>("SettingsThemeGridButton");
+        var themePs5ish = Control<Button>("SettingsThemePs5ishButton");
+        SetFilterChoiceActive(themeGrid, theme.Id != FullscreenTheme.Ps5ishId);
+        SetFilterChoiceActive(themePs5ish, theme.Id == FullscreenTheme.Ps5ishId);
+        AutomationProperties.SetName(themeGrid, "Theme: Grid");
+        AutomationProperties.SetName(themePs5ish, "Theme: PS5ish");
+
+        SetToggleState("ShowClockToggle", "Show clock", preferences.ShowClock);
+        SetToggleState("ShowHintsToggle", "Show controller hints", preferences.ShowControllerHints);
+        SetToggleState("ShowQuickStatsToggle", "Show quick stats", preferences.ShowQuickStats);
+        SetClockFormatChoice("ClockFormatSystemButton", "System", FullscreenClockFormat.System);
+        SetClockFormatChoice("ClockFormat12Button", "12-hour", FullscreenClockFormat.TwelveHour);
+        SetClockFormatChoice("ClockFormat24Button", "24-hour", FullscreenClockFormat.TwentyFourHour);
+
+        AutomationProperties.SetName(Control<Button>("ResetSettingsButton"), "Reset fullscreen settings to defaults");
+        AutomationProperties.SetName(Control<Button>("CloseSettingsButton"), "Back to main menu");
+        AutomationProperties.SetName(Control<Button>("SelectRandomGameButton"), "Select random game");
+        AutomationProperties.SetName(Control<Button>("MainMenuLibraryActionsButton"), "Library actions");
+        AutomationProperties.SetName(Control<Button>("MainMenuSettingsButton"), "Settings");
+        AutomationProperties.SetName(Control<Button>("SwitchToDesktopButton"), "Switch to desktop");
+        AutomationProperties.SetName(Control<Button>("ExitPlayniteButton"), "Exit Playnite");
+    }
+
+    private void SetToggleState(string controlName, string label, bool value)
+    {
+        var button = Control<Button>(controlName);
+        button.Content = $"{label}: {(value ? "On" : "Off")}";
+        AutomationProperties.SetName(button, (string)button.Content);
+    }
+
+    private void SetClockFormatChoice(string controlName, string label, FullscreenClockFormat format)
+    {
+        var button = Control<Button>(controlName);
+        button.Content = label;
+        AutomationProperties.SetName(button, $"Clock format: {label}");
+        SetFilterChoiceActive(button, preferences.ClockFormat == format);
+    }
+
     private ScrollViewer DetailsScroller => Control<ScrollViewer>("DetailsPanel");
 
     private bool HasDedicatedDetails => theme.DetailsTemplateKey is not null;
@@ -981,17 +1347,26 @@ public sealed partial class FullscreenLibraryWindow : Window
         var hadMenu = SearchControls.IsVisible
             || LibraryActionsPanel.IsVisible
             || GameMenuPanel.IsVisible
-            || ActionSelectionPanel.IsVisible;
+            || ActionSelectionPanel.IsVisible
+            || MainMenuPanel.IsVisible
+            || SettingsPanel.IsVisible;
         SearchControls.IsVisible = false;
         LibraryActionsPanel.IsVisible = false;
         GameMenuPanel.IsVisible = false;
         GameMenuActionButtons.Children.Clear();
+        MainMenuPanel.IsVisible = false;
+        SettingsPanel.IsVisible = false;
+        sheetReturnFocus = null;
+        UpdateSheetState();
         ClearActionSelectionState();
         if (hadMenu)
         {
             UpdateControllerHints();
         }
     }
+
+    private void UpdateSheetState() =>
+        Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible);
 
     private void ClearActionSelectionState()
     {
@@ -1563,7 +1938,15 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void Back()
     {
-        if (FilterPanel.IsVisible)
+        if (SettingsPanel.IsVisible)
+        {
+            CloseSettings();
+        }
+        else if (MainMenuPanel.IsVisible)
+        {
+            CloseMainMenu();
+        }
+        else if (FilterPanel.IsVisible)
         {
             CloseFilter();
         }
@@ -1626,6 +2009,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
             status.Text = input.ConnectedCount > 0
                 ? FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
+                    || MainMenuPanel.IsVisible || SettingsPanel.IsVisible
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
                         ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
@@ -1650,13 +2034,25 @@ public sealed partial class FullscreenLibraryWindow : Window
         clockTimer = null;
     }
 
-    private void UpdateClock() =>
-        Control<TextBlock>("ClockText").Text = DateTime.Now.ToString("t", CultureInfo.CurrentCulture);
+    private void UpdateClock()
+    {
+        var format = preferences.ClockFormat switch
+        {
+            FullscreenClockFormat.TwelveHour => "h:mm tt",
+            FullscreenClockFormat.TwentyFourHour => "HH:mm",
+            _ => "t",
+        };
+        Control<TextBlock>("ClockText").Text = DateTime.Now.ToString(format, CultureInfo.CurrentCulture);
+    }
 
     private void UpdateControllerHints()
     {
-        Control<TextBlock>("ControllerHintText").Text = FilterPanel.IsVisible
-            ? "D-Pad / Tab: Choose filter or sort · A / Enter: Select · B / Esc: Back"
+        Control<TextBlock>("ControllerHintText").Text = SettingsPanel.IsVisible
+            ? "D-Pad / Tab: Choose setting · A / Enter: Change · B / Esc: Back"
+            : MainMenuPanel.IsVisible
+                ? "D-Pad / Tab: Choose option · A / Enter: Select · B / Esc: Back"
+                : FilterPanel.IsVisible
+                    ? "D-Pad / Tab: Choose filter or sort · A / Enter: Select · B / Esc: Back"
             : ActionSelectionPanel.IsVisible
                 ? "D-Pad / Tab: Choose play action · A / Enter: Launch · B / Esc: Back"
                 : GameMenuPanel.IsVisible
@@ -1685,7 +2081,34 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        if (button == GamepadButton.Start)
+        {
+            if (SettingsPanel.IsVisible || MainMenuPanel.IsVisible)
+            {
+                Back();
+            }
+            else
+            {
+                OpenMainMenu();
+            }
+
+            return;
+        }
+
         var focused = FocusManager?.GetFocusedElement();
+        if (SettingsPanel.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused,
+                SettingsPanel.GetLogicalDescendants().OfType<Button>().Where(item => item.IsEffectivelyVisible).ToArray());
+            return;
+        }
+
+        if (MainMenuPanel.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused, [.. MainMenuActionButtons.Children.OfType<Button>()]);
+            return;
+        }
+
         if (FilterPanel.IsVisible)
         {
             NavigateOverlayMenu(button, focused, FilterPanel.GetLogicalDescendants().OfType<Button>().ToArray());

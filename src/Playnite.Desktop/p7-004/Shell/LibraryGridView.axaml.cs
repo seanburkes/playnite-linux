@@ -1571,10 +1571,18 @@ public sealed partial class LibraryGridView : UserControl
 
         fullscreenOpen = true;
         RefreshLibraryActions();
+        var exitRequested = false;
         try
         {
             var window = new FullscreenLibraryWindow(library.CreateIndependentView(), steamPlay, sessionManager, heroicPlay, lunaPlay);
             await window.RunAsync(owner);
+            exitRequested = window.ExitApplicationRequested;
+            if (exitRequested)
+            {
+                owner.Close();
+                return;
+            }
+
             if (disposed || !ReferenceEquals(model, library) || library.LifetimeToken.IsCancellationRequested)
             {
                 return;
@@ -1612,7 +1620,7 @@ public sealed partial class LibraryGridView : UserControl
         finally
         {
             fullscreenOpen = false;
-            if (!disposed && ReferenceEquals(model, library) && !library.LifetimeToken.IsCancellationRequested)
+            if (!exitRequested && !disposed && ReferenceEquals(model, library) && !library.LifetimeToken.IsCancellationRequested)
             {
                 RefreshLibraryActions();
                 fullscreenButton.Focus();

@@ -1856,6 +1856,343 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fullscreen_main_menu_and_settings_apply_live_persist_and_restore_focus(bool ps5ish)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-fullscreen-main-menu-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var settingsRoot = Path.Combine(directory.FullName, "plugin-settings");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            var alpha = new Game(Guid.NewGuid(), "alpha", "Alpha") { IsInstalled = true, Playtime = 60 };
+            var bravo = new Game(Guid.NewGuid(), "bravo", "Bravo") { IsInstalled = true };
+            var charlie = new Game(Guid.NewGuid(), "charlie", "Charlie") { IsInstalled = true };
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(alpha));
+                await session.Games.AddAsync(new StoredGame(bravo));
+                await session.Games.AddAsync(new StoredGame(charlie));
+                return true;
+            }, token);
+
+            using var host = new PluginHost(
+                PluginSurface.Desktop | PluginSurface.Fullscreen,
+                settingsStore: new FilePluginSettingsStore(settingsRoot));
+            if (ps5ish)
+            {
+                Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+            }
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var menuButton = fullscreen.FindControl<Button>("MainMenuButton")!;
+                    var menu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
+                    var menuActions = fullscreen.FindControl<StackPanel>("MainMenuActions")!;
+                    var settings = fullscreen.FindControl<Border>("SettingsOverlay")!;
+                    var random = fullscreen.FindControl<Button>("SelectRandomGameButton")!;
+                    var settingsButton = fullscreen.FindControl<Button>("MainMenuSettingsButton")!;
+                    var closeSettings = fullscreen.FindControl<Button>("CloseSettingsButton")!;
+                    var themeGrid = fullscreen.FindControl<Button>("SettingsThemeGridButton")!;
+                    var themePs5ish = fullscreen.FindControl<Button>("SettingsThemePs5ishButton")!;
+                    var showClock = fullscreen.FindControl<Button>("ShowClockToggle")!;
+                    var showHints = fullscreen.FindControl<Button>("ShowHintsToggle")!;
+                    var showQuickStats = fullscreen.FindControl<Button>("ShowQuickStatsToggle")!;
+                    var clockFormat24 = fullscreen.FindControl<Button>("ClockFormat24Button")!;
+                    var reset = fullscreen.FindControl<Button>("ResetSettingsButton")!;
+                    var clock = fullscreen.FindControl<TextBlock>("ClockText")!;
+                    var hintsBar = fullscreen.FindControl<Border>("ControllerHintsBar")!;
+                    var quickStats = fullscreen.FindControl<Border>("ShowcaseQuickStats")!;
+                    var hintText = fullscreen.FindControl<TextBlock>("ControllerHintText")!;
+                    var themeButton = fullscreen.FindControl<Button>("ThemeButton")!;
+                    var status = fullscreen.FindControl<TextBlock>("StatusText")!;
+
+                    // The top-bar Menu button opens a right-docked sheet with chrome disabled and the first action focused.
+                    Assert.False(menu.IsVisible);
+                    Click(menuButton);
+                    Assert.True(menu.IsVisible);
+                    Assert.Equal("Main menu", AutomationProperties.GetName(menu));
+                    Assert.False(games.IsEffectivelyEnabled);
+                    Assert.Contains("Choose option", hintText.Text);
+                    Assert.Equal(
+                        ["Select random game", "Library actions", "Settings", "Switch to desktop", "Exit Playnite"],
+                        menuActions.Children.Cast<Button>().Select(button => (string)button.Content!));
+                    Assert.All(menuActions.Children.Cast<Button>(),
+                        button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
+                    Assert.Same(random, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Tab stays inside the sheet; Escape closes it and restores the invoking game list focus.
+                    var menuButtons = menuActions.Children.Cast<Button>().ToArray();
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(menuButtons[1], fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(menu.IsVisible);
+                    Assert.True(games.IsEffectivelyEnabled);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // F1 and controller Start open the same sheet.
+                    fullscreen.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, "");
+                    Assert.True(menu.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.False(menu.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(menu.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(menu.IsVisible);
+
+                    // An empty filtered list disables random selection instead of failing.
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "no-such-game";
+                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, games.ItemCount);
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(menu.IsVisible);
+                    Assert.False(random.IsEnabled);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Click(fullscreen.FindControl<Button>("ClearButton")!);
+                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(3, games.ItemCount);
+
+                    // Random selection is deterministic through the injectable source and closes the menu.
+                    fullscreen.RandomIndexProvider = _ => 2;
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Click(random);
+                    Assert.False(menu.IsVisible);
+                    Assert.Equal("Charlie", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    Assert.Contains("Charlie", status.Text);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Library actions hands off to the existing sheet and returns to the library.
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Click(fullscreen.FindControl<Button>("MainMenuLibraryActionsButton")!);
+                    var libraryActions = fullscreen.FindControl<Border>("LibraryActionsMenu")!;
+                    Assert.True(libraryActions.IsVisible);
+                    Assert.False(menu.IsVisible);
+                    Assert.Contains("Choose action", hintText.Text);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(libraryActions.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+
+                    // Settings stays open while each control applies live.
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Click(settingsButton);
+                    Assert.False(menu.IsVisible);
+                    Assert.True(settings.IsVisible);
+                    Assert.Equal("Fullscreen settings", AutomationProperties.GetName(settings));
+                    Assert.False(games.IsEffectivelyEnabled);
+                    Assert.Same(ps5ish ? themePs5ish : themeGrid, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Equal("Selected", AutomationProperties.GetItemStatus(ps5ish ? themePs5ish : themeGrid));
+
+                    // Switching theme keeps the sheet open and applies the opposite layout immediately.
+                    Click(ps5ish ? themeGrid : themePs5ish);
+                    Assert.True(settings.IsVisible);
+                    Assert.Equal(ps5ish ? "Theme: Grid" : "Theme: PS5ish", themeButton.Content);
+                    Click(themePs5ish);
+                    Assert.True(settings.IsVisible);
+                    Assert.Contains("showcase-theme", fullscreen.Classes);
+                    Assert.True(clock.IsVisible);
+                    Assert.True(hintsBar.IsVisible);
+                    Assert.True(quickStats.IsVisible);
+                    Assert.Same(themePs5ish, fullscreen.FocusManager.GetFocusedElement());
+
+                    Click(showClock);
+                    Assert.False(clock.IsVisible);
+                    Assert.Equal("Show clock: Off", showClock.Content);
+                    Assert.Equal("Show clock: Off", AutomationProperties.GetName(showClock));
+                    Click(clockFormat24);
+                    Assert.Equal("Clock format: 24-hour", AutomationProperties.GetName(clockFormat24));
+                    Assert.Equal("Selected", AutomationProperties.GetItemStatus(clockFormat24));
+                    Click(showClock);
+                    Assert.True(clock.IsVisible);
+                    Assert.Matches(@"^\d{2}:\d{2}$", clock.Text);
+                    Click(showClock);
+                    Assert.False(clock.IsVisible);
+                    Click(showHints);
+                    Assert.False(hintsBar.IsVisible);
+                    Assert.Equal("Show controller hints: Off", showHints.Content);
+                    Click(showQuickStats);
+                    Assert.False(quickStats.IsVisible);
+                    Assert.Equal("Show quick stats: Off", showQuickStats.Content);
+                    Assert.Equal(FullscreenClockFormat.TwentyFourHour, host.GetFullscreenPreferences().ClockFormat);
+
+                    // Every Settings control is named and Tab remains inside the sheet.
+                    var settingsButtons = settings.GetLogicalDescendants().OfType<Button>()
+                        .Where(button => button.IsEffectivelyVisible).ToArray();
+                    Assert.All(settingsButtons,
+                        button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
+                    closeSettings.Focus();
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(settingsButtons[0], fullscreen.FocusManager.GetFocusedElement());
+
+                    // Back walks Settings -> Main Menu -> GameList and restores focus each time.
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(settings.IsVisible);
+                    Assert.True(menu.IsVisible);
+                    Assert.Same(settingsButton, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(menu.IsVisible);
+                    Assert.True(games.IsEffectivelyEnabled);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+
+                // A fresh host and window read the same persisted keys and apply them without a restart.
+                using var restartedHost = new PluginHost(
+                    PluginSurface.Desktop | PluginSurface.Fullscreen,
+                    settingsStore: new FilePluginSettingsStore(settingsRoot));
+                var persisted = restartedHost.GetFullscreenPreferences();
+                Assert.False(persisted.ShowClock);
+                Assert.Equal(FullscreenClockFormat.TwentyFourHour, persisted.ClockFormat);
+                Assert.False(persisted.ShowControllerHints);
+                Assert.False(persisted.ShowQuickStats);
+                Assert.Equal(FullscreenTheme.Ps5ishId, restartedHost.GetActiveFullscreenThemeId());
+
+                var restartedOwner = new Window { Width = 1280, Height = 720 };
+                var restarted = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, restartedHost, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                restartedOwner.Show();
+                var restartedClosed = restarted.RunAsync(restartedOwner);
+                try
+                {
+                    await restarted.OperationTask;
+                    var restartedSettings = restarted.FindControl<Border>("SettingsOverlay")!;
+                    var restartedShowClock = restarted.FindControl<Button>("ShowClockToggle")!;
+                    var restartedFormat24 = restarted.FindControl<Button>("ClockFormat24Button")!;
+                    var restartedReset = restarted.FindControl<Button>("ResetSettingsButton")!;
+                    var restartedClock = restarted.FindControl<TextBlock>("ClockText")!;
+                    var restartedHints = restarted.FindControl<Border>("ControllerHintsBar")!;
+                    var restartedQuickStats = restarted.FindControl<Border>("ShowcaseQuickStats")!;
+                    var restartedStatus = restarted.FindControl<TextBlock>("StatusText")!;
+                    var restartedPs5ish = restarted.FindControl<Button>("SettingsThemePs5ishButton")!;
+
+                    Assert.Contains("showcase-theme", restarted.Classes);
+                    Assert.False(restartedClock.IsVisible);
+                    Assert.False(restartedHints.IsVisible);
+                    Assert.False(restartedQuickStats.IsVisible);
+
+                    restarted.HandleController(GamepadButton.Start);
+                    Click(restarted.FindControl<Button>("MainMenuSettingsButton")!);
+                    Assert.True(restartedSettings.IsVisible);
+                    Assert.Equal("Show clock: Off", restartedShowClock.Content);
+                    Assert.Equal("Selected", AutomationProperties.GetItemStatus(restartedFormat24));
+
+                    // Reset returns every preference and the theme to defaults, applying live.
+                    Click(restartedReset);
+                    Assert.True(restartedSettings.IsVisible);
+                    Assert.DoesNotContain("showcase-theme", restarted.Classes);
+                    Assert.Equal(FullscreenPreferences.Default, restartedHost.GetFullscreenPreferences());
+                    Assert.Null(restartedHost.GetActiveFullscreenThemeId());
+                    Assert.Equal("Show clock: On", restartedShowClock.Content);
+                    Assert.Contains("reset to defaults", restartedStatus.Text);
+
+                    Click(restartedPs5ish);
+                    Assert.Contains("showcase-theme", restarted.Classes);
+                    Assert.True(restartedClock.IsVisible);
+                    Assert.True(restartedHints.IsVisible);
+                    Assert.True(restartedQuickStats.IsVisible);
+                }
+                finally
+                {
+                    restarted.Close();
+                    await restartedClosed;
+                    restartedOwner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Fullscreen_main_menu_switches_to_desktop_and_exit_request_closes_the_owner()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-fullscreen-exit-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(
+                    new Game(Guid.NewGuid(), "local", "Local game") { IsInstalled = true }));
+                return true;
+            }, token);
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path);
+                var desktop = new LibraryGridView(new SteamPlayRequest(new Opener()), fullscreenPreview: true);
+                var owner = new Window { Width = 1280, Height = 720, Content = desktop };
+                try
+                {
+                    await model.LoadAsync(token);
+                    owner.Show();
+                    desktop.Apply(model);
+
+                    Click(desktop.FindControl<Button>("FullscreenButton")!);
+                    var switching = Assert.IsType<FullscreenLibraryWindow>(Assert.Single(owner.OwnedWindows));
+                    await switching.OperationTask;
+                    switching.HandleController(GamepadButton.Start);
+                    Click(switching.FindControl<Button>("SwitchToDesktopButton")!);
+                    await desktop.FullscreenTask;
+                    Assert.False(switching.IsVisible);
+                    Assert.False(switching.ExitApplicationRequested);
+                    Assert.True(owner.IsVisible);
+
+                    Click(desktop.FindControl<Button>("FullscreenButton")!);
+                    var exiting = Assert.IsType<FullscreenLibraryWindow>(Assert.Single(owner.OwnedWindows));
+                    await exiting.OperationTask;
+                    exiting.HandleController(GamepadButton.Start);
+                    Click(exiting.FindControl<Button>("ExitPlayniteButton")!);
+                    Assert.True(exiting.ExitApplicationRequested);
+                    await desktop.FullscreenTask;
+                    Assert.False(owner.IsVisible);
+                    Assert.Empty(owner.OwnedWindows);
+                }
+                finally
+                {
+                    foreach (var window in owner.OwnedWindows.ToArray())
+                    {
+                        window.Close();
+                    }
+
+                    owner.Close();
+                    model.Dispose();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Ps5ish_game_menu_supports_favorite_hide_details_and_plugin_commands()
     {

@@ -75,15 +75,43 @@ It uses the repository's Avalonia controls, fonts, and library artwork. The
 upstream [MIT license](https://github.com/davidkgriggs/PS5ish/blob/c0659d82058f22b98d4df0545a38904c8a2530fa/LICENSE)
 covers its source; this slice does not include upstream images, fonts, or audio.
 
+### Main menu and fullscreen settings
+
+Press the top-bar **Menu** button, **F1**, or the controller **Start** button to open
+the right-docked **Main menu**. Its rows, in order, are **Select random game**,
+**Library actions**, **Settings**, **Switch to desktop**, and **Exit Playnite**.
+**Select random game** picks uniformly from the active filtered list and is disabled
+when that list is empty. **Library actions** opens the existing plugin actions sheet.
+**Switch to desktop** closes fullscreen, and **Exit Playnite** asks the desktop host to
+close the application; both are refused with a status message while a tracked game
+launch is running. Destructive OS power actions and notifications are not part of this
+menu.
+
+**Settings** opens the right-docked **Fullscreen settings** sheet. Choose the
+**Grid** or **PS5ish** theme, toggle **Show clock**, choose the **System**,
+**12-hour**, or **24-hour** clock format, toggle **Show controller hints**, toggle
+**Show quick stats**, or **Reset to defaults**. Every change applies immediately
+without restarting. While either sheet is open, the library chrome is disabled, and
+Tab or the D-pad stays inside the sheet. **B**, **Escape**, or **Back** returns
+Settings to the Main menu and then the Main menu to the game list, restoring focus to
+the invoking control or the selected game.
+
+The settings persist in plugin host state under `playnite.host.state` in the
+`plugin-settings` folder, independently of the desktop theme and v10 settings:
+`theme.fullscreen.active` (the existing theme choice), `fullscreen.clock.show`,
+`fullscreen.clock.format` (`system`, `12h`, or `24h`), `fullscreen.hints.show`, and
+`fullscreen.quickStats.show`. Missing or malformed values fall back to the defaults
+(clock shown with the system format, hints and quick stats shown, Grid theme) instead
+of failing the fullscreen window.
+
 Press **Game menu** (or **M** / **Menu** on a selected game in either **Grid** or
 **PS5ish**) to open the centered Game Options sheet offering **Play** (or **Play…**
 and any custom non-play file actions), **Game details**, **Add/Remove from
 favorites**, **Hide/Unhide game**, and source-matched game plugin commands.
 When a game defines multiple executable play actions, choosing **Play** or **Play…**
 opens the Action Selection sheet so you can pick the action to run; **B** or
-**Escape** returns cleanly to Game Menu or the game list. Additional filter/sort
-drawers, video/ambient audio, and extra metadata/trophy integrations have not been
-ported.
+**Escape** returns cleanly to Game Menu or the game list. Video/ambient audio and
+extra metadata/trophy integrations have not been ported.
 
 ### Adding another native fullscreen theme
 
