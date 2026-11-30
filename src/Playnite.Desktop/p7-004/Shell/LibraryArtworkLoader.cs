@@ -163,12 +163,13 @@ internal sealed class LibraryArtworkLoader : IDisposable
             && string.Equals(BuildArtworkKey(asset.Path, revision), asset.Key, StringComparison.Ordinal);
     }
 
-    internal static string BuildArtworkKey(string path, long length, long lastWriteTimeTicks) =>
+    internal static string BuildArtworkKey(
+        string path, long length, long lastWriteTimeTicks, ulong fingerprint) =>
         string.Create(CultureInfo.InvariantCulture,
-            $"artwork-v{ArtworkKeyVersion}|{path}|{length}|{lastWriteTimeTicks}");
+            $"artwork-v{ArtworkKeyVersion}|{path}|{length}|{lastWriteTimeTicks}|{fingerprint}");
 
     private static string BuildArtworkKey(string path, ArtworkRevision revision) =>
-        BuildArtworkKey(path, revision.Length, revision.LastWriteTimeTicks);
+        BuildArtworkKey(path, revision.Length, revision.LastWriteTimeTicks, revision.Fingerprint);
 
     private static bool TryReadRevision(string path, out ArtworkRevision revision)
     {
@@ -181,12 +182,63 @@ internal sealed class LibraryArtworkLoader : IDisposable
                 return false;
             }
 
-            revision = new ArtworkRevision(info.Length, info.LastWriteTimeUtc.Ticks);
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096, FileOptions.RandomAccess);
+            var fingerprint = SampleFingerprint(stream, info.Length);
+            revision = new ArtworkRevision(info.Length, info.LastWriteTimeUtc.Ticks, fingerprint);
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return false;
+        }
+    }
+
+    private static ulong SampleFingerprint(FileStream stream, long length)
+    {
+        const int sampleSize = 512;
+        const ulong offsetBasis = 14695981039346656037;
+        const ulong prime = 1099511628211;
+        Span<byte> buffer = stackalloc byte[sampleSize];
+        var hash = offsetBasis ^ (ulong)length;
+        var middle = Math.Max(0, (length / 2) - (sampleSize / 2));
+        var last = Math.Max(0, length - sampleSize);
+        hash = SampleRange(stream, 0, buffer, hash);
+        if (middle > 0)
+        {
+            hash = SampleRange(stream, middle, buffer, hash);
+        }
+
+        if (last > middle)
+        {
+            hash = SampleRange(stream, last, buffer, hash);
+        }
+
+        return hash;
+
+        static ulong SampleRange(FileStream stream, long offset, Span<byte> buffer, ulong hash)
+        {
+            stream.Position = offset;
+            var total = 0;
+            while (total < buffer.Length)
+            {
+                var read = stream.Read(buffer[total..]);
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            for (var index = 0; index < total; index++)
+            {
+                hash ^= buffer[index];
+                hash *= prime;
+            }
+
+            return (hash ^ (ulong)offset) * prime;
         }
     }
 
@@ -262,7 +314,7 @@ internal sealed class LibraryArtworkLoader : IDisposable
 
     /// <summary>
     /// Decodes a bounded longest-edge thumbnail on a shared artwork decode worker. The
-    /// returned pixels are BGRA, unpremultiplied, and copied from the render interface.
+    /// returned pixels are BGRA in the target framebuffer layout.
     /// </summary>
     internal Task<PaletteThumbnail?> LoadPaletteThumbnailAsync(
         ArtworkAsset asset, int longestEdge, CancellationToken cancellationToken)
@@ -364,11 +416,15 @@ internal sealed class LibraryArtworkLoader : IDisposable
             return loaded;
         }
 
-        if (!TryReadRevision(path, out var storedRevision))
+        if (!hasCurrentRevision)
         {
             return loaded;
         }
 
+        // Store the revision observed before the read. A replacement racing this read then
+        // causes a harmless extra re-read on the next request rather than pairing old bytes
+        // with a newer revision.
+        var storedRevision = currentRevision;
         lock (cacheLock)
         {
             if (disposed)
@@ -421,10 +477,22 @@ internal sealed class LibraryArtworkLoader : IDisposable
         return Bitmap.DecodeToWidth(stream, decodeWidth);
     }
 
-    private static PaletteThumbnail? DecodePaletteThumbnail(byte[] bytes, int longestEdge)
+    private static Bitmap DecodeBoundedThumbnail(byte[] bytes, int longestEdge)
     {
         using var stream = new MemoryStream(bytes, writable: false);
-        using var decoded = Bitmap.DecodeToWidth(stream, longestEdge);
+        if (TryReadImageDimensions(bytes, out var width, out var height) && width > 0 && height > 0)
+        {
+            return height > width
+                ? Bitmap.DecodeToHeight(stream, Math.Min(height, longestEdge))
+                : Bitmap.DecodeToWidth(stream, Math.Min(width, longestEdge));
+        }
+
+        return Bitmap.DecodeToWidth(stream, longestEdge);
+    }
+
+    private static PaletteThumbnail? DecodePaletteThumbnail(byte[] bytes, int longestEdge)
+    {
+        using var decoded = DecodeBoundedThumbnail(bytes, longestEdge);
         var width = decoded.PixelSize.Width;
         var height = decoded.PixelSize.Height;
         if (width <= 0 || height <= 0)
@@ -901,7 +969,8 @@ internal sealed class LibraryArtworkLoader : IDisposable
         }
     }
 
-    private readonly record struct ArtworkRevision(long Length, long LastWriteTimeTicks);
+    private readonly record struct ArtworkRevision(
+        long Length, long LastWriteTimeTicks, ulong Fingerprint);
 
     private sealed record CacheEntry(string Key, byte[] Bytes, ArtworkRevision Revision);
 }

@@ -51,6 +51,21 @@ public sealed class FullscreenPaletteServiceTests
     }
 
     [Fact]
+    public void Dominant_hue_is_chosen_from_weighted_regions_not_the_first_pixel()
+    {
+        var green = Color.FromRgb(40, 220, 80);
+        var blue = Color.FromRgb(40, 60, 220);
+        var palette = FullscreenPaletteService.ComputePalette(
+            TwoToneThumbnail(80, 80, green, 75, blue), Backdrop);
+
+        Assert.NotNull(palette);
+        Assert.True(palette!.Accent.G > palette.Accent.B);
+        Assert.True(palette.Accent.G > palette.Accent.R);
+        Assert.Equal(FullscreenPaletteService.ComputePalette(
+            TwoToneThumbnail(80, 80, green, 75, blue), Backdrop), palette);
+    }
+
+    [Fact]
     public void Clamps_low_contrast_accents_and_keeps_the_foreground_accessible()
     {
         var nearBackdrop = Color.FromRgb(40, 40, 44);
@@ -83,6 +98,7 @@ public sealed class FullscreenPaletteServiceTests
             var path = Path.Combine(files.FullName, "hero.png");
             var red = CreateSolidPng(8, 8, 240, 20, 20);
             var blue = CreateSolidPng(8, 8, 20, 20, 240);
+            Assert.Equal(red.Length, blue.Length);
             await File.WriteAllBytesAsync(path, red, token);
 
             using var loader = new LibraryArtworkLoader(Path.Combine(directory.FullName, "library.sqlite"));
@@ -90,9 +106,11 @@ public sealed class FullscreenPaletteServiceTests
             var first = loader.ResolveArtworkAsset(row, ArtworkSlot.Cover);
             Assert.NotNull(first);
             Assert.Equal(red, await loader.GetOrReadBytesAsync(first.Path, token));
+            var firstWriteTime = File.GetLastWriteTimeUtc(path);
 
+            // Same length and preserved mtime: the content fingerprint must still change the key.
             await File.WriteAllBytesAsync(path, blue, token);
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(2));
+            File.SetLastWriteTimeUtc(path, firstWriteTime);
 
             var second = loader.ResolveArtworkAsset(row, ArtworkSlot.Cover);
             Assert.NotNull(second);
@@ -200,6 +218,49 @@ public sealed class FullscreenPaletteServiceTests
     }
 
     [Fact]
+    public async Task Replaced_artwork_recomputes_the_palette_instead_of_reusing_the_cached_one()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-palette-replace-");
+        try
+        {
+            var files = Directory.CreateDirectory(Path.Combine(directory.FullName, "files"));
+            var path = Path.Combine(files.FullName, "hero.png");
+            var red = CreateSolidPng(16, 16, 240, 20, 20);
+            var blue = CreateSolidPng(16, 16, 20, 20, 240);
+            Assert.Equal(red.Length, blue.Length);
+            await File.WriteAllBytesAsync(path, red, token);
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await session.Dispatch(async () =>
+            {
+                using var loader = new LibraryArtworkLoader(Path.Combine(directory.FullName, "library.sqlite"));
+                using var service = new FullscreenPaletteService(loader);
+                var row = new LibraryRow(Guid.NewGuid(), "Replace", "1") { CoverImage = "hero.png" };
+                var first = await service.GetAsync(row, token);
+                Assert.NotNull(first);
+                Assert.True(first.Accent.R > first.Accent.G * 2);
+
+                var writeTime = File.GetLastWriteTimeUtc(path);
+                await File.WriteAllBytesAsync(path, blue, token);
+                File.SetLastWriteTimeUtc(path, writeTime);
+
+                var second = await service.GetAsync(row, token);
+                Assert.NotNull(second);
+                Assert.True(second.Accent.B > second.Accent.R * 2);
+                Assert.NotEqual(first.Accent, second.Accent);
+                Assert.Equal(2, service.ComputationCount);
+                Assert.Equal(2, service.CachedEntryCount);
+                return true;
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Cancelled_request_does_not_cache_or_publish_a_late_result()
     {
         var token = TestContext.Current.CancellationToken;
@@ -247,6 +308,28 @@ public sealed class FullscreenPaletteServiceTests
             pixels[pixel + 1] = g;
             pixels[pixel + 2] = r;
             pixels[pixel + 3] = a;
+        }
+
+        return new PaletteThumbnail(pixels, width, height, stride);
+    }
+
+    private static PaletteThumbnail TwoToneThumbnail(
+        int width, int height, Color dominant, int dominantPercent, Color minority)
+    {
+        var stride = width * 4;
+        var pixels = new byte[stride * height];
+        var dominantRows = height * dominantPercent / 100;
+        for (var y = 0; y < height; y++)
+        {
+            var color = y < dominantRows ? dominant : minority;
+            for (var x = 0; x < width; x++)
+            {
+                var pixel = (y * stride) + (x * 4);
+                pixels[pixel] = color.B;
+                pixels[pixel + 1] = color.G;
+                pixels[pixel + 2] = color.R;
+                pixels[pixel + 3] = 255;
+            }
         }
 
         return new PaletteThumbnail(pixels, width, height, stride);

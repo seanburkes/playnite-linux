@@ -992,6 +992,7 @@ public sealed class PluginHostTests
                 ClockFormat = FullscreenClockFormat.TwentyFourHour,
                 ShowControllerHints = false,
                 ShowQuickStats = false,
+                ArtworkAccentsEnabled = true,
             };
 
             using (var host = new PluginHost(PluginSurface.Fullscreen, settingsStore: store))
@@ -1003,6 +1004,7 @@ public sealed class PluginHostTests
                 Assert.Equal("24h", store.Get(PluginHost.HostStatePluginId, "fullscreen.clock.format"));
                 Assert.Equal("false", store.Get(PluginHost.HostStatePluginId, "fullscreen.hints.show"));
                 Assert.Equal("false", store.Get(PluginHost.HostStatePluginId, "fullscreen.quickStats.show"));
+                Assert.Equal("true", store.Get(PluginHost.HostStatePluginId, "fullscreen.accent.artwork"));
 
                 // Case-insensitive values round-trip, while an unknown enum value is refused without writing.
                 Assert.True(host.SetFullscreenPreferences(chosen with { ClockFormat = FullscreenClockFormat.TwelveHour, ShowClock = true }));
@@ -1023,6 +1025,7 @@ public sealed class PluginHostTests
                 Assert.Equal(FullscreenClockFormat.TwelveHour, preferences.ClockFormat);
                 Assert.False(preferences.ShowControllerHints);
                 Assert.False(preferences.ShowQuickStats);
+                Assert.True(preferences.ArtworkAccentsEnabled);
             }
 
             // Malformed values fall back per field instead of failing the whole read.
@@ -1030,6 +1033,7 @@ public sealed class PluginHostTests
             store.Set(PluginHost.HostStatePluginId, "fullscreen.clock.format", "99-hour");
             store.Set(PluginHost.HostStatePluginId, "fullscreen.hints.show", "");
             store.Set(PluginHost.HostStatePluginId, "fullscreen.quickStats.show", "yes");
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.accent.artwork", "maybe");
             using (var corrupt = new PluginHost(PluginSurface.Fullscreen, settingsStore: store))
             {
                 Assert.Equal(FullscreenPreferences.Default, corrupt.GetFullscreenPreferences());
@@ -1039,6 +1043,7 @@ public sealed class PluginHostTests
             store.Set(PluginHost.HostStatePluginId, "fullscreen.clock.show", " TrUe ");
             store.Set(PluginHost.HostStatePluginId, "fullscreen.clock.format", " 24H ");
             store.Set(PluginHost.HostStatePluginId, "fullscreen.hints.show", " FALSE ");
+            store.Set(PluginHost.HostStatePluginId, "fullscreen.accent.artwork", " TRUE ");
             using (var mixed = new PluginHost(PluginSurface.Fullscreen, settingsStore: store))
             {
                 var preferences = mixed.GetFullscreenPreferences();
@@ -1046,6 +1051,7 @@ public sealed class PluginHostTests
                 Assert.Equal(FullscreenClockFormat.TwentyFourHour, preferences.ClockFormat);
                 Assert.False(preferences.ShowControllerHints);
                 Assert.True(preferences.ShowQuickStats);
+                Assert.True(preferences.ArtworkAccentsEnabled);
             }
 
             // Write failures surface as a false persist result instead of throwing.

@@ -46,7 +46,6 @@
     </DataTemplate>
     <DataTemplate x:Key="FullscreenCompactTile" x:DataType="shell:LibraryRow">
       <Border Classes="compact-tile" Background="{DynamicResource CompactRowSurfaceBrush}"
-              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
               CornerRadius="8" Padding="10"
               AutomationProperties.Name="{Binding Name}">
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
@@ -316,11 +315,6 @@
       <Setter Property="CornerRadius" Value="16" />
       <Setter Property="BoxShadow" Value="0 12 28 0 #99000000" />
     </Style>
-    <Style Selector="Window.artwork-accent Button.preset-tab.active">
-      <Setter Property="Background" Value="{DynamicResource FullscreenGameAccentBrush}" />
-      <Setter Property="Foreground" Value="{DynamicResource FullscreenGameAccentForegroundBrush}" />
-      <Setter Property="CornerRadius" Value="6" />
-    </Style>
     <Style Selector="Window.compact-layout ListBox.compact-list">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="VerticalAlignment" Value="Top" />
@@ -329,6 +323,10 @@
       <Setter Property="Padding" Value="4,3" />
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Border.compact-tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style Selector="Window.compact-layout ListBox.compact-list ListBoxItem:selected Border.compact-tile">
       <Setter Property="BorderBrush" Value="{DynamicResource FullscreenGameAccentBrush}" />
@@ -377,6 +375,12 @@
     <Style Selector="Window.showcase-theme Button.preset-tab.active">
       <Setter Property="Foreground" Value="{DynamicResource PlayniteTextPrimaryBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+    </Style>
+    <Style Selector="Window.artwork-accent Button.preset-tab.active">
+      <Setter Property="Background" Value="{DynamicResource FullscreenGameAccentBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource FullscreenGameAccentForegroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource FullscreenGameAccentBrush}" />
+      <Setter Property="CornerRadius" Value="6" />
     </Style>
     <Style Selector="Window.showcase-theme WrapPanel.top-utility-bar > Button">
       <Setter Property="CornerRadius" Value="18" />

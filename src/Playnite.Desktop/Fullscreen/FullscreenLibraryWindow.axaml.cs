@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Styling;
 using Playnite.Core.Database;
 using Playnite.Core.Hosting;
@@ -52,9 +53,15 @@ public sealed partial class FullscreenLibraryWindow : Window
     private ResourceDictionary? showcasePalette;
     private LibraryArtworkLoader? artworkLoader;
     private FullscreenArtwork? showcaseBackground;
+    private static readonly IBrush FallbackAccentBrush =
+        new ImmutableSolidColorBrush(Color.FromRgb(0xD4, 0xE4, 0xFF));
+
+    private static readonly IBrush FallbackOnAccentBrush =
+        new ImmutableSolidColorBrush(Color.FromRgb(0x11, 0x1B, 0x30));
+
     private FullscreenPaletteService? paletteService;
-    private IBrush themeAccentBrush = Brushes.Transparent;
-    private IBrush themeOnAccentBrush = Brushes.White;
+    private IBrush themeAccentBrush = FallbackAccentBrush;
+    private IBrush themeOnAccentBrush = FallbackOnAccentBrush;
     private FullscreenPalette? appliedPalette;
     private LibraryRow? paletteRow;
     private CancellationTokenSource? paletteDwellRequest;
@@ -64,6 +71,9 @@ public sealed partial class FullscreenLibraryWindow : Window
     private int paletteGeneration;
     private int paletteApplications;
     private int paletteWarmups;
+    private TimeSpan paletteDwell = TimeSpan.FromMilliseconds(200);
+    private TimeSpan paletteWarmupDelay = TimeSpan.FromMilliseconds(600);
+    private Task paletteWork = Task.CompletedTask;
     private SdlGamepad? controller;
     private DispatcherTimer? controllerTimer;
     private DispatcherTimer? clockTimer;
@@ -206,10 +216,18 @@ public sealed partial class FullscreenLibraryWindow : Window
     internal FullscreenPaletteService PaletteService => paletteService ??= new FullscreenPaletteService(ArtworkLoader);
 
     /// <summary>Gets or sets the dwell before a settled selection asks for a palette.</summary>
-    internal TimeSpan PaletteDwell { get; set; } = TimeSpan.FromMilliseconds(200);
+    internal TimeSpan PaletteDwell
+    {
+        get => paletteDwell;
+        set => paletteDwell = value < TimeSpan.Zero ? TimeSpan.Zero : value;
+    }
 
     /// <summary>Gets or sets the idle delay before one adjacent-card warm-up request.</summary>
-    internal TimeSpan PaletteWarmupDelay { get; set; } = TimeSpan.FromMilliseconds(600);
+    internal TimeSpan PaletteWarmupDelay
+    {
+        get => paletteWarmupDelay;
+        set => paletteWarmupDelay = value < TimeSpan.Zero ? TimeSpan.Zero : value;
+    }
 
     /// <summary>Gets or sets a test seam that replaces the palette source for a window.</summary>
     internal Func<LibraryRow, CancellationToken, Task<FullscreenPalette?>>? PaletteLoaderOverride { get; set; }
@@ -246,6 +264,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             StopClock();
             await lifetime.CancelAsync();
             await OperationTask;
+            await DrainPaletteWorkAsync();
             model.Dispose();
             lifetime.Dispose();
         }
@@ -1053,8 +1072,8 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void CaptureThemeAccentDefaults()
     {
-        themeAccentBrush = ResolveThemeBrush("PlayniteAccentBrush", Brushes.Transparent);
-        themeOnAccentBrush = ResolveThemeBrush("PlayniteTextOnAccentBrush", Brushes.White);
+        themeAccentBrush = ResolveThemeBrush("PlayniteAccentBrush", FallbackAccentBrush);
+        themeOnAccentBrush = ResolveThemeBrush("PlayniteTextOnAccentBrush", FallbackOnAccentBrush);
         if (appliedPalette is null)
         {
             ApplyThemeAccentResources(null);
@@ -1094,7 +1113,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         var generation = paletteGeneration;
         var dwell = new CancellationTokenSource();
         paletteDwellRequest = dwell;
-        _ = DelayArtworkAccentAsync(row, generation, dwell);
+        paletteWork = DelayArtworkAccentAsync(row, generation, dwell);
     }
 
     private async Task DelayArtworkAccentAsync(LibraryRow row, int generation, CancellationTokenSource dwell)
@@ -1197,7 +1216,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
         var dwell = new CancellationTokenSource();
         paletteWarmDwellRequest = dwell;
-        _ = DelayArtworkWarmupAsync(adjacent, generation, dwell);
+        paletteWork = DelayArtworkWarmupAsync(adjacent, generation, dwell);
     }
 
     private async Task DelayArtworkWarmupAsync(
@@ -1270,6 +1289,15 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         if (palette is null)
         {
+            if (appliedPalette is null
+                && ReferenceEquals(Resources["FullscreenGameAccentBrush"], themeAccentBrush)
+                && ReferenceEquals(Resources["FullscreenGameAccentForegroundBrush"], themeOnAccentBrush)
+                && ReferenceEquals(Resources["FullscreenGameAccentScrimBrush"], Brushes.Transparent))
+            {
+                Classes.Set("artwork-accent", false);
+                return;
+            }
+
             appliedPalette = null;
             Resources["FullscreenGameAccentBrush"] = themeAccentBrush;
             Resources["FullscreenGameAccentForegroundBrush"] = themeOnAccentBrush;
@@ -1310,6 +1338,22 @@ public sealed partial class FullscreenLibraryWindow : Window
         paletteService?.Dispose();
         paletteService = null;
         appliedPalette = null;
+    }
+
+    private async Task DrainPaletteWorkAsync()
+    {
+        try
+        {
+            await paletteWork;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"Fullscreen palette teardown failed ({exception.GetType().Name}).");
+        }
     }
 
     private void OnCarouselCoverLoaded(object? sender, RoutedEventArgs args)

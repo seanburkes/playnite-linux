@@ -2234,7 +2234,7 @@ public sealed class FullscreenLibrarySmokeTests
                 var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()))
                 {
                     PaletteDwell = TimeSpan.FromMilliseconds(5),
-                    PaletteWarmupDelay = TimeSpan.FromSeconds(30),
+                    PaletteWarmupDelay = TimeSpan.FromMilliseconds(20),
                 };
                 owner.Show();
                 var closed = fullscreen.RunAsync(owner);
@@ -2245,6 +2245,11 @@ public sealed class FullscreenLibrarySmokeTests
                     SelectGame(model, games, "Alpha");
                     Assert.False(fullscreen.ArtworkAccentActive);
                     var themeAccent = AccentColor(fullscreen);
+                    Assert.Equal(
+                        themeId == FullscreenTheme.CompactId
+                            ? Color.FromRgb(0xA8, 0xF0, 0xC8)
+                            : Color.FromRgb(0xD4, 0xE4, 0xFF),
+                        themeAccent);
 
                     OpenSettings(fullscreen);
                     var toggle = fullscreen.FindControl<Button>("AccentArtworkToggle")!;
@@ -2267,14 +2272,37 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.InRange(scrim.A, 0, FullscreenPaletteService.MaxScrimAlpha);
                     Assert.Equal(AccentColor(fullscreen).R, scrim.R);
                     Assert.True(fullscreen.PaletteApplications >= 1);
+                    var activePreset = fullscreen.FindControl<Button>("InstalledPresetButton")!;
+                    Assert.Equal(AccentColor(fullscreen),
+                        Assert.IsAssignableFrom<ISolidColorBrush>(activePreset.Background).Color);
+                    Assert.Equal(foreground,
+                        Assert.IsAssignableFrom<ISolidColorBrush>(activePreset.Foreground).Color);
+                    fullscreen.UpdateLayout();
+                    PumpUntil(() => games.ContainerFromIndex(games.SelectedIndex) is not null, token);
+                    var tileClass = themeId == FullscreenTheme.CompactId ? "compact-tile" : "carousel-tile";
+                    var selectedContainer = games.ContainerFromIndex(games.SelectedIndex);
+                    var accentTile = selectedContainer!.GetVisualDescendants().OfType<Border>()
+                        .FirstOrDefault(border => border.Classes.Contains(tileClass));
+                    Assert.NotNull(accentTile);
+                    Assert.Equal(AccentColor(fullscreen),
+                        Assert.IsAssignableFrom<ISolidColorBrush>(accentTile!.BorderBrush).Color);
+                    Assert.True(accentTile.BorderThickness.Left > 0);
                     var paletteMilliseconds = fullscreen.PaletteService.LastRequestMilliseconds;
                     Assert.InRange(paletteMilliseconds, 0, 2000);
                     Console.WriteLine($"artwork accent request {paletteMilliseconds} ms on {themeId}");
+
+                    // Exactly one adjacent card is warmed; selecting it reuses the cached palette.
+                    PumpUntil(() => fullscreen.PaletteWarmups == 1, token);
+                    PumpUntil(() => fullscreen.PaletteService.ComputationCount >= 2, token);
+                    fullscreen.PaletteWarmupDelay = TimeSpan.FromSeconds(30);
+                    var computationsAfterWarmup = fullscreen.PaletteService.ComputationCount;
+                    Assert.Equal(1, fullscreen.PaletteApplications);
 
                     // Rapid movement never publishes a stale colour; the last settled game wins.
                     games.SelectedIndex = IndexOf(model, "Bravo");
                     PumpUntil(() => fullscreen.AppliedAccentColor is { } blue
                         && blue.B > blue.R * 2, token);
+                    Assert.Equal(computationsAfterWarmup, fullscreen.PaletteService.ComputationCount);
                     games.SelectedIndex = IndexOf(model, "Alpha");
                     PumpUntil(() => fullscreen.AppliedAccentColor is { } red
                         && red.R > red.G * 2, token);
@@ -2462,6 +2490,8 @@ public sealed class FullscreenLibrarySmokeTests
                     SelectGame(model, games, "Alpha");
                     var themeAccent = AccentColor(fullscreen);
                     var foreground = AccentColor(fullscreen, "FullscreenGameAccentForegroundBrush");
+                    Assert.Equal(Color.FromRgb(0xD4, 0xE4, 0xFF), themeAccent);
+                    Assert.Equal(Color.FromRgb(0x11, 0x1B, 0x30), foreground);
                     OpenSettings(fullscreen);
                     Click(fullscreen.FindControl<Button>("AccentArtworkToggle")!);
                     fullscreen.HandleController(GamepadButton.Back);
@@ -2517,8 +2547,12 @@ public sealed class FullscreenLibrarySmokeTests
                 WriteSolidPng(Path.Combine(art.FullName, "charlie.png"), Color.FromRgb(40, 220, 80));
                 var red = new FullscreenPalette(Color.FromRgb(220, 40, 40), Colors.White, Color.FromArgb(0x40, 220, 40, 40));
                 var blue = new FullscreenPalette(Color.FromRgb(40, 60, 220), Colors.White, Color.FromArgb(0x40, 40, 60, 220));
+                var green = new FullscreenPalette(Color.FromRgb(40, 220, 80), Colors.Black, Color.FromArgb(0x40, 40, 220, 80));
                 var alphaStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var alphaRelease = new TaskCompletionSource<FullscreenPalette?>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                var charlieStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var charlieRelease = new TaskCompletionSource<FullscreenPalette?>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 var calls = 0;
                 var model = new LibraryViewModel(path, host, ownsPlugins: false);
@@ -2534,6 +2568,12 @@ public sealed class FullscreenLibrarySmokeTests
                         {
                             alphaStarted.TrySetResult();
                             return await alphaRelease.Task;
+                        }
+
+                        if (row.Name == "Charlie")
+                        {
+                            charlieStarted.TrySetResult();
+                            return await charlieRelease.Task;
                         }
 
                         return row.Name == "Bravo" ? blue : null;
@@ -2580,6 +2620,27 @@ public sealed class FullscreenLibrarySmokeTests
 
                     Assert.True(worst < 33, $"Selection handler took {worst:F2} ms.");
                     Console.WriteLine($"artwork accent selection handler max {worst:F2} ms");
+
+                    // Disabling while a request is in flight must win over its late result.
+                    fullscreen.PaletteDwell = TimeSpan.FromMilliseconds(1);
+                    SelectGame(model, games, "Bravo");
+                    SelectGame(model, games, "Charlie");
+                    await charlieStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                    var applicationsBeforeDisable = fullscreen.PaletteApplications;
+                    OpenSettings(fullscreen);
+                    Click(fullscreen.FindControl<Button>("AccentArtworkToggle")!);
+                    Assert.False(fullscreen.ArtworkAccentActive);
+                    Assert.DoesNotContain("artwork-accent", fullscreen.Classes);
+                    Assert.False(host.GetFullscreenPreferences().ArtworkAccentsEnabled);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.HandleController(GamepadButton.Back);
+
+                    charlieRelease.TrySetResult(green);
+                    Thread.Sleep(80);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.Equal(applicationsBeforeDisable, fullscreen.PaletteApplications);
+                    Assert.False(fullscreen.ArtworkAccentActive);
+                    Assert.DoesNotContain("artwork-accent", fullscreen.Classes);
                 }
                 finally
                 {
