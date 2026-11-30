@@ -127,7 +127,16 @@ public sealed partial class FullscreenLibraryWindow : Window
                 returnGame = null;
             }
 
-            DismissMenus();
+            if (QuickAccessPanel.IsVisible)
+            {
+                // A programmatic page refresh must not tear the sheet out from under focus.
+                RefreshQuickAccessRows();
+            }
+            else
+            {
+                DismissMenus();
+            }
+
             SetDetailsVisible(false);
             UpdateLibraryCount();
             UpdateShowcase();
@@ -153,7 +162,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                 sessions.SessionUpdated -= OnSessionUpdated;
                 sessions.SessionCompleted -= OnMediaSessionCompleted;
             }
-            HideGameStatusOverlay(restoreFocus: false);
+            HideGameStatusOverlay(restoreFocus: false, returnToQuickAccess: false);
+            ClearQuickAccessState();
             CancelHeroStats();
             StopController();
             StopClock();
@@ -293,6 +303,11 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (args.Key == Key.F1)
         {
             args.Handled = true;
+            if (QuickAccessPanel.IsVisible)
+            {
+                return;
+            }
+
             if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible)
             {
                 ReopenGameStatusOverlay();
@@ -305,13 +320,20 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        if (args.Key == Key.Q && (CanOpenQuickAccess || QuickAccessPanel.IsVisible))
+        {
+            args.Handled = true;
+            ToggleQuickAccess();
+            return;
+        }
+
         if (args.Key == Key.Escape)
         {
             args.Handled = true;
             Back();
         }
         else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible
-            || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible)
+            || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible || QuickAccessPanel.IsVisible)
         {
             var button = args.Key switch
             {
@@ -716,7 +738,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             trackedLaunch = false;
             _ = UpdateAmbientAudioAsync();
-            HideGameStatusOverlay(restoreFocus: false);
+            HideGameStatusOverlay(restoreFocus: false, returnToQuickAccess: false);
         }
     }
 
@@ -728,7 +750,14 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         _ = UpdateAmbientAudioAsync();
-        if (returnGame != session.GameId)
+        UpdateActions();
+        if (QuickAccessPanel.IsVisible)
+        {
+            RefreshQuickAccessRows();
+        }
+
+        if (returnGame != session.GameId
+            && !(GameStatusPanel.IsVisible && gameStatusGameId == session.GameId))
         {
             return;
         }
@@ -740,7 +769,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
         if (session.State is GameSessionState.Stopped or GameSessionState.Cancelled or GameSessionState.Failed)
         {
-            HideGameStatusOverlay(restoreFocus: true);
+            HideGameStatusOverlay(restoreFocus: true, returnToQuickAccess: false);
         }
 
         if (trackedLaunch && IsVisible)
@@ -756,6 +785,10 @@ public sealed partial class FullscreenLibraryWindow : Window
             || MainMenuPanel.IsVisible
             || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible
+            || QuickAccessPanel.IsVisible
+            || quickAccessRoutes.Count > 0
+            || GameStatusPanel.IsVisible
+            || ConfirmationSheet.IsVisible
             || LibraryActionsPanel.IsVisible
             || GameMenuPanel.IsVisible
             || ActionSelectionPanel.IsVisible
@@ -830,6 +863,11 @@ public sealed partial class FullscreenLibraryWindow : Window
             if (!lifetime.IsCancellationRequested)
             {
                 UpdateActions();
+                if (QuickAccessPanel.IsVisible)
+                {
+                    RefreshQuickAccessRows();
+                }
+
                 UpdateFilterUi();
                 afterUpdate?.Invoke();
             }
@@ -858,6 +896,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Button>("FilterButton").IsEnabled = !busy;
         Control<Button>("LibraryActionsButton").IsEnabled = !busy;
         Control<Button>("MainMenuButton").IsEnabled = !busy;
+        Control<Button>("QuickAccessButton").IsEnabled = CanOpenQuickAccess;
         Control<Button>("NotificationsButton").IsEnabled = !busy;
         Control<Button>("SelectRandomGameButton").IsEnabled = !busy && games.ItemCount > 0;
         Control<Button>("DetailsButton").IsEnabled = games.SelectedIndex >= 0 && (!busy || DetailsScroller.IsVisible);
@@ -1405,6 +1444,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetDetailsVisible(false);
         SearchEditor.Text = model.SearchTerm;
         SearchControls.IsVisible = true;
+        UpdateActions();
         UpdateControllerHints();
         Control<UniformGrid>("SearchKeys").Children[0].Focus(NavigationMethod.Directional);
     }
@@ -1474,6 +1514,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void OnCancelSearch(object? sender, RoutedEventArgs args)
     {
         DismissMenus();
+        UpdateActions();
         UpdateControllerHints();
         Control<Button>("SearchButton").Focus();
     }
@@ -1637,7 +1678,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
-        && !DetailsScroller.IsVisible;
+        && !QuickAccessPanel.IsVisible && !DetailsScroller.IsVisible;
 
     private void OpenMainMenu()
     {
@@ -2004,6 +2045,12 @@ public sealed partial class FullscreenLibraryWindow : Window
             NotificationRows.Children.Clear();
             notificationsFromMainMenu = false;
         }
+
+        if (QuickAccessPanel.IsVisible || quickAccessRoutes.Count > 0)
+        {
+            ClearQuickAccessState();
+        }
+
         sheetReturnFocus = null;
         UpdateSheetState();
         ClearActionSelectionState();
@@ -2014,7 +2061,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     }
 
     private void UpdateSheetState() =>
-        Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible);
+        Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible
+            || NotificationsPanel.IsVisible || QuickAccessPanel.IsVisible);
 
     private void ClearActionSelectionState()
     {
@@ -2055,6 +2103,11 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         DismissMenus();
+        OpenLibraryActionsPanel();
+    }
+
+    private void OpenLibraryActionsPanel()
+    {
         SetDetailsVisible(false);
         PopulatePluginActions(LibraryActionButtons, PluginCommandPlacement.LibraryToolbar);
         Control<TextBlock>("NoLibraryActionsText").IsVisible = LibraryActionButtons.Children.Count == 0;
@@ -2071,7 +2124,15 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void CloseLibraryActions()
     {
+        var fromQuickAccess = IsQuickAccessTarget(FullscreenRoutes.LibraryActions);
         LibraryActionsPanel.IsVisible = false;
+        if (fromQuickAccess)
+        {
+            ReturnToQuickAccess(FullscreenRoutes.LibraryActions);
+            return;
+        }
+
+        UpdateSheetState();
         UpdateControllerHints();
         if (!lifetime.IsCancellationRequested)
         {
@@ -2606,6 +2667,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             CloseConfirmation();
         }
+        else if (QuickAccessPanel.IsVisible)
+        {
+            CloseQuickAccess();
+        }
         else if (GameStatusPanel.IsVisible)
         {
             HideGameStatusOverlay(restoreFocus: true);
@@ -2686,7 +2751,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             status.Text = input.ConnectedCount > 0
                 ? ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible
                     || FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
-                    || MainMenuPanel.IsVisible || SettingsPanel.IsVisible
+                    || MainMenuPanel.IsVisible || SettingsPanel.IsVisible || QuickAccessPanel.IsVisible
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
                         ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
@@ -2728,6 +2793,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         Control<TextBlock>("ControllerHintText").Text = ConfirmationSheet.IsVisible
             ? "Left / Right: Choose · A / Enter: Confirm · B / Esc: Cancel"
+            : QuickAccessPanel.IsVisible
+                ? "D-Pad / Tab: Choose destination · A / Enter: Open · B / Esc: Back"
             : GameStatusPanel.IsVisible
                 ? "Left / Right: Hide overlay or stop game · A / Enter: Select · B / Esc: Hide overlay"
             : NotificationsPanel.IsVisible
@@ -2749,8 +2816,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                             : DetailsScroller.IsVisible
                                 ? "Left / Right: Choose action · Up / Down: Scroll · A / Enter: Select · B / Esc: Back"
                                 : theme.IsCompact
-                                    ? "Up/Down Browse · Left/Right Actions · A / Enter: Play · B / Esc: Back · LB/RB: Jump"
-                                    : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · M: Game menu · B / Esc: Exit";
+                                    ? "Up/Down Browse · Left/Right Actions · A / Enter: Play · Q / Guide: Quick access · B / Esc: Back · LB/RB: Jump"
+                                    : "D-Pad / Arrows: Browse · LB / RB: Jump · A / Enter: Play · M: Game menu · Q / Guide: Quick access · B / Esc: Exit";
     }
 
     private void StopController()
@@ -2768,8 +2835,26 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        if (button == GamepadButton.QuickAccess)
+        {
+            if (QuickAccessPanel.IsVisible)
+            {
+                CloseQuickAccess();
+            }
+            else if (CanOpenQuickAccess)
+            {
+                OpenQuickAccess();
+            }
+            return;
+        }
+
         if (button == GamepadButton.Start)
         {
+            if (QuickAccessPanel.IsVisible)
+            {
+                return;
+            }
+
             if (SettingsPanel.IsVisible || MainMenuPanel.IsVisible)
             {
                 Back();
@@ -2814,6 +2899,12 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (MainMenuPanel.IsVisible)
         {
             NavigateOverlayMenu(button, focused, [.. MainMenuActionButtons.Children.OfType<Button>()]);
+            return;
+        }
+
+        if (QuickAccessPanel.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused, QuickAccessDestinationPanel, QuickAccessCloseButton);
             return;
         }
 
@@ -2896,6 +2987,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         var exitButton = Control<Button>("ExitButton");
         Control[] order = theme.HasShowcaseChrome
             ? [
+                Control<Button>("QuickAccessButton"),
                 Control<Button>("NotificationsButton"),
                 Control<Button>("MainMenuButton"),
                 Control<Button>("InstalledPresetButton"),
@@ -2913,6 +3005,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                 .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
             ]
             : [
+                Control<Button>("QuickAccessButton"),
                 Control<Button>("NotificationsButton"),
                 Control<Button>("MainMenuButton"),
                 Control<Button>("ThemeButton"),

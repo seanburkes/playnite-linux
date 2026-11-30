@@ -133,6 +133,22 @@ The settings persist in plugin host state under `playnite.host.state` in the
 (clock shown with the system format, hints and quick stats shown, Grid theme) instead
 of failing the fullscreen window.
 
+### Quick Access
+
+Press the top-bar **Quick access** button, **Q**, or the controller guide button to open
+the right-docked **Quick access** sheet. Its host-owned rows appear in this order:
+**Now Playing** only while an active tracked game session exists, **Notifications**
+with the current unread count, and **Library Actions** while no tracked launch owns the
+shared operation slot (the row is omitted at the same times the chrome action is
+disabled). Choosing a row closes Quick Access and opens the existing Game status overlay, Notifications drawer, or Library
+Actions sheet. **B**, **Escape**, or the target's close action returns to Quick Access
+with focus on the row that opened it; **B** or **Escape** from the sheet returns to the
+library with the previous game selected and the invoking focus restored. If a target
+disappears while open, such as the tracked session ending during Game status, its route
+is dropped and focus returns to the library instead of staying on a hidden control.
+D-pad, Tab, A/Enter and B/Escape follow the same rules in Grid, PS5ish and Compact; the
+theme only presents the host-owned sheet.
+
 Press **Game menu** (or **M** / **Menu** on a selected game in either **Grid** or
 **PS5ish**) to open the centered Game Options sheet offering **Play** (or **Play…**
 and any custom non-play file actions), **Game details**, **Add/Remove from

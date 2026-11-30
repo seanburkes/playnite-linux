@@ -5338,6 +5338,481 @@ public sealed class FullscreenLibrarySmokeTests
     }
 
     [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Quick_access_lists_host_destinations_and_nests_back_with_focus(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-quick-access-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var alpha = new Game(Guid.NewGuid(), "alpha", "Alpha") { IsInstalled = true };
+            var bravo = new Game(Guid.NewGuid(), "bravo", "Bravo") { IsInstalled = true };
+            var charlie = new Game(Guid.NewGuid(), "charlie", "Charlie") { IsInstalled = true };
+            await SeedFullscreenGamesAsync(path, token, alpha, bravo, charlie);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+            var notifications = new NotificationsApi(new FullscreenNotificationHost(osHost: null));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    model, new SteamPlayRequest(new Opener()), notifications: notifications);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var quickAccessButton = fullscreen.FindControl<Button>("QuickAccessButton")!;
+                    var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var destinations = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!;
+                    var closeQuickAccess = fullscreen.FindControl<Button>("CloseQuickAccessButton")!;
+                    var drawer = fullscreen.FindControl<Border>("NotificationsOverlay")!;
+                    var notificationRows = fullscreen.FindControl<StackPanel>("NotificationsList")!;
+                    var libraryActions = fullscreen.FindControl<Border>("LibraryActionsMenu")!;
+                    var hintText = fullscreen.FindControl<TextBlock>("ControllerHintText")!;
+
+                    string[] Labels() => destinations.Children.Cast<Button>()
+                        .Select(button => (string)button.Content!).ToArray();
+
+                    SelectGame(model, games, "Bravo");
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    Assert.True(quickAccessButton.IsEffectivelyVisible);
+                    Assert.Equal("Quick access", AutomationProperties.GetName(quickAccessButton));
+
+                    // The chrome button opens a host-owned sheet with no Now Playing row
+                    // until this window has a tracked session.
+                    quickAccessButton.Focus();
+                    Click(quickAccessButton);
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.Equal("Quick access", AutomationProperties.GetName(quickAccess));
+                    Assert.False(games.IsEffectivelyEnabled);
+                    Assert.Contains("Choose destination", hintText.Text);
+                    Assert.Equal(["Notifications", "Library Actions"], Labels());
+                    Assert.All(destinations.Children.Cast<Button>(),
+                        button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
+                    Assert.Same(destinations.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Tab is trapped inside the sheet and cycles through every destination.
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(closeQuickAccess, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(destinations.Children[0], fullscreen.FocusManager.GetFocusedElement());
+
+                    // Escape returns to the library with the same selection and invoking focus.
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.True(games.IsEffectivelyEnabled);
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    Assert.Same(quickAccessButton, fullscreen.FocusManager.GetFocusedElement());
+
+                    // The controller binding opens it; the notification row carries the unread count.
+                    games.Focus();
+                    fullscreen.HandleController(GamepadButton.QuickAccess);
+                    Assert.True(quickAccess.IsVisible);
+                    await notifications.PublishAsync(new NotificationMessage("sync", "Library synced."), token);
+                    await notifications.PublishAsync(
+                        new NotificationMessage("launch", "Launch failed.", NotificationType.Error), token);
+                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    Assert.Equal(["Notifications, 2 unread", "Library Actions"], Labels());
+                    Assert.Contains("2 unread", AutomationProperties.GetName(destinations.Children[0]));
+
+                    // Opening Notifications closes Quick Access and hands off to the existing drawer.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.True(drawer.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.False(games.IsEffectivelyEnabled);
+                    Assert.Equal(["Info: Library synced.", "Error: Launch failed."],
+                        notificationRows.Children.Cast<Button>().Select(row => row.Content));
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(notificationRows.Children[0], fullscreen.FocusManager.GetFocusedElement());
+                    Click((Button)notificationRows.Children[0]);
+                    PumpUntil(() => notificationRows.Children.Count == 1, token);
+
+                    // Back from a destination returns to Quick Access on the row that opened it.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.False(drawer.IsVisible);
+                    Assert.Equal(["Notifications, 1 unread", "Library Actions"], Labels());
+                    Assert.Same(destinations.Children[0], fullscreen.FocusManager.GetFocusedElement());
+
+                    // Library Actions hands off to the same sheet and Back nests again.
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.True(libraryActions.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.Contains("Choose action", hintText.Text);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.False(libraryActions.IsVisible);
+                    Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
+
+                    // The final Back restores the library selection, focus and enabled entry.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.True(quickAccessButton.IsEnabled);
+                    Assert.True(quickAccessButton.IsEnabled);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Quick_access_shows_now_playing_and_leaves_no_route_when_the_session_ends()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-quick-access-session-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var tracked = new Game(Guid.NewGuid(), "tracked", "A Tracked Game")
+            {
+                IsInstalled = true,
+                GameActions =
+                [
+                    new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" },
+                ],
+            };
+            var other = new Game(Guid.NewGuid(), "other", "B Other Game") { IsInstalled = true };
+            await SeedFullscreenGamesAsync(path, token, tracked, other);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            var rig = new StatusSessionRig(new ProcessIdentity(99201, 100201, 99201));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var sleepInhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    rig, rig, rig.Delay, TimeProvider.System, sleepInhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()), sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var playButton = fullscreen.FindControl<Button>("PlayButton")!;
+                    var overlay = fullscreen.FindControl<Border>("GameStatusOverlay")!;
+                    var state = fullscreen.FindControl<TextBlock>("GameStatusState")!;
+                    var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var quickAccessButton = fullscreen.FindControl<Button>("QuickAccessButton")!;
+                    var destinations = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!;
+
+                    string[] Labels() => destinations.Children.Cast<Button>()
+                        .Select(button => (string)button.Content!).ToArray();
+
+                    Assert.Equal(tracked.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    games.Focus();
+                    Click(playButton);
+                    await rig.Delay.WaitForEnterAsync(token);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+                    Assert.True(sessions.HasActiveSession);
+                    Assert.True(quickAccessButton.IsEnabled);
+
+                    // Now Playing is present only while the tracked session is active, and
+                    // Library Actions stays out while its sheet cannot run commands.
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.Equal(["Now Playing", "Notifications"], Labels());
+                    Assert.Same(destinations.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Empty(fullscreen.QuickAccessRouteStack);
+
+                    // F1 must not open the tracked-session overlay over the open sheet.
+                    fullscreen.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, "");
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.False(overlay.IsVisible);
+                    Assert.Empty(fullscreen.QuickAccessRouteStack);
+
+                    // The row opens the existing game-status overlay and Back nests to Quick Access.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.Equal(new[] { FullscreenRoutes.NowPlaying }, fullscreen.QuickAccessRouteStack);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.Empty(fullscreen.QuickAccessRouteStack);
+                    Assert.Same(destinations.Children[0], fullscreen.FocusManager.GetFocusedElement());
+
+                    // A target that disappears under the stack drops its route and never traps focus.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
+                    rig.IsProcessPresent = false;
+                    rig.Delay.ReleaseOnce();
+                    await fullscreen.OperationTask;
+                    Dispatcher.UIThread.RunJobs();
+                    PumpUntil(() => !overlay.IsVisible && !quickAccess.IsVisible
+                        && fullscreen.QuickAccessRouteStack.Count == 0, token);
+
+                    Assert.False(sessions.HasActiveSession);
+                    Assert.Empty(fullscreen.QuickAccessRouteStack);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.Equal(tracked.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Quick_access_drops_now_playing_when_the_session_ends_while_the_sheet_is_open()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-quick-access-open-session-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var tracked = new Game(Guid.NewGuid(), "tracked", "A Tracked Game")
+            {
+                IsInstalled = true,
+                GameActions =
+                [
+                    new GameAction { Type = GameActionType.File, IsPlayAction = true, Path = "/usr/bin/true" },
+                ],
+            };
+            await SeedFullscreenGamesAsync(path, token, tracked);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            var rig = new StatusSessionRig(new ProcessIdentity(99301, 100301, 99301));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                await using var sleepInhibition = new SessionSleepInhibition(new NoopSleepInhibition());
+                await using var sessions = new DesktopGameSessionManager(
+                    rig, rig, rig.Delay, TimeProvider.System, sleepInhibition,
+                    new SessionOptions { PollInterval = TimeSpan.FromMilliseconds(10), ExitConfirmationSamples = 1 });
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()), sessions);
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var overlay = fullscreen.FindControl<Border>("GameStatusOverlay")!;
+                    var state = fullscreen.FindControl<TextBlock>("GameStatusState")!;
+                    var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var destinations = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!;
+                    var closeQuickAccess = fullscreen.FindControl<Button>("CloseQuickAccessButton")!;
+
+                    string[] Labels() => destinations.Children.Cast<Button>()
+                        .Select(button => (string)button.Content!).ToArray();
+
+                    games.Focus();
+                    Click(fullscreen.FindControl<Button>("PlayButton")!);
+                    await rig.Delay.WaitForEnterAsync(token);
+                    PumpUntil(() => overlay.IsVisible && state.Text == "Running…", token);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.Equal(["Now Playing", "Notifications"], Labels());
+
+                    // The sheet stays open while the row's target disappears.
+                    rig.IsProcessPresent = false;
+                    rig.Delay.ReleaseOnce();
+                    await fullscreen.OperationTask;
+                    Dispatcher.UIThread.RunJobs();
+                    PumpUntil(() => !overlay.IsVisible
+                        && fullscreen.QuickAccessRouteStack.Count == 0
+                        && quickAccess.IsVisible
+                        && Labels().SequenceEqual(["Notifications", "Library Actions"]), token);
+
+                    Assert.False(sessions.HasActiveSession);
+                    Assert.Empty(fullscreen.QuickAccessRouteStack);
+                    var focused = fullscreen.FocusManager!.GetFocusedElement();
+                    Assert.IsAssignableFrom<Control>(focused);
+                    Assert.True(((Control)focused!).IsEffectivelyVisible);
+                    if (quickAccess.IsVisible)
+                    {
+                        Assert.Equal(["Notifications", "Library Actions"], Labels());
+                        Assert.True(ReferenceEquals(focused, closeQuickAccess)
+                            || destinations.Children.Contains(focused));
+                    }
+                    else
+                    {
+                        Assert.Same(games, focused);
+                    }
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Quick_access_shortcuts_do_not_collide_with_existing_fullscreen_actions()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-quick-access-keys-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var game = new Game(Guid.NewGuid(), "test", "Test Game") { IsInstalled = true };
+            await SeedFullscreenGamesAsync(path, token, game);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var quickAccessButton = fullscreen.FindControl<Button>("QuickAccessButton")!;
+                    var mainMenu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
+                    var gameMenu = fullscreen.FindControl<Border>("GameMenuOverlay")!;
+                    var drawer = fullscreen.FindControl<Border>("NotificationsOverlay")!;
+                    Assert.Equal(5, (int)GamepadButton.QuickAccess);
+
+                    // Q is the only keyboard opener for Quick Access.
+                    games.Focus();
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.False(mainMenu.IsVisible);
+                    Assert.False(gameMenu.IsVisible);
+                    Assert.False(drawer.IsVisible);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(quickAccess.IsVisible);
+
+                    // Start, M, N and F1 keep their existing destinations.
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(mainMenu.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(mainMenu.IsVisible);
+
+                    // Q is ignored while a sheet or the search keyboard owns input.
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(mainMenu.IsVisible);
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(mainMenu.IsVisible);
+
+                    games.Focus();
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    var search = fullscreen.FindControl<Border>("SearchPanel")!;
+                    Assert.False(quickAccessButton.IsEnabled);
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.True(search.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(search.IsVisible);
+                    Assert.True(quickAccessButton.IsEnabled);
+
+                    // Details no longer blocks the entry; opening Quick Access closes it.
+                    Click(fullscreen.FindControl<Button>("DetailsButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.True(fullscreen.FindControl<ScrollViewer>("DetailsPanel")!.IsVisible);
+                    Assert.True(quickAccessButton.IsEnabled);
+                    games.Focus();
+                    fullscreen.KeyPress(Key.Q, RawInputModifiers.None, PhysicalKey.Q, "q");
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.False(fullscreen.FindControl<ScrollViewer>("DetailsPanel")!.IsVisible);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(quickAccess.IsVisible);
+
+                    games.Focus();
+                    fullscreen.KeyPress(Key.M, RawInputModifiers.None, PhysicalKey.M, "m");
+                    Assert.True(gameMenu.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(gameMenu.IsVisible);
+
+                    games.Focus();
+                    fullscreen.KeyPress(Key.N, RawInputModifiers.None, PhysicalKey.N, "n");
+                    Assert.True(drawer.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(drawer.IsVisible);
+
+                    games.Focus();
+                    fullscreen.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, "");
+                    Assert.True(mainMenu.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, "");
+                    Assert.False(mainMenu.IsVisible);
+
+                    // Confirm and Back stay inside the open sheet and controller Start ignores it.
+                    fullscreen.HandleController(GamepadButton.QuickAccess);
+                    Assert.True(quickAccess.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.False(mainMenu.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.True(drawer.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.True(quickAccess.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.True(games.IsEffectivelyEnabled);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Confirmation_guards_resetting_fullscreen_settings_to_defaults(bool ps5ish)
