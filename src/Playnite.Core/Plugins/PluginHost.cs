@@ -22,6 +22,9 @@ public sealed class PluginHost : IDisposable
     private const string FullscreenClockFormatKey = "fullscreen.clock.format";
     private const string FullscreenHintsShowKey = "fullscreen.hints.show";
     private const string FullscreenQuickStatsShowKey = "fullscreen.quickStats.show";
+    private const string FullscreenUiSoundsEnabledKey = "fullscreen.audio.ui.enabled";
+    private const string FullscreenAmbientEnabledKey = "fullscreen.audio.ambient.enabled";
+    private const string FullscreenVolumeKey = "fullscreen.audio.volume";
     private const int MaxDiscoveryDepth = AddonInstallLayout.MaxDiscoveryDepth;
     private const int MaxSettingsFieldsPerPlugin = 64;
     private const int MaxSettingKeyLength = 128;
@@ -273,7 +276,7 @@ public sealed class PluginHost : IDisposable
     }
 
     /// <summary>
-    /// Reads the fullscreen clock, hints and quick-stats preferences from host state.
+    /// Reads the fullscreen display and audio preferences from host state.
     /// Missing or malformed values fall back to <see cref="FullscreenPreferences.Default"/>.
     /// </summary>
     public FullscreenPreferences GetFullscreenPreferences()
@@ -299,6 +302,11 @@ public sealed class PluginHost : IDisposable
                 ShowQuickStats = FullscreenPreferences.ParseBoolean(
                     values.GetValueOrDefault(FullscreenQuickStatsShowKey),
                     FullscreenPreferences.Default.ShowQuickStats),
+                UiSoundsEnabled = FullscreenPreferences.ParseBoolean(
+                    values.GetValueOrDefault(FullscreenUiSoundsEnabledKey), FullscreenPreferences.Default.UiSoundsEnabled),
+                AmbientAudioEnabled = FullscreenPreferences.ParseBoolean(
+                    values.GetValueOrDefault(FullscreenAmbientEnabledKey), FullscreenPreferences.Default.AmbientAudioEnabled),
+                Volume = FullscreenPreferences.ParseVolume(values.GetValueOrDefault(FullscreenVolumeKey)),
             };
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
@@ -309,7 +317,7 @@ public sealed class PluginHost : IDisposable
         }
     }
 
-    /// <summary>Persists the fullscreen clock, hints and quick-stats preferences to host state.</summary>
+    /// <summary>Persists the fullscreen display and audio preferences to host state.</summary>
     public bool SetFullscreenPreferences(FullscreenPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
@@ -335,6 +343,9 @@ public sealed class PluginHost : IDisposable
                     [FullscreenClockFormatKey] = FullscreenPreferences.ToStorageValue(preferences.ClockFormat),
                     [FullscreenHintsShowKey] = preferences.ShowControllerHints ? "true" : "false",
                     [FullscreenQuickStatsShowKey] = preferences.ShowQuickStats ? "true" : "false",
+                    [FullscreenUiSoundsEnabledKey] = preferences.UiSoundsEnabled ? "true" : "false",
+                    [FullscreenAmbientEnabledKey] = preferences.AmbientAudioEnabled ? "true" : "false",
+                    [FullscreenVolumeKey] = preferences.Volume.ToString(CultureInfo.InvariantCulture),
                 });
                 return true;
             }
