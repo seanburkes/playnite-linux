@@ -276,3 +276,40 @@ public interface IMetadataCapability
         PluginGameSnapshot game,
         CancellationToken cancellationToken);
 }
+
+/// <summary>One bounded Home shelf item with a short host-rendered reason line.</summary>
+public sealed record FullscreenHomeItem(
+    Guid GameId,
+    string Name,
+    string Reason,
+    string? StoreGameId = null,
+    Guid SourcePluginId = default,
+    string? CoverImage = null,
+    string? BackgroundImage = null);
+
+/// <summary>One named Home shelf, already bounded by the contributor.</summary>
+public sealed record FullscreenHomeShelf(
+    string Id,
+    string Title,
+    IReadOnlyList<FullscreenHomeItem> Items);
+
+/// <summary>Deterministic Home shelves produced for one deliberate route open.</summary>
+public sealed record FullscreenHomeSnapshot(
+    IReadOnlyList<FullscreenHomeShelf> Shelves,
+    long LibraryRevision);
+
+/// <summary>Explicit, local-only Home read request.</summary>
+public sealed record FullscreenHomeRequest(
+    string DatabasePath,
+    bool IncludeHidden = false,
+    int ContinueLimit = 6,
+    int DiscoverLimit = 6);
+
+/// <summary>Contributes the host-rendered fullscreen Home shelves from local library data.</summary>
+public interface IFullscreenHomeCapability
+{
+    /// <summary>Builds the bounded shelves for one route open; no network or per-item reads.</summary>
+    Task<FullscreenHomeSnapshot> GetHomeAsync(
+        FullscreenHomeRequest request,
+        CancellationToken cancellationToken);
+}

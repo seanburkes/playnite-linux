@@ -1956,11 +1956,11 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(games.IsEffectivelyEnabled);
                     Assert.Contains("Choose option", hintText.Text);
                     Assert.Equal(
-                        ["Select random game", "Library actions", "Settings", "Notifications", "Switch to desktop", "Exit Playnite"],
+                        ["Home", "Select random game", "Library actions", "Settings", "Notifications", "Switch to desktop", "Exit Playnite"],
                         menuActions.Children.Cast<Button>().Select(button => (string)button.Content!));
                     Assert.All(menuActions.Children.Cast<Button>(),
                         button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
-                    Assert.Same(random, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Same(menuActions.Children[0], fullscreen.FocusManager!.GetFocusedElement());
 
                     // Tab stays inside the sheet; Escape closes it and restores the invoking game list focus.
                     var menuButtons = menuActions.Children.Cast<Button>().ToArray();
@@ -5394,7 +5394,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("Quick access", AutomationProperties.GetName(quickAccess));
                     Assert.False(games.IsEffectivelyEnabled);
                     Assert.Contains("Choose destination", hintText.Text);
-                    Assert.Equal(["Notifications", "Library Actions"], Labels());
+                    Assert.Equal(["Home", "Notifications", "Library Actions"], Labels());
                     Assert.All(destinations.Children.Cast<Button>(),
                         button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
                     Assert.Same(destinations.Children[0], fullscreen.FocusManager!.GetFocusedElement());
@@ -5402,6 +5402,8 @@ public sealed class FullscreenLibrarySmokeTests
                     // Tab is trapped inside the sheet and cycles through every destination.
                     fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
                     Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                    Assert.Same(destinations.Children[2], fullscreen.FocusManager.GetFocusedElement());
                     fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
                     Assert.Same(closeQuickAccess, fullscreen.FocusManager.GetFocusedElement());
                     fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
@@ -5422,10 +5424,12 @@ public sealed class FullscreenLibrarySmokeTests
                     await notifications.PublishAsync(
                         new NotificationMessage("launch", "Launch failed.", NotificationType.Error), token);
                     await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                    Assert.Equal(["Notifications, 2 unread", "Library Actions"], Labels());
-                    Assert.Contains("2 unread", AutomationProperties.GetName(destinations.Children[0]));
+                    Assert.Equal(["Home", "Notifications, 2 unread", "Library Actions"], Labels());
+                    Assert.Contains("2 unread", AutomationProperties.GetName(destinations.Children[1]));
 
                     // Opening Notifications closes Quick Access and hands off to the existing drawer.
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
                     fullscreen.HandleController(GamepadButton.Accept);
                     Assert.True(drawer.IsVisible);
                     Assert.False(quickAccess.IsVisible);
@@ -5441,12 +5445,12 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.True(quickAccess.IsVisible);
                     Assert.False(drawer.IsVisible);
-                    Assert.Equal(["Notifications, 1 unread", "Library Actions"], Labels());
-                    Assert.Same(destinations.Children[0], fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Equal(["Home", "Notifications, 1 unread", "Library Actions"], Labels());
+                    Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
 
                     // Library Actions hands off to the same sheet and Back nests again.
                     fullscreen.HandleController(GamepadButton.Down);
-                    Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Same(destinations.Children[2], fullscreen.FocusManager.GetFocusedElement());
                     fullscreen.HandleController(GamepadButton.Accept);
                     Assert.True(libraryActions.IsVisible);
                     Assert.False(quickAccess.IsVisible);
@@ -5454,7 +5458,7 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.True(quickAccess.IsVisible);
                     Assert.False(libraryActions.IsVisible);
-                    Assert.Same(destinations.Children[1], fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Same(destinations.Children[2], fullscreen.FocusManager.GetFocusedElement());
 
                     // The final Back restores the library selection, focus and enabled entry.
                     fullscreen.HandleController(GamepadButton.Back);
@@ -5651,7 +5655,7 @@ public sealed class FullscreenLibrarySmokeTests
                     PumpUntil(() => !overlay.IsVisible
                         && fullscreen.QuickAccessRouteStack.Count == 0
                         && quickAccess.IsVisible
-                        && Labels().SequenceEqual(["Notifications", "Library Actions"]), token);
+                        && Labels().SequenceEqual(["Home", "Notifications", "Library Actions"]), token);
 
                     Assert.False(sessions.HasActiveSession);
                     Assert.Empty(fullscreen.QuickAccessRouteStack);
@@ -5660,7 +5664,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.True(((Control)focused!).IsEffectivelyVisible);
                     if (quickAccess.IsVisible)
                     {
-                        Assert.Equal(["Notifications", "Library Actions"], Labels());
+                        Assert.Equal(["Home", "Notifications", "Library Actions"], Labels());
                         Assert.True(ReferenceEquals(focused, closeQuickAccess)
                             || destinations.Children.Contains(focused));
                     }
@@ -5788,6 +5792,7 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Start);
                     Assert.True(quickAccess.IsVisible);
                     Assert.False(mainMenu.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Down);
                     fullscreen.HandleController(GamepadButton.Accept);
                     Assert.True(drawer.IsVisible);
                     Assert.False(quickAccess.IsVisible);
@@ -6117,6 +6122,382 @@ public sealed class FullscreenLibrarySmokeTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Home_queries_only_on_route_open_stays_bounded_and_invalidates_after_a_local_edit()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-home-10000-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var seeded = Enumerable.Range(0, 10_000)
+                .Select(index => new Game(Guid.NewGuid(), $"local-{index}", $"Game {index:D5}")
+                {
+                    IsInstalled = true,
+                })
+                .ToArray();
+            await SeedFullscreenGamesAsync(path, token, seeded);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            var plugin = new CouchLibraryPlugin();
+            Assert.True(host.RegisterBuiltIn(plugin));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1920, Height = 1080 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()))
+                {
+                    WindowState = WindowState.Normal,
+                    Width = 1920,
+                    Height = 1080,
+                };
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var home = fullscreen.FindControl<Border>("HomeOverlay")!;
+                    var continueShelf = fullscreen.FindControl<ListBox>("HomeContinueList")!;
+                    var discoverShelf = fullscreen.FindControl<ListBox>("HomeDiscoverList")!;
+                    var quickAccessButton = fullscreen.FindControl<Button>("QuickAccessButton")!;
+
+                    // Library load never touches Home data.
+                    Assert.False(home.IsVisible);
+                    Assert.Equal(0, plugin.QueryCount);
+
+                    Click(quickAccessButton);
+                    var first = System.Diagnostics.Stopwatch.StartNew();
+                    Click(fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "Home")));
+                    await fullscreen.HomeTask;
+                    first.Stop();
+                    Console.WriteLine($"Home first open (ms): {first.Elapsed.TotalMilliseconds:F2}");
+                    Assert.True(home.IsVisible);
+                    Assert.Equal(1, plugin.QueryCount);
+                    Assert.InRange(discoverShelf.ItemCount, 1, CouchLibraryPlugin.MaxShelfItems);
+                    Assert.Equal(0, continueShelf.ItemCount);
+                    Assert.InRange(discoverShelf.ItemCount + continueShelf.ItemCount,
+                        1, CouchLibraryPlugin.MaxShelfItems * 2);
+                    Assert.InRange(fullscreen.HomeArtworkLoads, 0, CouchLibraryPlugin.MaxShelfItems);
+
+                    // Reopening with the same revision and policy reuses the snapshot and stays
+                    // inside the existing one-frame navigation budget.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(home.IsVisible);
+                    Click(quickAccessButton);
+                    var warm = System.Diagnostics.Stopwatch.StartNew();
+                    Click(fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "Home")));
+                    await fullscreen.HomeTask;
+                    warm.Stop();
+                    Console.WriteLine($"Home warm open (ms): {warm.Elapsed.TotalMilliseconds:F2}");
+                    Assert.Equal(1, plugin.QueryCount);
+                    Assert.True(warm.Elapsed.TotalMilliseconds < 33,
+                        $"Home warm open took {warm.Elapsed.TotalMilliseconds:F2} ms.");
+                    fullscreen.HandleController(GamepadButton.Back);
+
+                    // A committed local edit advances the revision and the next open reloads.
+                    var database = await LibraryDatabase.OpenAsync(path, token);
+                    var fresh = new Game(Guid.NewGuid(), "fresh", "Fresh Play")
+                    {
+                        IsInstalled = true,
+                        LastActivity = DateTime.UtcNow,
+                        PlayCount = 1,
+                    };
+                    var hiddenFresh = new Game(Guid.NewGuid(), "hidden-fresh", "Hidden Fresh")
+                    {
+                        IsInstalled = true,
+                        Favorite = true,
+                        Hidden = true,
+                        LastActivity = DateTime.UtcNow.AddMinutes(1),
+                        PlayCount = 1,
+                    };
+                    await database.WriteAsync(async write =>
+                    {
+                        await write.Games.AddAsync(new StoredGame(fresh));
+                        await write.Games.AddAsync(new StoredGame(hiddenFresh));
+                        return true;
+                    }, token);
+
+                    Click(quickAccessButton);
+                    Click(fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "Home")));
+                    await fullscreen.HomeTask;
+                    Assert.Equal(2, plugin.QueryCount);
+                    var continueCards = Assert.IsAssignableFrom<IReadOnlyList<FullscreenHomeCard>>(
+                        continueShelf.ItemsSource).ToArray();
+                    Assert.Equal("Fresh Play", Assert.Single(continueCards).Name);
+                    Assert.DoesNotContain(continueCards,
+                        card => card.Name == "Hidden Fresh");
+                    Assert.InRange(discoverShelf.ItemCount, 1, CouchLibraryPlugin.MaxShelfItems);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Home_route_lists_bounded_shelves_from_quick_access_and_main_menu(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-home-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "alpha", "Alpha")
+                {
+                    IsInstalled = true,
+                    LastActivity = DateTime.UtcNow.AddDays(-1),
+                    PlayCount = 2,
+                },
+                new Game(Guid.NewGuid(), "bravo", "Bravo")
+                {
+                    IsInstalled = true,
+                    LastActivity = DateTime.UtcNow.AddDays(-3),
+                    PlayCount = 1,
+                },
+                new Game(Guid.NewGuid(), "charlie", "Charlie") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "delta", "Delta") { Favorite = true },
+                new Game(Guid.NewGuid(), "echo", "Hidden Echo") { Favorite = true, Hidden = true });
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            var plugin = new CouchLibraryPlugin();
+            Assert.True(host.RegisterBuiltIn(plugin));
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var home = fullscreen.FindControl<Border>("HomeOverlay")!;
+                    var continueShelf = fullscreen.FindControl<ListBox>("HomeContinueList")!;
+                    var discoverShelf = fullscreen.FindControl<ListBox>("HomeDiscoverList")!;
+                    var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var destinations = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!;
+                    var menu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
+
+                    SelectGame(model, games, "Bravo");
+                    Assert.False(home.IsVisible);
+                    Assert.Equal(0, plugin.QueryCount);
+
+                    // Home is a deliberate Quick Access destination, never a startup surface.
+                    var quickAccessButton = fullscreen.FindControl<Button>("QuickAccessButton")!;
+                    quickAccessButton.Focus();
+                    Click(quickAccessButton);
+                    Assert.True(quickAccess.IsVisible);
+                    var homeRow = Assert.Single(destinations.Children.OfType<Button>(),
+                        button => Equals(button.Content, "Home"));
+                    Assert.Contains("Open Home", AutomationProperties.GetName(homeRow));
+                    Click(homeRow);
+                    await fullscreen.HomeTask;
+                    Assert.True(home.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.False(games.IsEffectivelyEnabled);
+                    Assert.Equal(1, plugin.QueryCount);
+                    Assert.Equal(1, fullscreen.HomeOpenCount);
+
+                    var continueCards = Assert.IsAssignableFrom<IReadOnlyList<FullscreenHomeCard>>(
+                        continueShelf.ItemsSource).ToArray();
+                    var discoverCards = Assert.IsAssignableFrom<IReadOnlyList<FullscreenHomeCard>>(
+                        discoverShelf.ItemsSource).ToArray();
+                    Assert.InRange(continueCards.Length, 1, CouchLibraryPlugin.MaxShelfItems);
+                    Assert.InRange(discoverCards.Length, 1, CouchLibraryPlugin.MaxShelfItems);
+                    Assert.All(continueCards.Concat(discoverCards),
+                        card => Assert.False(string.IsNullOrWhiteSpace(card.Reason)));
+                    Assert.Equal(["Alpha", "Bravo"], continueCards.Select(card => card.Name));
+                    Assert.DoesNotContain(continueCards.Concat(discoverCards), card => card.Name == "Hidden Echo");
+                    Assert.Contains(discoverCards, card => card.Name == "Charlie");
+                    Assert.Contains(discoverCards, card => card.Name == "Delta");
+                    Assert.Contains("played", continueCards[0].Reason, StringComparison.OrdinalIgnoreCase);
+
+                    // Back returns to the library with the same selection and invoking focus.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(home.IsVisible);
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    Assert.Same(quickAccessButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // The Main Menu offers the same host-owned route.
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(menu.IsVisible);
+                    Click(fullscreen.FindControl<Button>("MainMenuHomeButton")!);
+                    await fullscreen.HomeTask;
+                    Assert.True(home.IsVisible);
+                    Assert.False(menu.IsVisible);
+                    Assert.Equal(2, fullscreen.HomeOpenCount);
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(home.IsVisible);
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.True(games.IsEffectivelyEnabled);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Home_card_opens_the_existing_details_path_and_play_uses_the_existing_launcher()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-home-play-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var steam = new Game(Guid.NewGuid(), "220", "Half-Life 2")
+            {
+                PluginId = StoreCatalog.SteamPluginId,
+                IsInstalled = true,
+                LastActivity = DateTime.UtcNow.AddHours(-2),
+                PlayCount = 3,
+            };
+            await SeedFullscreenGamesAsync(path, token, steam, new Game(Guid.NewGuid(), "other", "Other") { IsInstalled = true });
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
+            Assert.True(host.RegisterBuiltIn(new CouchLibraryPlugin()));
+            var opener = new Opener();
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(opener));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    var homeRow = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "Home"));
+                    Click(homeRow);
+                    await fullscreen.HomeTask;
+                    var continueShelf = fullscreen.FindControl<ListBox>("HomeContinueList")!;
+                    Assert.Equal("Half-Life 2", Assert.IsType<FullscreenHomeCard>(continueShelf.SelectedItem).Name);
+                    // Accept opens the existing details/selection path for the chosen game.
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    PumpUntil(() => details.IsVisible
+                        && games.SelectedItem is LibraryRow row && row.Id == steam.Id, token);
+                    await fullscreen.OperationTask;
+                    Assert.False(fullscreen.FindControl<Border>("HomeOverlay")!.IsVisible);
+                    Assert.True(details.IsVisible);
+                    Assert.Equal(steam.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+
+                    // Play still hands off through SteamPlayRequest.
+                    Click(fullscreen.FindControl<Button>("PlayButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.Contains(opener.Requests, request => request.Arguments.Any(argument => argument.Contains("220")));
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.Equal(steam.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Home_is_empty_without_games_and_restores_the_library()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-home-empty-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new CouchLibraryPlugin()));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    var homeRow = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "Home"));
+                    Click(homeRow);
+                    await fullscreen.HomeTask;
+
+                    var home = fullscreen.FindControl<Border>("HomeOverlay")!;
+                    Assert.True(home.IsVisible);
+                    Assert.Equal(0, fullscreen.FindControl<ListBox>("HomeContinueList")!.ItemCount);
+                    Assert.Equal(0, fullscreen.FindControl<ListBox>("HomeDiscoverList")!.ItemCount);
+                    Assert.True(fullscreen.FindControl<TextBlock>("HomeEmptyText")!.IsVisible);
+                    Assert.Same(fullscreen.FindControl<Button>("CloseHomeButton"),
+                        fullscreen.FocusManager!.GetFocusedElement());
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(home.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
 
     private static async Task InFullscreenWithHeroAsync(
         PluginHost host, Func<FullscreenLibraryWindow, Task> action, CancellationToken token)

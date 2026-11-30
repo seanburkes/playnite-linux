@@ -64,6 +64,7 @@ public sealed class PluginHost : IDisposable
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OwnerPluginId, IMetadataCapability Capability)> metadataIndex =
         new(StringComparer.Ordinal);
+    private readonly List<(string PluginId, IFullscreenHomeCapability Capability)> fullscreenHomeIndex = [];
     private readonly Dictionary<string, IPluginSettingsCapability> settingsIndex =
         new(StringComparer.Ordinal);
 
@@ -1570,8 +1571,7 @@ public sealed class PluginHost : IDisposable
 
     /// <summary>Returns active metadata providers, activating any pending lazy metadata plugins.</summary>
     public IReadOnlyList<IMetadataCapability> GetMetadataProviders()
-    {
-        var pending = SnapshotLazyEntries(PluginCapabilityKind.Metadata);
+    {        var pending = SnapshotLazyEntries(PluginCapabilityKind.Metadata);
         foreach (var lazyEntry in pending)
         {
             ActivateEntry(lazyEntry);
@@ -1584,6 +1584,16 @@ public sealed class PluginHost : IDisposable
                 .Select(item => item.Capability)
                 .OrderBy(item => item.ProviderId, StringComparer.Ordinal)
                 .ToArray();
+        }
+    }
+
+    /// <summary>Returns active fullscreen Home contributors in registration order.</summary>
+    public IReadOnlyList<IFullscreenHomeCapability> GetFullscreenHomeProviders()
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            return fullscreenHomeIndex.Select(item => item.Capability).ToArray();
         }
     }
 
@@ -1764,6 +1774,7 @@ public sealed class PluginHost : IDisposable
             eventIndex.Clear();
             uiSlotIndex.Clear();
             metadataIndex.Clear();
+            fullscreenHomeIndex.Clear();
             settingsIndex.Clear();
             leases = packageUsage.Values.ToArray();
             packageUsage.Clear();
@@ -2629,6 +2640,14 @@ public sealed class PluginHost : IDisposable
             }
         }
 
+        foreach (var homeProvider in registration.FullscreenHomeProviders)
+        {
+            if (homeProvider is not null)
+            {
+                fullscreenHomeIndex.Add((entry.Descriptor.Id, homeProvider));
+            }
+        }
+
         if (registration.Settings is not null)
         {
             settingsIndex[entry.Descriptor.Id] = registration.Settings;
@@ -2738,6 +2757,8 @@ public sealed class PluginHost : IDisposable
                 metadataIndex.Remove(providerId);
             }
         }
+
+        fullscreenHomeIndex.RemoveAll(item => string.Equals(item.PluginId, entry.Descriptor.Id, StringComparison.Ordinal));
 
         settingsIndex.Remove(entry.Descriptor.Id);
     }
