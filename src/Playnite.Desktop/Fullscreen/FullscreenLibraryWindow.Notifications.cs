@@ -62,6 +62,8 @@ public sealed partial class FullscreenLibraryWindow
         {
             UpdateNotificationRows(messages);
         }
+
+        RefreshQuickAccessAfterNotificationChange();
     }
 
     private void UpdateNotificationRows(IReadOnlyList<NotificationMessage> messages)
@@ -111,14 +113,14 @@ public sealed partial class FullscreenLibraryWindow
         }
     }
 
-    private void OpenNotifications(bool fromMainMenu, Control? returnFocus = null)
+    private void OpenNotifications(bool fromMainMenu, Control? returnFocus = null, bool fromQuickAccess = false)
     {
         notificationsFromMainMenu = fromMainMenu;
         if (fromMainMenu)
         {
             MainMenuPanel.IsVisible = false;
         }
-        else
+        else if (!fromQuickAccess)
         {
             sheetReturnFocus = returnFocus ?? FocusManager?.GetFocusedElement() as Control;
         }
@@ -137,10 +139,17 @@ public sealed partial class FullscreenLibraryWindow
 
     private void CloseNotifications()
     {
+        var fromQuickAccess = IsQuickAccessTarget(FullscreenRoutes.Notifications);
         NotificationsPanel.IsVisible = false;
         NotificationRows.Children.Clear();
         var returnToMenu = notificationsFromMainMenu;
         notificationsFromMainMenu = false;
+        if (fromQuickAccess)
+        {
+            ReturnToQuickAccess(FullscreenRoutes.Notifications);
+            return;
+        }
+
         MainMenuPanel.IsVisible = returnToMenu;
         UpdateSheetState();
         UpdateControllerHints();

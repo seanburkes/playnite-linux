@@ -6,6 +6,7 @@ public enum GamepadButton : byte
 {
     Accept = 0,
     Back = 1,
+    QuickAccess = 5,
     Start = 6,
     LeftShoulder = 9,
     RightShoulder = 10,

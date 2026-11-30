@@ -42,14 +42,16 @@ public sealed partial class FullscreenLibraryWindow
 
     private Control[] ConfirmationFocusOrder() => [CancelConfirmationButton, ConfirmConfirmationButton];
 
-    private void ShowGameStatusOverlay(LibraryRow row, bool isPlayAction)
+    private void ShowGameStatusOverlay(LibraryRow row, bool isPlayAction, bool fromQuickAccess = false)
     {
         if (fullscreenClosed || lifetime.IsCancellationRequested)
         {
             return;
         }
 
-        gameStatusReturnFocus = FocusManager?.GetFocusedElement() as Control ?? games;
+        gameStatusReturnFocus = fromQuickAccess
+            ? null
+            : FocusManager?.GetFocusedElement() as Control ?? games;
         gameStatusStopPending = false;
         gameStatusStopRetry = false;
         SetStopButtonState("Stop game", enabled: true);
@@ -79,17 +81,18 @@ public sealed partial class FullscreenLibraryWindow
         HideOverlayButton.Focus(NavigationMethod.Directional);
     }
 
-    private void ReopenGameStatusOverlay()
+    private bool ReopenGameStatusOverlay(bool fromQuickAccess = false)
     {
         if (GameStatusPanel.IsVisible
             || ConfirmationSheet.IsVisible
             || returnGame is not Guid id
             || model.Rows.FirstOrDefault(row => row.Id == id) is not { } row)
         {
-            return;
+            return false;
         }
 
-        ShowGameStatusOverlay(row, isPlayAction: true);
+        ShowGameStatusOverlay(row, isPlayAction: true, fromQuickAccess: fromQuickAccess);
+        return GameStatusPanel.IsVisible;
     }
 
     private void UpdateGameStatus(ActiveGameSession session)
@@ -167,9 +170,10 @@ public sealed partial class FullscreenLibraryWindow
         Control<TextBlock>("GameStatusElapsed").Text = $"Played {FormatElapsed(gameStatusElapsedBase + sinceUpdate)}";
     }
 
-    private void HideGameStatusOverlay(bool restoreFocus)
+    private void HideGameStatusOverlay(bool restoreFocus, bool returnToQuickAccess = true)
     {
         var wasVisible = GameStatusPanel.IsVisible;
+        var fromQuickAccess = IsQuickAccessTarget(FullscreenRoutes.NowPlaying);
         GameStatusPanel.IsVisible = false;
         gameStatusStopPending = false;
         gameStatusStopRetry = false;
@@ -177,12 +181,32 @@ public sealed partial class FullscreenLibraryWindow
         StopGameStatusTimer();
         gameStatusCover?.Dispose();
         gameStatusCover = null;
-        if (!wasVisible)
+        if (!wasVisible && !fromQuickAccess)
         {
             return;
         }
 
         UpdateControllerHints();
+        if (fromQuickAccess)
+        {
+            gameStatusReturnFocus = null;
+            if (!fullscreenClosed && !lifetime.IsCancellationRequested)
+            {
+                if (returnToQuickAccess)
+                {
+                    ReturnToQuickAccess(FullscreenRoutes.NowPlaying);
+                }
+                else
+                {
+                    // The target disappeared without a Back; drop the route instead of
+                    // leaving Quick Access pointed at a session that no longer exists.
+                    CloseQuickAccess();
+                }
+            }
+
+            return;
+        }
+
         if (restoreFocus)
         {
             RestoreGameStatusFocus();
@@ -240,7 +264,7 @@ public sealed partial class FullscreenLibraryWindow
         {
             if (sessions is null)
             {
-                HideGameStatusOverlay(restoreFocus: true);
+                HideGameStatusOverlay(restoreFocus: true, returnToQuickAccess: false);
                 return;
             }
 
@@ -264,7 +288,7 @@ public sealed partial class FullscreenLibraryWindow
             if (generation == gameStatusStopGeneration && !fullscreenClosed)
             {
                 SetStatus("The game session already ended.");
-                HideGameStatusOverlay(restoreFocus: true);
+                HideGameStatusOverlay(restoreFocus: true, returnToQuickAccess: false);
             }
         }
         catch (Exception exception)

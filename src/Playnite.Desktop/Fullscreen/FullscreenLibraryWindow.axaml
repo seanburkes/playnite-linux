@@ -457,6 +457,8 @@
     </Grid>
     <DockPanel Classes="library-chrome" Margin="32,28,32,0">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+        <Button x:Name="QuickAccessButton" Content="Quick access" Click="OnOpenQuickAccess"
+                AutomationProperties.Name="Quick access" />
         <Button x:Name="NotificationsButton" Click="OnOpenNotifications" AutomationProperties.Name="Notifications">
           <StackPanel Orientation="Horizontal" Spacing="8">
             <TextBlock Text="Notifications" />
@@ -738,6 +740,23 @@
                        IsVisible="{Binding #StatusText.Text, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
                        AutomationProperties.LiveSetting="Polite" />
           </StackPanel>
+        </Grid>
+      </Border>
+    </Border>
+    <Border x:Name="QuickAccessOverlay" Grid.RowSpan="6" IsVisible="False" Background="{StaticResource FilterSheetScrim}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Quick access">
+      <Border Width="400" HorizontalAlignment="Right" Margin="24" CornerRadius="12" Padding="24"
+              Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="16">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Quick access" Classes="h1" />
+            <TextBlock Text="D-pad / Tab: Navigate · A / Enter: Open · B / Esc: Back"
+                       Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+          <StackPanel x:Name="QuickAccessDestinations" Grid.Row="1" Spacing="4" />
+          <Button x:Name="CloseQuickAccessButton" Grid.Row="2" Classes="secondary-cta overlay-menu-item"
+                  Content="Back to library" Click="OnCloseQuickAccess" AutomationProperties.Name="Back to library" />
         </Grid>
       </Border>
     </Border>
