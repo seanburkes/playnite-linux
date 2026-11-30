@@ -115,7 +115,7 @@ src/Playnite.Core/Paths.cs	*	d6401f1f07c69474d0ce395797ab694bedf019e7	pull/68
 src/Playnite.Core/PlayTimeFormatter.cs	*	29f665a47aa385cafbf87538c4465a8ee70badef	pull/67
 src/Playnite.Core/PlaynitePaths.cs	p5-002	a37890f33110c70b8411bac4457d16e0aa41822f	pull/116
 src/Playnite.Core/Plugins/FilePluginSettingsStore.cs	p7-004	5124b6dc6c6a8c19eecdc09470f0e8691dac3987	pull/266
-src/Playnite.Core/Plugins/FullscreenPreferences.cs	p7-004	691a1cc521352509ffe732e4b6f0f2c7d5266fe8	pull/285
+src/Playnite.Core/Plugins/FullscreenPreferences.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
 src/Playnite.Core/Plugins/IPlaynitePlugin.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
 src/Playnite.Core/Plugins/PluginCapabilities.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
 src/Playnite.Core/Plugins/PluginHost.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
@@ -155,10 +155,12 @@ src/Playnite.Desktop/AssemblyMarker.cs	p2-001	9afd818ae8a695e921bb98f386bfceb83d
 src/Playnite.Desktop/AssemblyMarker.cs	p2-002	abdb82bedd0bcadfe93c1fc6f11937c55b116b7c	pull/37
 src/Playnite.Desktop/Fullscreen/FullscreenArtwork.cs	p7-004	f24c096a97899b695045089d2ab374de24a7c6ca	pull/277
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.HeroStats.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Media.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Notifications.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Overlays.cs	p7-004	8b87b78eb3049fca4eb6ec70e4652ae333251b86	pull/288
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
+src/Playnite.Desktop/Fullscreen/FullscreenMediaLocator.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
 src/Playnite.Desktop/Fullscreen/FullscreenNotificationHost.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/Fullscreen/FullscreenTheme.cs	p7-004	f24c096a97899b695045089d2ab374de24a7c6ca	pull/277
 src/Playnite.Desktop/Integration/SteamPlayRequest.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
@@ -303,6 +305,7 @@ src/Playnite.Platform.Linux/LinuxEnvironment.cs	*	d6401f1f07c69474d0ce395797ab69
 src/Playnite.Platform.Linux/LinuxFileSystem.cs	*	d6401f1f07c69474d0ce395797ab694bedf019e7	pull/68
 src/Playnite.Platform.Linux/LinuxPaths.cs	p5-002	a37890f33110c70b8411bac4457d16e0aa41822f	pull/116
 src/Playnite.Platform.Linux/LinuxRegularFileProbe.cs	p6-010	b4481e7d00ede1039db339bf2957491af951d3c8	pull/271
+src/Playnite.Platform.Linux/SdlAudioPlayer.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
 src/Playnite.Platform.Linux/SdlGamepad.cs	p7-004	93daa30982bd4cc5bf5f55f2f09935d8e1f1267d	pull/250
 src/Playnite.Platform.Linux/Sessions/LinuxGameProcess.cs	p5-004	064e261b5bffa6c434515b9851160a21fd0e317d	pull/120
 src/Playnite.Platform.Linux/Sessions/LinuxProcStat.cs	p5-004	064e261b5bffa6c434515b9851160a21fd0e317d	pull/120
@@ -588,6 +591,7 @@ tests/Playnite.Smoke.Tests/p7-002/DialogChromeTests.cs	p7-002	1ad4a9c55f890ae956
 tests/Playnite.Smoke.Tests/p7-004/AddonPackageManagerSmokeTests.cs	p7-004	62a3e4f708cf9a1dd1c7f980b318af4e576eff65	pull/273
 tests/Playnite.Smoke.Tests/p7-004/DescriptionTextFormatterTests.cs	p7-004	a7ccd60ccbabef804e394285685890cb7eaaf955	pull/286
 tests/Playnite.Smoke.Tests/p7-004/FullscreenLibrarySmokeTests.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
+tests/Playnite.Smoke.Tests/p7-004/FullscreenMediaLocatorTests.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
 tests/Playnite.Smoke.Tests/p7-004/FullscreenNotificationHostTests.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 tests/Playnite.Smoke.Tests/p7-004/GameSessionExperienceSmokeTests.cs	p7-004	325f12215044170989dd7b4bfad003277a7ec52b	pull/246
 tests/Playnite.Smoke.Tests/p7-004/LibraryExperienceSmokeTests.cs	p7-004	adfc74619c7f5b5805a0c230011187c120cf6b59	pull/245
