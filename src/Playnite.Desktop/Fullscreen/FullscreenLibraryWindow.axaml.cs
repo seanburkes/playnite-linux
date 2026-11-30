@@ -45,6 +45,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     private readonly HeroicPlayRequest heroicPlay;
     private readonly LunaPlayRequest lunaPlay;
     private readonly Dictionary<Image, FullscreenArtwork> carouselCovers = [];
+    private readonly List<Button> searchLetterKeys = [];
+    private bool searchCapsEnabled;
     private FullscreenTheme theme = FullscreenTheme.Grid;
     private ResourceDictionary? showcasePalette;
     private LibraryArtworkLoader? artworkLoader;
@@ -99,16 +101,27 @@ public sealed partial class FullscreenLibraryWindow : Window
             UpdateLibraryCount();
             UpdateShowcase();
         };
+        var keys = Control<UniformGrid>("SearchKeys");
         foreach (var key in "abcdefghijklmnopqrstuvwxyz0123456789")
         {
-            var button = new Button { Content = key.ToString() };
-            button.Click += (_, _) => SearchEditor.Text += key;
-            Control<UniformGrid>("SearchKeys").Children.Add(button);
+            var button = new Button { Content = key.ToString(), Tag = key.ToString() };
+            AutomationProperties.SetName(button, $"Insert {key}");
+            button.Click += (_, _) => SearchEditor.Text += button.Content as string ?? "";
+            keys.Children.Add(button);
+            if (char.IsAsciiLetter(key))
+            {
+                searchLetterKeys.Add(button);
+            }
         }
         Closed += (_, _) =>
         {
             fullscreenClosed = true;
             this.notifications.Changed -= OnNotificationsChanged;
+            if (sessions is not null)
+            {
+                sessions.SessionUpdated -= OnSessionUpdated;
+            }
+            HideGameStatusOverlay(restoreFocus: false);
             CancelHeroStats();
             StopController();
             StopClock();
@@ -192,7 +205,15 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (args.Key == Key.F1)
         {
             args.Handled = true;
-            ToggleMainMenu();
+            if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible)
+            {
+                ReopenGameStatusOverlay();
+            }
+            else
+            {
+                ToggleMainMenu();
+            }
+
             return;
         }
 
@@ -201,7 +222,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             args.Handled = true;
             Back();
         }
-        else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible)
+        else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible
+            || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible)
         {
             var button = args.Key switch
             {
@@ -487,7 +509,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             var plan = explicitAction is null
                 ? GameLaunchPlanner.TryBuildLaunchRequest(storedGame, null, model.Plugins)
                 : GameLaunchPlanner.TryBuildFileActionRequest(storedGame, explicitAction, model.Plugins);
-            var (result, failed, returnToDetails) = await TrackPlanAsync(game, plan);
+            var (result, failed, returnToDetails) =
+                await TrackPlanAsync(game, plan, explicitAction is null || explicitAction.IsPlayAction);
             SetLaunchStatus(game, result, failed);
             if (!lifetime.IsCancellationRequested)
             {
@@ -541,7 +564,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         return await TrackPlanAsync(game, plan);
     }
 
-    private async Task<(string Status, bool Failed, bool ReturnToDetails)> TrackPlanAsync(LibraryRow game, LaunchPlanResult plan)
+    private async Task<(string Status, bool Failed, bool ReturnToDetails)> TrackPlanAsync(
+        LibraryRow game, LaunchPlanResult plan, bool isPlayAction = true)
     {
         if (plan.Request is null)
         {
@@ -551,6 +575,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         trackedLaunch = true;
         try
         {
+            ShowGameStatusOverlay(game, isPlayAction);
             await model.TryPublishSessionEventAsync(
                 PluginEvents.GameStarting,
                 game.Id,
@@ -580,12 +605,28 @@ public sealed partial class FullscreenLibraryWindow : Window
         finally
         {
             trackedLaunch = false;
+            HideGameStatusOverlay(restoreFocus: false);
         }
     }
 
     private void OnSessionUpdated(ActiveGameSession session) => Dispatcher.Post(() =>
     {
-        if (trackedLaunch && !lifetime.IsCancellationRequested && returnGame == session.GameId && IsVisible)
+        if (fullscreenClosed || lifetime.IsCancellationRequested || returnGame != session.GameId)
+        {
+            return;
+        }
+
+        if (GameStatusPanel.IsVisible)
+        {
+            UpdateGameStatus(session);
+        }
+
+        if (session.State is GameSessionState.Stopped or GameSessionState.Cancelled or GameSessionState.Failed)
+        {
+            HideGameStatusOverlay(restoreFocus: true);
+        }
+
+        if (trackedLaunch && IsVisible)
         {
             SetStatus(session.StatusMessage);
         }
@@ -869,7 +910,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     }
 
     private TextBox SearchEditor => Control<TextBox>("SearchInput");
-    private StackPanel SearchControls => Control<StackPanel>("SearchPanel");
+    private Border SearchControls => Control<Border>("SearchPanel");
+    private Button CapsToggle => Control<Button>("CapsButton");
 
     private void OnSearch(object? sender, RoutedEventArgs args)
     {
@@ -878,6 +920,29 @@ public sealed partial class FullscreenLibraryWindow : Window
         SearchControls.IsVisible = true;
         UpdateControllerHints();
         Control<UniformGrid>("SearchKeys").Children[0].Focus(NavigationMethod.Directional);
+    }
+
+    private void OnToggleCaps(object? sender, RoutedEventArgs args) => SetSearchCaps(!searchCapsEnabled);
+
+    private void SetSearchCaps(bool enabled)
+    {
+        searchCapsEnabled = enabled;
+        CapsToggle.Content = $"Caps: {(enabled ? "On" : "Off")}";
+        AutomationProperties.SetName(CapsToggle, (string)CapsToggle.Content);
+        foreach (var button in searchLetterKeys)
+        {
+            var key = (string)button.Tag!;
+            button.Content = enabled ? key.ToUpperInvariant() : key;
+            AutomationProperties.SetName(button, $"Insert {button.Content}");
+        }
+    }
+
+    private void OnSearchKey(object? sender, RoutedEventArgs args)
+    {
+        if (sender is Button { Content: string text })
+        {
+            SearchEditor.Text += text;
+        }
     }
 
     private void OnSearchKeyDown(object? sender, KeyEventArgs args)
@@ -1084,7 +1149,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         !busy && !SearchControls.IsVisible && !LibraryActionsPanel.IsVisible
         && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
-        && !NotificationsPanel.IsVisible
+        && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
         && !DetailsScroller.IsVisible;
 
     private void OpenMainMenu()
@@ -1292,6 +1357,19 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        ShowConfirmation(
+            "Reset fullscreen settings",
+            "Reset every fullscreen setting and the theme to their defaults?",
+            "Reset defaults",
+            () =>
+            {
+                ApplyResetSettings();
+                return Task.CompletedTask;
+            });
+    }
+
+    private void ApplyResetSettings()
+    {
         var preferencesSaved = model.Plugins.SetFullscreenPreferences(FullscreenPreferences.Default);
         var themeSaved = model.Plugins.SetActiveFullscreenThemeId(FullscreenTheme.Grid.Id);
         preferences = FullscreenPreferences.Default;
@@ -1317,8 +1395,23 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void OnExitPlaynite(object? sender, RoutedEventArgs args)
     {
-        if (RefuseWhileGameRunning())
+        if (trackedLaunch || sessions?.HasActiveSession == true)
         {
+            ShowConfirmation(
+                "Exit Playnite",
+                "A game session is still running. Exit Playnite and end the session?",
+                "Exit Playnite",
+                async () =>
+                {
+                    if (sessions is not null)
+                    {
+                        await sessions.CancelAndWaitActiveSessionAsync();
+                    }
+
+                    exitApplicationRequested = true;
+                    CloseMainMenu(restoreFocus: false);
+                    Close();
+                });
             return;
         }
 
@@ -1405,6 +1498,11 @@ public sealed partial class FullscreenLibraryWindow : Window
             || MainMenuPanel.IsVisible
             || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible;
+        if (SearchControls.IsVisible)
+        {
+            SetSearchCaps(false);
+        }
+
         SearchControls.IsVisible = false;
         LibraryActionsPanel.IsVisible = false;
         GameMenuPanel.IsVisible = false;
@@ -2014,7 +2112,15 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void Back()
     {
-        if (NotificationsPanel.IsVisible)
+        if (ConfirmationSheet.IsVisible)
+        {
+            CloseConfirmation();
+        }
+        else if (GameStatusPanel.IsVisible)
+        {
+            HideGameStatusOverlay(restoreFocus: true);
+        }
+        else if (NotificationsPanel.IsVisible)
         {
             CloseNotifications();
         }
@@ -2088,7 +2194,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
 
             status.Text = input.ConnectedCount > 0
-                ? FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
+                ? ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible
+                    || FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
                     || MainMenuPanel.IsVisible || SettingsPanel.IsVisible
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
@@ -2127,7 +2234,11 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void UpdateControllerHints()
     {
-        Control<TextBlock>("ControllerHintText").Text = NotificationsPanel.IsVisible
+        Control<TextBlock>("ControllerHintText").Text = ConfirmationSheet.IsVisible
+            ? "Left / Right: Choose · A / Enter: Confirm · B / Esc: Cancel"
+            : GameStatusPanel.IsVisible
+                ? "Left / Right: Hide overlay or stop game · A / Enter: Select · B / Esc: Hide overlay"
+            : NotificationsPanel.IsVisible
             ? "D-Pad / Tab: Choose notification · A / Enter: Dismiss · B / Esc: Back"
             : SettingsPanel.IsVisible
                 ? "D-Pad / Tab: Choose setting · A / Enter: Change · B / Esc: Back"
@@ -2169,6 +2280,10 @@ public sealed partial class FullscreenLibraryWindow : Window
             {
                 Back();
             }
+            else if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible)
+            {
+                ReopenGameStatusOverlay();
+            }
             else
             {
                 OpenMainMenu();
@@ -2178,6 +2293,18 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         var focused = FocusManager?.GetFocusedElement();
+        if (ConfirmationSheet.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused, ConfirmationFocusOrder());
+            return;
+        }
+
+        if (GameStatusPanel.IsVisible)
+        {
+            NavigateOverlayMenu(button, focused, GameStatusFocusOrder());
+            return;
+        }
+
         if (NotificationsPanel.IsVisible)
         {
             NavigateOverlayMenu(button, focused, NotificationFocusOrder());
@@ -2365,8 +2492,22 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         var keys = Control<UniformGrid>("SearchKeys").Children.ToArray();
-        Control[] order = [.. keys, Control<Button>("SpaceButton"), Control<Button>("EraseButton"),
+        Control[] actions = [Control<Button>("SpaceButton"), Control<Button>("EraseButton"),
             Control<Button>("ClearButton"), Control<Button>("ApplyButton"), Control<Button>("CancelSearchButton")];
+        Control[] symbols = [CapsToggle, Control<Button>("DashButton"), Control<Button>("ApostropheButton"),
+            Control<Button>("ColonButton")];
+        if (button is GamepadButton.Up or GamepadButton.Down && focused is Control current)
+        {
+            var (from, to) = button == GamepadButton.Down ? (actions, symbols) : (symbols, actions);
+            var rowIndex = Array.IndexOf(from, current);
+            if (rowIndex >= 0)
+            {
+                to[Math.Min(rowIndex, to.Length - 1)].Focus(NavigationMethod.Directional);
+                return;
+            }
+        }
+
+        Control[] order = [.. keys, .. actions, .. symbols];
         MoveFocus(order, focused, button, 10);
     }
 

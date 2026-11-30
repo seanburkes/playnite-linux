@@ -342,17 +342,36 @@
         <Button x:Name="DetailsButton" Content="Game details" Click="OnDetails" />
       </WrapPanel>
       <TextBlock x:Name="ControllerText" Classes="muted" AutomationProperties.LiveSetting="Polite" />
-      <StackPanel x:Name="SearchPanel" IsVisible="False" Spacing="8">
-        <TextBox x:Name="SearchInput" AutomationProperties.Name="Search games" KeyDown="OnSearchKeyDown" />
-        <UniformGrid x:Name="SearchKeys" Columns="10" />
-        <WrapPanel>
-          <Button x:Name="SpaceButton" Content="Space" Click="OnSpace" />
-          <Button x:Name="EraseButton" Content="Backspace" Click="OnErase" />
-          <Button x:Name="ClearButton" Content="Clear" Click="OnClear" />
-          <Button x:Name="ApplyButton" Content="Apply search" Click="OnApplySearch" />
-          <Button x:Name="CancelSearchButton" Content="Cancel" Click="OnCancelSearch" />
-        </WrapPanel>
-      </StackPanel>
+      <Border x:Name="SearchPanel" IsVisible="False" HorizontalAlignment="Left" CornerRadius="12" Padding="18,14"
+              Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
+              AutomationProperties.Name="Search keyboard">
+        <StackPanel Spacing="10">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="section-label" Text="SEARCH" />
+            <TextBlock Classes="muted" Text="Type with the D-pad or a keyboard." TextWrapping="Wrap" />
+          </StackPanel>
+          <TextBox x:Name="SearchInput" AutomationProperties.Name="Search games" KeyDown="OnSearchKeyDown" />
+          <UniformGrid x:Name="SearchKeys" Columns="10" />
+          <WrapPanel ItemSpacing="6" LineSpacing="6">
+            <Button x:Name="SpaceButton" Content="Space" Click="OnSpace" AutomationProperties.Name="Insert space" />
+            <Button x:Name="EraseButton" Content="Backspace" Click="OnErase" AutomationProperties.Name="Delete last character" />
+            <Button x:Name="ClearButton" Content="Clear" Click="OnClear" AutomationProperties.Name="Clear search text" />
+            <Button x:Name="ApplyButton" Content="Apply search" Click="OnApplySearch" AutomationProperties.Name="Apply search" />
+            <Button x:Name="CancelSearchButton" Content="Cancel" Click="OnCancelSearch" AutomationProperties.Name="Cancel search" />
+          </WrapPanel>
+          <WrapPanel ItemSpacing="6" LineSpacing="6">
+            <Button x:Name="CapsButton" Content="Caps: Off" Click="OnToggleCaps"
+                    AutomationProperties.Name="Caps: Off" />
+            <Button x:Name="DashButton" Content="-" Click="OnSearchKey"
+                    AutomationProperties.Name="Insert hyphen" />
+            <Button x:Name="ApostropheButton" Content="'" Click="OnSearchKey"
+                    AutomationProperties.Name="Insert apostrophe" />
+            <Button x:Name="ColonButton" Content=":" Click="OnSearchKey"
+                    AutomationProperties.Name="Insert colon" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
     </StackPanel>
     <ListBox x:Name="GameList" Grid.Row="2" Margin="32,0" SelectionMode="Single"
              Classes="fullscreen-games library-chrome" Focusable="True"
@@ -630,6 +649,55 @@
                     Content="Back" Click="OnCloseSettings" />
           </StackPanel>
         </Grid>
+      </Border>
+    </Border>
+    <Border x:Name="GameStatusOverlay" Grid.RowSpan="6" IsVisible="False" Background="#F00B1020"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Game status">
+      <Border Width="760" Margin="32" HorizontalAlignment="Center" VerticalAlignment="Center"
+              CornerRadius="16" Padding="28" Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <Grid ColumnDefinitions="220,*" RowDefinitions="Auto,Auto" ColumnSpacing="28">
+          <Border Width="220" Height="300" CornerRadius="12" ClipToBounds="True"
+                  Background="{DynamicResource PlayniteInputBackgroundBrush}">
+            <Grid>
+              <TextBlock x:Name="GameStatusCoverFallback" Margin="12" TextWrapping="Wrap"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                         IsVisible="{Binding #GameStatusCover.Source, Converter={x:Static converters:ObjectConverters.IsNull}}" />
+              <Image x:Name="GameStatusCover" Stretch="UniformToFill" />
+            </Grid>
+          </Border>
+          <StackPanel Grid.Column="1" Spacing="12" VerticalAlignment="Center">
+            <TextBlock x:Name="GameStatusSectionLabel" Classes="section-label" Text="NOW PLAYING" />
+            <TextBlock x:Name="GameStatusTitle" FontSize="32" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock x:Name="GameStatusState" FontSize="18" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="GameStatusElapsed" Classes="muted" />
+          </StackPanel>
+          <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,24,0,0" ItemSpacing="12"
+                     HorizontalAlignment="Right">
+            <Button x:Name="GameStatusHideButton" Classes="secondary-cta" Content="Hide overlay"
+                    Click="OnHideGameStatus" AutomationProperties.Name="Hide overlay" />
+            <Button x:Name="GameStatusStopButton" Classes="primary-cta" Content="Stop game"
+                    Click="OnStopGame" AutomationProperties.Name="Stop game" />
+          </WrapPanel>
+        </Grid>
+      </Border>
+    </Border>
+    <Border x:Name="ConfirmationOverlay" Grid.RowSpan="6" IsVisible="False" Background="#B0080D1A"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Confirm action">
+      <Border Width="480" Margin="32" HorizontalAlignment="Center" VerticalAlignment="Center"
+              CornerRadius="12" Padding="24" Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <StackPanel Spacing="16">
+          <TextBlock x:Name="ConfirmationTitle" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock x:Name="ConfirmationMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
+            <Button x:Name="ConfirmationCancelButton" Classes="secondary-cta" Content="Cancel"
+                    Click="OnCancelConfirmation" AutomationProperties.Name="Cancel" />
+            <Button x:Name="ConfirmationConfirmButton" Classes="primary-cta" Content="Confirm"
+                    Click="OnConfirmAction" AutomationProperties.Name="Confirm" />
+          </StackPanel>
+        </StackPanel>
       </Border>
     </Border>
   </Grid>
