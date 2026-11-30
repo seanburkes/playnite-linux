@@ -191,6 +191,7 @@ public static class PluginUiSlots
     public const string CardBadge = "card.badge";
     public const string DetailsBadges = "details.badges";
     public const string DetailsSection = "details.section";
+    public const string FullscreenHeroStats = "fullscreen.hero.stats";
 }
 
 /// <summary>Semantic visual tone for host-rendered plugin badges.</summary>

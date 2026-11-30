@@ -4,12 +4,17 @@ using Playnite.Steam;
 
 namespace Playnite.Desktop.Integration;
 
+internal sealed record LaunchHandoff(bool Requested, string Status);
+
 /// <summary>Asks Steam to launch a game without owning or tracking its process.</summary>
 internal sealed class SteamPlayRequest(ISteamUriOpener opener)
 {
     private readonly FlatpakSteamLauncher launcher = new(opener);
 
-    public async Task<string> SendAsync(uint appId, string gameName, CancellationToken cancellationToken)
+    public async Task<string> SendAsync(uint appId, string gameName, CancellationToken cancellationToken) =>
+        (await RequestAsync(appId, gameName, cancellationToken).ConfigureAwait(false)).Status;
+
+    public async Task<LaunchHandoff> RequestAsync(uint appId, string gameName, CancellationToken cancellationToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
@@ -18,18 +23,25 @@ internal sealed class SteamPlayRequest(ISteamUriOpener opener)
             var result = await launcher.LaunchAsync(appId, deadline.Token).ConfigureAwait(false);
             return result.Status switch
             {
-                FlatpakLaunchStatus.RequestAccepted => $"Launch requested for {gameName}. Check Steam to see if it started.",
-                FlatpakLaunchStatus.Rejected => $"The desktop did not accept the Steam launch request for {gameName}.",
-                _ => $"Could not open Steam for {gameName}. Check that Steam is installed.",
+                FlatpakLaunchStatus.RequestAccepted => new(true, $"Launch requested for {gameName}. Check Steam to see if it started."),
+                FlatpakLaunchStatus.Rejected => new(false, $"The desktop did not accept the Steam launch request for {gameName}."),
+                _ => new(false, $"Could not open Steam for {gameName}. Check that Steam is installed."),
             };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return $"The launch request for {gameName} was not confirmed. Check Steam before trying again.";
+            return new(false, $"The launch request for {gameName} was not confirmed. Check Steam before trying again.");
         }
     }
 
     public async Task<string> OpenExternalUriAsync(
+        string rawUri,
+        bool httpsOnly,
+        string gameName,
+        CancellationToken cancellationToken) =>
+        (await RequestExternalUriAsync(rawUri, httpsOnly, gameName, cancellationToken).ConfigureAwait(false)).Status;
+
+    public async Task<LaunchHandoff> RequestExternalUriAsync(
         string rawUri,
         bool httpsOnly,
         string gameName,
@@ -40,7 +52,7 @@ internal sealed class SteamPlayRequest(ISteamUriOpener opener)
             || !Uri.TryCreate(rawUri.Trim(), UriKind.Absolute, out var uri)
             || uri.UserInfo.Length != 0)
         {
-            return $"Cannot launch {gameName}: invalid launch URI.";
+            return new(false, $"Cannot launch {gameName}: invalid launch URI.");
         }
 
         var scheme = uri.Scheme;
@@ -52,7 +64,7 @@ internal sealed class SteamPlayRequest(ISteamUriOpener opener)
               && !string.Equals(scheme, "vbscript", StringComparison.OrdinalIgnoreCase);
         if (!allowed)
         {
-            return $"Cannot launch {gameName}: URI scheme '{scheme}' is not permitted.";
+            return new(false, $"Cannot launch {gameName}: URI scheme '{scheme}' is not permitted.");
         }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -63,16 +75,16 @@ internal sealed class SteamPlayRequest(ISteamUriOpener opener)
                 new LaunchRequest(FlatpakSteamLauncher.DefaultOpenerPath, [uri.AbsoluteUri]),
                 deadline.Token).ConfigureAwait(false);
             return exitCode == 0
-                ? $"Launch requested for {gameName}."
-                : $"The desktop did not accept the launch request for {gameName}.";
+                ? new(true, $"Launch requested for {gameName}.")
+                : new(false, $"The desktop did not accept the launch request for {gameName}.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return $"The launch request for {gameName} was not confirmed.";
+            return new(false, $"The launch request for {gameName} was not confirmed.");
         }
         catch (IOException)
         {
-            return $"Could not open the launch URI for {gameName}.";
+            return new(false, $"Could not open the launch URI for {gameName}.");
         }
     }
 
