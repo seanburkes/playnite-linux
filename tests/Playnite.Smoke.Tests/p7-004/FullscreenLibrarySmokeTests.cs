@@ -1943,6 +1943,8 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(menu.IsVisible);
                     Assert.True(games.IsEffectivelyEnabled);
                     Assert.Same(menuButton, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
 
                     // F1 and controller Start open the same sheet.
                     games.Focus();
@@ -2001,6 +2003,8 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(games.IsEffectivelyEnabled);
                     Assert.Same(ps5ish ? themePs5ish : themeGrid, fullscreen.FocusManager.GetFocusedElement());
                     Assert.Equal("Selected", AutomationProperties.GetItemStatus(ps5ish ? themePs5ish : themeGrid));
+                    Assert.True((ps5ish ? themePs5ish : themeGrid).Classes.Contains("active"));
+                    Assert.True((ps5ish ? themePs5ish : themeGrid).Classes.Contains("secondary-cta"));
 
                     // Switching theme keeps the sheet open and applies the opposite layout immediately.
                     Click(ps5ish ? themeGrid : themePs5ish);
@@ -2021,6 +2025,8 @@ public sealed class FullscreenLibrarySmokeTests
                     Click(clockFormat24);
                     Assert.Equal("Clock format: 24-hour", AutomationProperties.GetName(clockFormat24));
                     Assert.Equal("Selected", AutomationProperties.GetItemStatus(clockFormat24));
+                    Assert.Contains("active", clockFormat24.Classes);
+                    Assert.Contains("secondary-cta", clockFormat24.Classes);
                     Click(showClock);
                     Assert.True(clock.IsVisible);
                     Assert.Matches(@"^\d{2}:\d{2}$", clock.Text);

@@ -83,15 +83,16 @@ the right-docked **Main menu**. Its rows, in order, are **Select random game**,
 **Select random game** picks uniformly from the active filtered list and is disabled
 when that list is empty. **Library actions** opens the existing plugin actions sheet.
 **Switch to desktop** closes fullscreen, and **Exit Playnite** asks the desktop host to
-close the application; both are refused with a status message while a tracked game
-launch is running. Destructive OS power actions and notifications are not part of this
+close the application; while a tracked game launch is running the menu reports that
+fullscreen cannot be left until the launch finishes. Destructive OS power actions and notifications are not part of this
 menu.
 
 **Settings** opens the right-docked **Fullscreen settings** sheet. Choose the
 **Grid** or **PS5ish** theme, toggle **Show clock**, choose the **System**,
 **12-hour**, or **24-hour** clock format, toggle **Show controller hints**, toggle
 **Show quick stats**, or **Reset to defaults**. Every change applies immediately
-without restarting. While either sheet is open, the library chrome is disabled, and
+without restarting; clock, hint-bar and quick-stats visibility apply to the PS5ish
+showcase chrome they belong to. While either sheet is open, the library chrome is disabled, and
 Tab or the D-pad stays inside the sheet. **B**, **Escape**, or **Back** returns
 Settings to the Main menu and then the Main menu to the game list, restoring focus to
 the invoking control or the selected game.

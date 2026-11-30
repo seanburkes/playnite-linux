@@ -482,8 +482,8 @@
               <StackPanel Spacing="4">
                 <TextBlock Text="Theme" Classes="section-label" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button x:Name="SettingsThemeGridButton" Content="Grid" Click="OnSettingsThemeGrid" />
-                  <Button x:Name="SettingsThemePs5ishButton" Content="PS5ish" Click="OnSettingsThemePs5ish" />
+                  <Button x:Name="SettingsThemeGridButton" Classes="secondary-cta" Content="Grid" Click="OnSettingsThemeGrid" />
+                  <Button x:Name="SettingsThemePs5ishButton" Classes="secondary-cta" Content="PS5ish" Click="OnSettingsThemePs5ish" />
                 </StackPanel>
               </StackPanel>
               <Button x:Name="ShowClockToggle" Classes="secondary-cta overlay-menu-item"
@@ -491,9 +491,9 @@
               <StackPanel Spacing="4">
                 <TextBlock Text="Clock format" Classes="section-label" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button x:Name="ClockFormatSystemButton" Content="System" Click="OnClockFormatSystem" />
-                  <Button x:Name="ClockFormat12Button" Content="12-hour" Click="OnClockFormatTwelveHour" />
-                  <Button x:Name="ClockFormat24Button" Content="24-hour" Click="OnClockFormatTwentyFourHour" />
+                  <Button x:Name="ClockFormatSystemButton" Classes="secondary-cta" Content="System" Click="OnClockFormatSystem" />
+                  <Button x:Name="ClockFormat12Button" Classes="secondary-cta" Content="12-hour" Click="OnClockFormatTwelveHour" />
+                  <Button x:Name="ClockFormat24Button" Classes="secondary-cta" Content="24-hour" Click="OnClockFormatTwentyFourHour" />
                 </StackPanel>
               </StackPanel>
               <Button x:Name="ShowHintsToggle" Classes="secondary-cta overlay-menu-item"

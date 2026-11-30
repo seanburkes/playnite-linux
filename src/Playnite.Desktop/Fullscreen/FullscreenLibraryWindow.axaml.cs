@@ -1040,6 +1040,12 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void OpenMainMenu()
     {
+        if (trackedLaunch)
+        {
+            SetStatus("Finish the running game before leaving fullscreen.");
+            return;
+        }
+
         if (!IsBrowseMode)
         {
             return;
@@ -2153,6 +2159,13 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        if (ReferenceEquals(focused, Control<Button>("MainMenuButton"))
+            && button is GamepadButton.Down or GamepadButton.Right)
+        {
+            games.Focus();
+            return;
+        }
+
         var inGrid = focused is ListBox or ListBoxItem;
         if (button == GamepadButton.Accept)
         {
@@ -2169,6 +2182,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             var gameMenuCta = Control<Button>("GameMenuButton");
             Control[] order = theme.HasShowcaseChrome
                 ? [
+                    Control<Button>("MainMenuButton"),
                     Control<Button>("InstalledPresetButton"),
                     Control<Button>("AllPresetButton"),
                     Control<Button>("FavoritesPresetButton"),
@@ -2184,6 +2198,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                     .. (gameMenuCta.IsVisible ? [gameMenuCta] : Array.Empty<Control>()),
                 ]
                 : [
+                    Control<Button>("MainMenuButton"),
                     Control<Button>("ThemeButton"),
                     Control<Button>("LibraryActionsButton"),
                     Control<Button>("SearchButton"),
