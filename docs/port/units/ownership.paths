@@ -115,6 +115,7 @@ src/Playnite.Core/Paths.cs	*	d6401f1f07c69474d0ce395797ab694bedf019e7	pull/68
 src/Playnite.Core/PlayTimeFormatter.cs	*	29f665a47aa385cafbf87538c4465a8ee70badef	pull/67
 src/Playnite.Core/PlaynitePaths.cs	p5-002	a37890f33110c70b8411bac4457d16e0aa41822f	pull/116
 src/Playnite.Core/Plugins/FilePluginSettingsStore.cs	p7-004	5124b6dc6c6a8c19eecdc09470f0e8691dac3987	pull/266
+src/Playnite.Core/Plugins/FullscreenPreferences.cs	p7-004	691a1cc521352509ffe732e4b6f0f2c7d5266fe8	pull/285
 src/Playnite.Core/Plugins/IPlaynitePlugin.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
 src/Playnite.Core/Plugins/PluginCapabilities.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
 src/Playnite.Core/Plugins/PluginHost.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
