@@ -6,6 +6,7 @@ on:
     branches: [main]
   merge_group:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -47,15 +48,63 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Select the trusted change classifier
+        id: classifier
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -n "${BASE_SHA:-}" ] && \
+             ! printf '%s' "$BASE_SHA" | grep -Eq '^0+$' && \
+             git cat-file -e "$BASE_SHA:scripts/ci/classify_changes.py" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/ci/classify_changes.py" \
+              > "$RUNNER_TEMP/classify_changes.py"
+            test -s "$RUNNER_TEMP/classify_changes.py"
+            printf 'path=%s\n' "$RUNNER_TEMP/classify_changes.py" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::BOOTSTRAP: base commit has no scripts/ci/classify_changes.py; using the head classifier for this transition only"
+            printf 'path=%s\n' "scripts/ci/classify_changes.py" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Classify the change set
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          CLASSIFIER: ${{ steps.classifier.outputs.path }}
+        run: |
+          set -euo pipefail
+          force_args=()
+          case "${GITHUB_EVENT_NAME:-}" in
+            schedule|workflow_dispatch) force_args+=(--force-full) ;;
+          esac
+          python3 "$CLASSIFIER" \
+            --repo "$GITHUB_WORKSPACE" \
+            --base "$BASE_SHA" \
+            --head HEAD \
+            --github-output "$GITHUB_OUTPUT" \
+            "${force_args[@]}"
+      - name: Docs-only packaging smoke complete
+        if: steps.changes.outputs.docs_only == 'true'
+        run: |
+          echo "::notice::Only documentation or unit queue/ledger paths changed; ${{ matrix.job_name }} reports success without publishing or packaging."
       - uses: actions/setup-dotnet@v4
+        if: steps.changes.outputs.docs_only != 'true'
         with:
           global-json-file: global.json
       - name: Publish the existing shell and CLI; assemble package inputs
+        if: steps.changes.outputs.docs_only != 'true'
         run: bash packaging/assemble.sh "$RUNNER_TEMP/package" "${{ matrix.rid }}"
       - name: Test packaging validation and launcher routing
+        if: steps.changes.outputs.docs_only != 'true'
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Build and smoke the AppImage
-        if: matrix.format == 'AppImage'
+        if: steps.changes.outputs.docs_only != 'true' && matrix.format == 'AppImage'
         working-directory: ${{ runner.temp }}/package
         env:
           TARGET_ARCH: ${{ matrix.arch }}
@@ -101,7 +150,7 @@ jobs:
             cat squashfs-root/usr/lib/playnite/{cli,desktop}/*.runtimeconfig.json
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install pinned Flatpak tooling and runtime branch
-        if: matrix.format == 'Flatpak'
+        if: steps.changes.outputs.docs_only != 'true' && matrix.format == 'Flatpak'
         env:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
@@ -133,7 +182,7 @@ jobs:
           done < "$RUNNER_TEMP/runtime-lock.tsv"
           python3 packaging/verify-flatpak-runtime.py --arch "$TARGET_ARCH" packaging/flatpak-runtime-lock.json 'After setup'
       - name: Build, install bundle and smoke the sandboxed Flatpak
-        if: matrix.format == 'Flatpak'
+        if: steps.changes.outputs.docs_only != 'true' && matrix.format == 'Flatpak'
         working-directory: ${{ runner.temp }}/package
         env:
           TARGET_ARCH: ${{ matrix.arch }}
@@ -175,6 +224,7 @@ jobs:
             cat "$installed"/files/lib/playnite/{cli,desktop}/*.runtimeconfig.json
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: steps.changes.outputs.docs_only != 'true'
         with:
           name: Playnite-Linux-${{ matrix.arch }}-${{ matrix.format }}
           path: ${{ runner.temp }}/package/artifacts/*

@@ -661,8 +661,9 @@ and every review is made on their behalf: when an agent or model produces the re
 model is working for the owner, not acting as a second person. Several documents described
 a "second reviewer" or "independent review" as a merge gate, and some described CODEOWNERS as
 an approval requirement. Neither is true. Branch protection on the default branch requires a
-pull request and the five required status checks (`inventory-and-parity`, `formal`,
-`linux-build-and-test`, `AppImage packaging smoke`, `Flatpak packaging smoke`), with
+pull request and the seven required status checks (`inventory-and-parity`, `formal`,
+`linux-build-and-test`, `AppImage packaging smoke`, `Flatpak packaging smoke`,
+`guard-inventory`, `unit-evidence`), with
 strict/up-to-date intentionally off because a GitHub merge queue is unavailable for this
 user-owned repository, and it blocks force pushes and branch deletion; it has no approval
 requirement. The path-filtered `legacy-oracle`, `settings-library-oracle` and
@@ -683,7 +684,7 @@ reviewer who does not exist teaches readers to accept a false claim.
   review remain repository settings, outside this repository's files.
 - Oracle independence is structural, not social: frozen `legacy/` data, committed hashes in
   `tests/fixtures/*/SHA256SUMS`, golden manifests and `oracle-lock/` pins, protected paths
-  enforced by the `plan-guards` CI diff against the merge base, the five required status checks
+  enforced by the `plan-guards` CI diff against the merge base, the seven required status checks
   and the path-filtered oracle jobs that run on their paths, and the TLA+ models run by the
   `formal` job. Cite those mechanisms rather than asserting independence in prose.
 - A protected oracle change is declared, not seconded: the task says `oracle-change`, the PR
@@ -697,7 +698,7 @@ reviewer who does not exist teaches readers to accept a false claim.
   (`docs/port/gates/P<phase>-*.md`) records that the exception was taken.
 
 **Consequences.**
-- A reader can tell a real gate (branch protection, the five required checks, the
+- A reader can tell a real gate (branch protection, the seven required checks, the
   protected-path gate) from assistance (agent review).
 - Agent review stays unit evidence: two adversarial diff-only reviews per unit, with findings
   applied by a fixer. Its authority is "evidence the owner reads", not "approval".

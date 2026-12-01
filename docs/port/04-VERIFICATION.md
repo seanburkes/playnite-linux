@@ -156,17 +156,36 @@ Independence is structural, not cultural. The mechanisms that carry it are:
   and the `api-baseline/` SHA files change when a payload changes, even when the diff looks
   small.
 - The checks are executed, not asserted: the `formal` job runs the TLA+ models in
-  `docs/formal/`, and the Linux job runs the count and skip policy. The five required contexts
-  are `inventory-and-parity`, `formal`, `linux-build-and-test`, `AppImage packaging smoke` and
-  `Flatpak packaging smoke`; these are status checks, not reviewer opinions. The
-  `legacy-oracle`, `settings-library-oracle` and `windows-fixture-validation` jobs run the
-  frozen Windows code and validate regenerated fixtures as path-filtered additional checks,
-  so they only run when their paths change.
+  `docs/formal/`, and the Linux job runs the count and skip policy. The seven required contexts
+  are `inventory-and-parity`, `formal`, `linux-build-and-test`, `AppImage packaging smoke`,
+  `Flatpak packaging smoke`, `guard-inventory` and `unit-evidence`; these are status checks,
+  not reviewer opinions. The `legacy-oracle`, `settings-library-oracle` and
+  `windows-fixture-validation` jobs run the frozen Windows code and validate regenerated
+  fixtures as path-filtered additional checks, so they only run when their paths change.
+- A docs/evidence fast path keeps those seven context names reporting without compiling or
+  packaging a diff that cannot affect compiled behaviour. `scripts/ci/classify_changes.py`
+  classifies the changed paths against the merge base as `docs-only` only for ordinary
+  documentation and unit queue/ledger shards. It fails closed to `full` for `src/`, `tests/`,
+  `scripts/`, `.github/`, `.agents/`, `packaging/`, `tools/`, `legacy/`, `oracle-lock/`, the
+  protected paths named in `plan-guards`, and any unknown or empty diff. The workflows do not
+  use workflow-level `paths` filters, which would leave required checks pending: they use
+  job/step-level conditions, so a skipped step still reports its required context as success.
+  On `docs-only`, `linux-build-and-test` runs the cheap policy/YAML self-tests and reports
+  success without restore, build, tests, fuzz or the desktop smoke; `inventory-and-parity`,
+  `guard-inventory` and `unit-evidence` run for real; and the packaging and `formal` contexts
+  report success after a short explained no-op. Every other change runs the unchanged full
+  path.
+- The `port-index` bot aggregate commit carries `[skip ci]`, so generated docs do not trigger
+  a second full suite. The writer still validates shards and rebuilds the aggregates before it
+  commits. A scheduled `full-verify` workflow runs on `main` every night: the full `linux-ci`
+  suite, the full four-job packaging matrix, `plan-guards` (including `formal`), and an explicit
+  result check that fails the run if any of them fails. Human `main` pushes and pull requests
+  stay on the full path unless the classifier proves the diff is docs-only.
 - Strict/up-to-date is intentionally off because a GitHub merge queue is unavailable for this
   user-owned repository. Residual risk: a PR whose head was tested against an older `main` can
   merge; the post-merge `linux-ci` run on `main` is the backstop, so the regression is caught
-  after merge rather than before it. The post-merge `port-index` aggregate commit is not a
-  mergeability gate.
+  after merge rather than before it. A docs-only push to `main` is covered by the nightly
+  `full-verify` run. The post-merge `port-index` aggregate commit is not a mergeability gate.
 - There is no auto-accept/update-snapshot command in the repo. Regeneration is a separate
   script run by a human, and the resulting diff goes through the protected-path route.
 - Escape hatches (`Skip`, `Explicit`, `[Ignore]`, category filters) are counted; a non-zero
