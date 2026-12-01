@@ -1,0 +1,56 @@
+name: full-verify
+
+# Nightly backstop for the checks the per-commit fast path can skip. A
+# docs-only change still reports every required context, but the full build,
+# test, fuzz, packaging matrix, formal models and guards must run on main at
+# least once a day. A red run is the visible failure signal; nothing here is
+# allowed to continue on error.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: full-verify-main
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    uses: ./.github/workflows/linux-ci.yml
+
+  packaging:
+    uses: ./.github/workflows/packaging.yml
+
+  guards:
+    uses: ./.github/workflows/plan-guards.yml
+
+  verify-result:
+    needs: [linux, packaging, guards]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fail visibly when any full verification job fails
+        shell: bash
+        env:
+          LINUX_RESULT: ${{ needs.linux.result }}
+          PACKAGING_RESULT: ${{ needs.packaging.result }}
+          GUARDS_RESULT: ${{ needs.guards.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Nightly full verification"
+            echo "linux-ci: $LINUX_RESULT"
+            echo "packaging: $PACKAGING_RESULT"
+            echo "plan-guards: $GUARDS_RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for result in "$LINUX_RESULT" "$PACKAGING_RESULT" "$GUARDS_RESULT"; do
+            if [ "$result" != "success" ]; then
+              echo "::error::nightly full verification did not succeed (linux=$LINUX_RESULT packaging=$PACKAGING_RESULT guards=$GUARDS_RESULT)"
+              exit 1
+            fi
+          done

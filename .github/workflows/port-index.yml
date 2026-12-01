@@ -136,7 +136,11 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add docs/port/queue.tsv docs/port/ledger.tsv docs/port/PORT-STATUS.md docs/port/units/ownership.paths tests/baseline.json
-            git commit -m "chore(port-index): regenerate aggregates from unit shards"
+            # Generated docs do not need a second full suite. The writer
+            # validates before committing and the nightly full-verify workflow
+            # checks main; [skip ci] keeps the bot push off the per-push path.
+            git commit -m "chore(port-index): regenerate aggregates from unit shards" \
+              -m "[skip ci]"
 
             # No force. A rejected push means main moved; retry once from the
             # new main, otherwise fail visibly and leave main unchanged.
