@@ -67,6 +67,8 @@ public sealed class PluginHost : IDisposable
     private readonly List<(string PluginId, IFullscreenHomeCapability Capability)> fullscreenHomeIndex = [];
     private readonly Dictionary<string, (string OwnerPluginId, ICaptureProvider Capability)> captureIndex =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string OwnerPluginId, IAchievementProvider Capability)> achievementIndex =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<string, IPluginSettingsCapability> settingsIndex =
         new(StringComparer.Ordinal);
 
@@ -1630,6 +1632,28 @@ public sealed class PluginHost : IDisposable
         }
     }
 
+    /// <summary>Returns active achievement providers in deterministic provider-id order.</summary>
+    public IReadOnlyList<IAchievementProvider> GetAchievementProviders(bool activateLazy = true)
+    {
+        if (activateLazy)
+        {
+            var pending = SnapshotLazyEntries(PluginCapabilityKind.Achievements);
+            foreach (var lazyEntry in pending)
+            {
+                ActivateEntry(lazyEntry);
+            }
+        }
+
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            return achievementIndex.Values
+                .Select(item => item.Capability)
+                .OrderBy(item => item.ProviderId, StringComparer.Ordinal)
+                .ToArray();
+        }
+    }
+
     /// <summary>Looks up a metadata provider by identifier, activating pending lazy metadata plugins if needed.</summary>
     public bool TryGetMetadataProvider(string providerId, out IMetadataCapability capability)
     {
@@ -1809,6 +1833,7 @@ public sealed class PluginHost : IDisposable
             metadataIndex.Clear();
             fullscreenHomeIndex.Clear();
             captureIndex.Clear();
+            achievementIndex.Clear();
             settingsIndex.Clear();
             leases = packageUsage.Values.ToArray();
             packageUsage.Clear();
@@ -2590,6 +2615,33 @@ public sealed class PluginHost : IDisposable
             }
         }
 
+        var seenAchievementIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var provider in registration.AchievementProviders)
+        {
+            if (provider is null || string.IsNullOrWhiteSpace(provider.ProviderId))
+            {
+                return $"Plugin '{pluginId}' declared an achievement provider with a blank ProviderId.";
+            }
+
+            var normalizedId = provider.ProviderId.Trim();
+            if (!seenAchievementIds.Add(normalizedId))
+            {
+                return $"Plugin '{pluginId}' declared duplicate achievement provider '{normalizedId}'.";
+            }
+
+            if (achievementIndex.TryGetValue(normalizedId, out var existing)
+                && !string.Equals(existing.OwnerPluginId, pluginId, StringComparison.Ordinal))
+            {
+                return $"Achievement provider '{normalizedId}' is already registered by plugin '{existing.OwnerPluginId}'.";
+            }
+
+            if (!string.Equals(normalizedId, pluginId, StringComparison.Ordinal)
+                && entriesById.ContainsKey(normalizedId))
+            {
+                return $"Achievement provider '{normalizedId}' collides with plugin ID '{normalizedId}'.";
+            }
+        }
+
         return null;
     }
 
@@ -2717,6 +2769,14 @@ public sealed class PluginHost : IDisposable
             }
         }
 
+        foreach (var achievementProvider in registration.AchievementProviders)
+        {
+            if (!string.IsNullOrWhiteSpace(achievementProvider.ProviderId))
+            {
+                achievementIndex[achievementProvider.ProviderId.Trim()] = (entry.Descriptor.Id, achievementProvider);
+            }
+        }
+
         if (registration.Settings is not null)
         {
             settingsIndex[entry.Descriptor.Id] = registration.Settings;
@@ -2841,6 +2901,21 @@ public sealed class PluginHost : IDisposable
                 && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
             {
                 captureIndex.Remove(providerId);
+            }
+        }
+
+        foreach (var achievementProvider in registration.AchievementProviders)
+        {
+            if (achievementProvider is null || string.IsNullOrWhiteSpace(achievementProvider.ProviderId))
+            {
+                continue;
+            }
+
+            var providerId = achievementProvider.ProviderId.Trim();
+            if (achievementIndex.TryGetValue(providerId, out var existing)
+                && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
+            {
+                achievementIndex.Remove(providerId);
             }
         }
 

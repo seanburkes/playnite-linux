@@ -374,3 +374,71 @@ public interface ICaptureProvider
     /// <summary>Returns one page of validated captures, newest first, or an isolated failure page.</summary>
     Task<CapturePage> GetCapturesAsync(CapturePageRequest request, CancellationToken cancellationToken);
 }
+
+/// <summary>Hard bounds shared by achievement providers and host views.</summary>
+public static class AchievementPageLimits
+{
+    /// <summary>Largest page a provider may return for one request.</summary>
+    public const int MaxPageSize = 50;
+
+    /// <summary>Page size used by the fullscreen achievements view.</summary>
+    public const int DefaultPageSize = 20;
+}
+
+/// <summary>One bounded page request for a game's achievements.</summary>
+public sealed record AchievementPageRequest(
+    Guid GameId,
+    string? Cursor = null,
+    int PageSize = AchievementPageLimits.DefaultPageSize);
+
+/// <summary>One validated achievement with its display fields and stable ordering key.</summary>
+public sealed record PluginAchievementItem(
+    Guid GameId,
+    string ProviderId,
+    string AchievementId,
+    string Name,
+    string? Description,
+    string? IconPath,
+    bool Unlocked,
+    DateTimeOffset? UnlockedAt,
+    int? CurrentProgress,
+    int? TotalProgress,
+    string SortKey);
+
+/// <summary>
+/// Result of one achievement page request. Failures return an empty page with
+/// <see cref="Succeeded"/> false instead of throwing across the capability boundary.
+/// </summary>
+public sealed record AchievementPage(
+    string ProviderId,
+    string ProviderName,
+    Guid GameId,
+    IReadOnlyList<PluginAchievementItem> Items,
+    int TotalCount,
+    string? NextCursor,
+    string Revision,
+    bool Succeeded = true,
+    string? Error = null)
+{
+    /// <summary>Creates an isolated failure page for one provider.</summary>
+    public static AchievementPage Failed(string providerId, Guid gameId, string error) =>
+        new(providerId, string.Empty, gameId, [], 0, null, string.Empty, Succeeded: false, Error: error);
+}
+
+/// <summary>Provides bounded, paged read-only achievements for one game at a time.</summary>
+public interface IAchievementProvider
+{
+    /// <summary>Gets the stable provider identifier used for diagnostics and captions.</summary>
+    string ProviderId { get; }
+
+    /// <summary>Gets the human-readable provider name shown in the view.</summary>
+    string DisplayName { get; }
+
+    /// <summary>Cheaply reports whether the provider can return at least one achievement for a game.</summary>
+    Task<bool> HasAchievementsAsync(Guid gameId, CancellationToken cancellationToken);
+
+    /// <summary>Returns one page of validated achievements, or an isolated failure page.</summary>
+    Task<AchievementPage> GetAchievementsAsync(
+        AchievementPageRequest request,
+        CancellationToken cancellationToken);
+}

@@ -42,6 +42,7 @@ internal static class DesktopPluginHostFactory
         host.RegisterBuiltIn(new ProtonDbPlugin(protonDbClient));
         host.RegisterBuiltIn(new CouchLibraryPlugin());
         host.RegisterBuiltIn(new LocalCaptureProvider());
+        host.RegisterBuiltIn(new LocalAchievementProvider());
         return host;
     }
 
@@ -79,6 +80,8 @@ internal static class DesktopPluginHostFactory
         host.RegisterBuiltIn(new ProtonDbPlugin(protonDbClient, settingsDir, effectiveProbe));
         host.RegisterBuiltIn(new CouchLibraryPlugin());
         host.RegisterBuiltIn(new LocalCaptureProvider(
+            Path.GetDirectoryName(Path.GetFullPath(databasePath))));
+        host.RegisterBuiltIn(new LocalAchievementProvider(
             Path.GetDirectoryName(Path.GetFullPath(databasePath))));
 
         var pluginsDir = ResolvePluginsDirectory(databasePath, externalPluginsRoot);

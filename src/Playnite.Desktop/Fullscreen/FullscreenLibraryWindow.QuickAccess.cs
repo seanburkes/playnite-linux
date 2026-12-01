@@ -71,6 +71,7 @@ public sealed partial class FullscreenLibraryWindow
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
         && !HomePanel.IsVisible && !SummaryPanel.IsVisible && !CapturesPanel.IsVisible
+        && !AchievementsPanel.IsVisible
         && (!busy || sessions?.HasActiveSession == true);
 
     private void ToggleQuickAccess()

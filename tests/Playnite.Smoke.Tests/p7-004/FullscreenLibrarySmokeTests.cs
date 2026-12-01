@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -2846,6 +2847,76 @@ public sealed class FullscreenLibrarySmokeTests
         bitmap.Save(path, PngBitmapEncoderOptions.Default);
     }
 
+    private static void WriteAchievementDocument(
+        string libraryDirectory,
+        Guid gameId,
+        params JsonObject[] achievements)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(libraryDirectory, "achievements"));
+        var array = new JsonArray();
+        foreach (var achievement in achievements)
+        {
+            // Deep-clone so a test can rewrite the same record objects into a new document.
+            array.Add(achievement.DeepClone());
+        }
+
+        File.WriteAllText(
+            Path.Combine(folder.FullName, gameId.ToString("D") + ".json"),
+            new JsonObject
+            {
+                ["version"] = 1,
+                ["provider"] = "Test achievements",
+                ["achievements"] = array,
+            }.ToJsonString());
+    }
+
+    private static JsonObject AchievementRecord(
+        string id,
+        string name,
+        bool unlocked,
+        DateTimeOffset? unlockedAt = null,
+        string? description = null,
+        string? icon = null,
+        int? current = null,
+        int? total = null)
+    {
+        var record = new JsonObject
+        {
+            ["id"] = id,
+            ["name"] = name,
+            ["unlocked"] = unlocked,
+        };
+        if (unlocked)
+        {
+            record["unlockedAt"] = (unlockedAt ?? DateTimeOffset.UtcNow).ToString("O");
+        }
+
+        if (description is not null)
+        {
+            record["description"] = description;
+        }
+
+        if (icon is not null)
+        {
+            record["icon"] = icon;
+        }
+
+        if (current is not null && total is not null)
+        {
+            record["progress"] = new JsonObject { ["current"] = current, ["total"] = total };
+        }
+
+        return record;
+    }
+
+    private static Button[] Achievements(FullscreenLibraryWindow fullscreen) =>
+        fullscreen.FindControl<StackPanel>("AchievementRows")!.Children.OfType<Button>().ToArray();
+
+    private static string[] AchievementTexts(Button row) =>
+        row.GetLogicalDescendants().OfType<TextBlock>()
+            .Select(text => text.Text ?? string.Empty)
+            .ToArray();
+
     [Theory]
     [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
     [InlineData(FullscreenTheme.Ps5ishId)]
@@ -3117,6 +3188,334 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.True(details.IsVisible);
                     Assert.Equal(gameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
                     Assert.Same(captures, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Achievements_action_requires_items_and_view_restores_the_same_game(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-achievements-gallery-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var achievementGameId = Guid.NewGuid();
+            var emptyGameId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(achievementGameId, "local-achievement", "Alpha Achievements") { IsInstalled = true },
+                new Game(emptyGameId, "local-empty", "Zulu Empty") { IsInstalled = true });
+
+            var network = new CountingHandler();
+            using var client = new HttpClient(network);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            var provider = new LocalAchievementProvider(directory.FullName);
+            Assert.True(host.RegisterBuiltIn(provider));
+            Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var achievementsDirectory = Directory.CreateDirectory(Path.Combine(
+                    directory.FullName, "achievements"));
+                foreach (var icon in new[] { "icon-new.png", "icon-mid.png", "icon-old.png" })
+                {
+                    WriteSolidPng(Path.Combine(achievementsDirectory.FullName, icon), Colors.Goldenrod, 32);
+                }
+
+                var now = DateTimeOffset.UtcNow;
+                var records = new List<JsonObject>
+                {
+                    AchievementRecord("unlock-new", "Newest unlocked", unlocked: true, now,
+                        description: "Newest achievement.", icon: "icon-new.png"),
+                    AchievementRecord("unlock-mid", "Middle unlocked", unlocked: true, now.AddHours(-1),
+                        icon: "icon-mid.png"),
+                    AchievementRecord("unlock-old", "First unlocked", unlocked: true, now.AddHours(-2),
+                        icon: "icon-old.png"),
+                    AchievementRecord("locked-near", "Nearly done", unlocked: false,
+                        description: "Almost there.", current: 8, total: 10),
+                    AchievementRecord("locked-half", "Half done", unlocked: false, current: 5, total: 10),
+                };
+                for (var index = 0; index < 20; index++)
+                {
+                    records.Add(AchievementRecord($"locked-{index:D2}", $"Locked {index:D2}", unlocked: false));
+                }
+
+                WriteAchievementDocument(directory.FullName, achievementGameId, records.ToArray());
+
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, provider.ScanCount);
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    Assert.Equal("Alpha Achievements", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+
+                    await OpenGameDetailsAsync(fullscreen);
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    Assert.True(details.IsVisible);
+                    var achievements = fullscreen.FindControl<Button>("AchievementsButton")!;
+                    if (themeId == ThemePackDefaults.DefaultFullscreenThemeId)
+                    {
+                        // Grid has no dedicated Game Details view, so the action stays absent.
+                        Assert.False(achievements.IsVisible);
+                        fullscreen.HandleController(GamepadButton.Back);
+                        games.SelectedIndex = 1;
+                        await OpenGameDetailsAsync(fullscreen);
+                        Assert.False(fullscreen.FindControl<Button>("AchievementsButton")!.IsVisible);
+                        fullscreen.HandleController(GamepadButton.Back);
+                        return;
+                    }
+
+                    Assert.True(achievements.IsVisible);
+                    Click(achievements);
+                    await fullscreen.AchievementsTask;
+                    var overlay = fullscreen.FindControl<Border>("AchievementsOverlay")!;
+                    Assert.True(overlay.IsVisible);
+                    var rows = Achievements(fullscreen);
+                    Assert.Equal(AchievementPageLimits.DefaultPageSize, rows.Length);
+                    Assert.Contains("Page 1 of 2", fullscreen.FindControl<TextBlock>("AchievementsPageText")!.Text);
+                    Assert.Contains("Test achievements",
+                        fullscreen.FindControl<TextBlock>("AchievementsProviderText")!.Text);
+                    Assert.Equal(1, fullscreen.AchievementPageLoadCount);
+
+                    var newest = AchievementTexts(rows[0]);
+                    Assert.Contains("Newest unlocked", newest);
+                    Assert.Contains(newest, text => text.StartsWith("Unlocked", StringComparison.Ordinal));
+                    Assert.Contains("Newest achievement.", newest);
+                    var nearly = AchievementTexts(rows[3]);
+                    Assert.Contains("Nearly done", nearly);
+                    Assert.Contains("8 / 10 \u00b7 80%", nearly);
+                    var half = AchievementTexts(rows[4]);
+                    Assert.Contains("Half done", half);
+                    Assert.Contains("5 / 10 \u00b7 50%", half);
+
+                    var firstImage = rows[0].GetLogicalDescendants().OfType<Image>().Single();
+                    await WaitForArtworkAsync(firstImage, token);
+                    Assert.NotNull(firstImage.Source);
+                    Assert.Equal("Newest unlocked",
+                        fullscreen.FindControl<TextBlock>("AchievementDetailTitle")!.Text);
+                    Assert.Contains("Newest achievement.",
+                        fullscreen.FindControl<TextBlock>("AchievementDetailText")!.Text);
+                    var detailImage = fullscreen.FindControl<Image>("AchievementDetailImage")!;
+                    await WaitForArtworkAsync(detailImage, token);
+                    Assert.NotNull(detailImage.Source);
+
+                    var next = fullscreen.FindControl<Button>("AchievementsNextButton")!;
+                    var previous = fullscreen.FindControl<Button>("AchievementsPreviousButton")!;
+                    Assert.True(next.IsEnabled);
+                    Assert.False(previous.IsEnabled);
+                    Click(next);
+                    await fullscreen.AchievementsTask;
+                    rows = Achievements(fullscreen);
+                    Assert.Equal(5, rows.Length);
+                    Assert.Contains("Page 2 of 2", fullscreen.FindControl<TextBlock>("AchievementsPageText")!.Text);
+                    Assert.False(next.IsEnabled);
+                    Assert.True(previous.IsEnabled);
+                    Click(previous);
+                    await fullscreen.AchievementsTask;
+                    rows = Achievements(fullscreen);
+                    Assert.Equal(AchievementPageLimits.DefaultPageSize, rows.Length);
+
+                    // A document change before the cursor anchor must rewind to page one
+                    // instead of relabelling a stale slice.
+                    records.Add(AchievementRecord("unlock-added", "Newest added", unlocked: true,
+                        now.AddMinutes(5), icon: "icon-new.png"));
+                    WriteAchievementDocument(directory.FullName, achievementGameId, records.ToArray());
+                    Click(next);
+                    await fullscreen.AchievementsTask;
+                    Assert.Equal(4, fullscreen.AchievementPageLoadCount);
+                    Assert.Contains("Achievements changed",
+                        fullscreen.FindControl<TextBlock>("AchievementsStatusText")!.Text);
+                    Assert.Contains("Page 1 of 2",
+                        fullscreen.FindControl<TextBlock>("AchievementsPageText")!.Text);
+                    rows = Achievements(fullscreen);
+                    Assert.Equal(AchievementPageLimits.DefaultPageSize, rows.Length);
+                    Assert.Contains("Newest added", AchievementTexts(rows[0]));
+
+                    rows[^1].Focus();
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(next, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Same(rows[^1], fullscreen.FocusManager.GetFocusedElement());
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+                    Assert.True(details.IsVisible);
+                    Assert.Equal(achievementGameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(achievements, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Equal(0, network.RequestCount);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    games.SelectedIndex = 1;
+                    await OpenGameDetailsAsync(fullscreen);
+                    Assert.False(fullscreen.FindControl<Button>("AchievementsButton")!.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Achievements_view_refreshes_by_revision_and_shows_an_honest_empty_state()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-achievements-refresh-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var gameId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(gameId, "local-achievement", "Alpha Achievements") { IsInstalled = true });
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new LocalAchievementProvider(directory.FullName)));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                WriteAchievementDocument(directory.FullName, gameId,
+                    AchievementRecord("first", "First", unlocked: false),
+                    AchievementRecord("second", "Second", unlocked: false));
+
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    await OpenGameDetailsAsync(fullscreen);
+                    Click(fullscreen.FindControl<Button>("AchievementsButton")!);
+                    await fullscreen.AchievementsTask;
+                    var next = fullscreen.FindControl<Button>("AchievementsNextButton")!;
+                    var previous = fullscreen.FindControl<Button>("AchievementsPreviousButton")!;
+                    Assert.Equal(2, Achievements(fullscreen).Length);
+                    Assert.Contains("Page 1 of 1", fullscreen.FindControl<TextBlock>("AchievementsPageText")!.Text);
+                    Assert.False(next.IsEnabled);
+                    Assert.False(previous.IsEnabled);
+                    var firstRevision = fullscreen.AchievementRevision;
+                    Assert.False(string.IsNullOrWhiteSpace(firstRevision));
+
+                    WriteAchievementDocument(directory.FullName, gameId,
+                        AchievementRecord("first", "First", unlocked: false),
+                        AchievementRecord("second", "Second", unlocked: false),
+                        AchievementRecord("third", "Third", unlocked: false));
+                    Click(fullscreen.FindControl<Button>("AchievementsRefreshButton")!);
+                    await fullscreen.AchievementsTask;
+                    Assert.Equal(3, Achievements(fullscreen).Length);
+                    Assert.NotEqual(firstRevision, fullscreen.AchievementRevision);
+
+                    WriteAchievementDocument(directory.FullName, gameId);
+                    Click(fullscreen.FindControl<Button>("AchievementsRefreshButton")!);
+                    await fullscreen.AchievementsTask;
+                    Assert.Empty(Achievements(fullscreen));
+                    var empty = fullscreen.FindControl<TextBlock>("AchievementsEmptyText")!;
+                    Assert.True(empty.IsVisible);
+                    Assert.Contains("No achievements for this game yet", empty.Text);
+                    Assert.False(next.IsEnabled);
+                    Assert.False(previous.IsEnabled);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("AchievementsOverlay")!.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Achievements_provider_failure_is_isolated_and_back_restores_the_game()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-achievements-broken-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var gameId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(gameId, "local-achievement", "Alpha Achievements") { IsInstalled = true });
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new BrokenAchievementProvider()));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    await OpenGameDetailsAsync(fullscreen);
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var achievements = fullscreen.FindControl<Button>("AchievementsButton")!;
+                    Assert.True(achievements.IsVisible);
+                    Click(achievements);
+                    await fullscreen.AchievementsTask;
+                    var overlay = fullscreen.FindControl<Border>("AchievementsOverlay")!;
+                    Assert.True(overlay.IsVisible);
+                    Assert.Empty(Achievements(fullscreen));
+                    Assert.Contains("could not be loaded",
+                        fullscreen.FindControl<TextBlock>("AchievementsEmptyText")!.Text);
+                    Assert.Same(fullscreen.FindControl<Button>("CloseAchievementsButton"),
+                        fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Refresh is the advertised retry path and must not turn the failure into
+                    // a false "no achievements" claim while the provider is still failing.
+                    Click(fullscreen.FindControl<Button>("AchievementsRefreshButton")!);
+                    await fullscreen.AchievementsTask;
+                    var empty = fullscreen.FindControl<TextBlock>("AchievementsEmptyText")!;
+                    Assert.Contains("could not be loaded", empty.Text);
+                    Assert.DoesNotContain("No achievements", empty.Text);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+                    Assert.True(details.IsVisible);
+                    Assert.Equal(gameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(achievements, fullscreen.FocusManager.GetFocusedElement());
                 }
                 finally
                 {
@@ -8061,6 +8460,28 @@ public sealed class FullscreenLibrarySmokeTests
 
         public PluginRegistration Setup(PluginContext context) =>
             new() { CaptureProviders = [this] };
+    }
+
+    private sealed class BrokenAchievementProvider : IPlaynitePlugin, IAchievementProvider
+    {
+        public PluginDescriptor Descriptor { get; } = new(
+            "smoke.broken-achievements", Guid.Empty, "Broken achievements", new Version(1, 0),
+            PluginLoadKind.BuiltIn, PluginSurface.Fullscreen, PluginCapabilityKind.Achievements,
+            new PluginEntryPoints());
+
+        public string ProviderId => Descriptor.Id;
+
+        public string DisplayName => "Broken achievements";
+
+        public Task<bool> HasAchievementsAsync(Guid gameId, CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+
+        public Task<AchievementPage> GetAchievementsAsync(
+            AchievementPageRequest request, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("broken achievement provider");
+
+        public PluginRegistration Setup(PluginContext context) =>
+            new() { AchievementProviders = [this] };
     }
 
     private sealed class ProtonDbHandler : HttpMessageHandler
