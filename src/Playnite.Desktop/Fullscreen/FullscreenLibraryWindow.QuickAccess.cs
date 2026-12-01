@@ -10,6 +10,7 @@ namespace Playnite.Desktop.Fullscreen;
 /// <summary>Stable host-owned route IDs used by the fullscreen route stack.</summary>
 internal static class FullscreenRoutes
 {
+    public const string Home = "fullscreen.home";
     public const string NowPlaying = "fullscreen.nowPlaying";
     public const string Notifications = "fullscreen.notifications";
     public const string LibraryActions = "fullscreen.libraryActions";
@@ -22,6 +23,7 @@ public sealed partial class FullscreenLibraryWindow
 {
     private static readonly FullscreenQuickAccessDestination[] QuickAccessDestinationOrder =
     [
+        new(FullscreenRoutes.Home, "Home"),
         new(FullscreenRoutes.NowPlaying, "Now Playing"),
         new(FullscreenRoutes.Notifications, "Notifications"),
         new(FullscreenRoutes.LibraryActions, "Library Actions"),
@@ -49,6 +51,7 @@ public sealed partial class FullscreenLibraryWindow
 
     private bool IsQuickAccessDestinationAvailable(string routeId) => routeId switch
     {
+        FullscreenRoutes.Home => !busy,
         FullscreenRoutes.NowPlaying => HasQuickAccessNowPlaying,
         FullscreenRoutes.Notifications => true,
         // The top-bar Library actions entry is disabled while an operation or tracked
@@ -67,6 +70,7 @@ public sealed partial class FullscreenLibraryWindow
         && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
+        && !HomePanel.IsVisible
         && (!busy || sessions?.HasActiveSession == true);
 
     private void ToggleQuickAccess()
@@ -212,6 +216,7 @@ public sealed partial class FullscreenLibraryWindow
 
     private string QuickAccessRowAutomationName(string routeId, string label) => routeId switch
     {
+        FullscreenRoutes.Home => $"{label}. Open Home",
         FullscreenRoutes.NowPlaying => $"{label}. Open game status",
         FullscreenRoutes.Notifications => $"{label}. Open notifications",
         FullscreenRoutes.LibraryActions => $"{label}. Open library actions",
@@ -237,6 +242,9 @@ public sealed partial class FullscreenLibraryWindow
         QuickAccessPanel.IsVisible = false;
         switch (routeId)
         {
+            case FullscreenRoutes.Home:
+                _ = OpenHomeFromQuickAccessAsync();
+                break;
             case FullscreenRoutes.NowPlaying:
                 if (!OpenNowPlayingFromQuickAccess())
                 {

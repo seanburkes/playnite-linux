@@ -164,6 +164,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
             HideGameStatusOverlay(restoreFocus: false, returnToQuickAccess: false);
             ClearQuickAccessState();
+            DisposeHomeArtwork();
             CancelHeroStats();
             StopController();
             StopClock();
@@ -285,6 +286,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         StartController();
         StartClock();
         await LoadPageAsync(() => model.LoadAsync(lifetime.Token));
+        AttachHomeQuery();
         if (!lifetime.IsCancellationRequested)
         {
             games.Focus();
@@ -333,7 +335,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             Back();
         }
         else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible
-            || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible || QuickAccessPanel.IsVisible)
+            || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible || QuickAccessPanel.IsVisible
+            || HomePanel.IsVisible)
         {
             var button = args.Key switch
             {
@@ -786,6 +789,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible
             || QuickAccessPanel.IsVisible
+            || HomePanel.IsVisible
             || quickAccessRoutes.Count > 0
             || GameStatusPanel.IsVisible
             || ConfirmationSheet.IsVisible
@@ -1678,7 +1682,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
-        && !QuickAccessPanel.IsVisible && !DetailsScroller.IsVisible;
+        && !QuickAccessPanel.IsVisible && !DetailsScroller.IsVisible && !HomePanel.IsVisible;
 
     private void OpenMainMenu()
     {
@@ -2062,7 +2066,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void UpdateSheetState() =>
         Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible
-            || NotificationsPanel.IsVisible || QuickAccessPanel.IsVisible);
+            || NotificationsPanel.IsVisible || QuickAccessPanel.IsVisible || HomePanel.IsVisible);
 
     private void ClearActionSelectionState()
     {
@@ -2411,6 +2415,11 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        await OpenDetailsAsync(row);
+    }
+
+    private async Task OpenDetailsAsync(LibraryRow row)
+    {
         DetailsScroller.Offset = default;
         DismissMenus();
         Control<TextBlock>("DetailsText").Text = row.Name;
@@ -2667,6 +2676,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             CloseConfirmation();
         }
+        else if (HomePanel.IsVisible)
+        {
+            CloseHome();
+        }
         else if (QuickAccessPanel.IsVisible)
         {
             CloseQuickAccess();
@@ -2751,7 +2764,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             status.Text = input.ConnectedCount > 0
                 ? ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible
                     || FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
-                    || MainMenuPanel.IsVisible || SettingsPanel.IsVisible || QuickAccessPanel.IsVisible
+                    || MainMenuPanel.IsVisible || SettingsPanel.IsVisible || QuickAccessPanel.IsVisible || HomePanel.IsVisible
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
                         ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
@@ -2793,6 +2806,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         Control<TextBlock>("ControllerHintText").Text = ConfirmationSheet.IsVisible
             ? "Left / Right: Choose · A / Enter: Confirm · B / Esc: Cancel"
+            : HomePanel.IsVisible
+                ? "Left / Right: Choose game · Up / Down: Switch shelf · A / Enter: Details · B / Esc: Back"
             : QuickAccessPanel.IsVisible
                 ? "D-Pad / Tab: Choose destination · A / Enter: Open · B / Esc: Back"
             : GameStatusPanel.IsVisible
@@ -2905,6 +2920,12 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (QuickAccessPanel.IsVisible)
         {
             NavigateOverlayMenu(button, focused, QuickAccessDestinationPanel, QuickAccessCloseButton);
+            return;
+        }
+
+        if (HomePanel.IsVisible)
+        {
+            NavigateHome(button, focused);
             return;
         }
 

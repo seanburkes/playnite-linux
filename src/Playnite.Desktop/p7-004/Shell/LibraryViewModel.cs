@@ -423,6 +423,8 @@ public sealed class LibraryViewModel
 
     internal string DatabasePath => databasePath;
 
+    internal LibraryDatabase? Database => database;
+
     internal PluginHost Plugins => plugins;
 
     internal async Task TryPublishSessionEventAsync(

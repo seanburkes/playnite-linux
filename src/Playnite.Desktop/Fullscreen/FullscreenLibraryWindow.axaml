@@ -12,6 +12,7 @@
     <x:Double x:Key="ShowcaseDetailsTitleSize">36</x:Double>
     <x:Double x:Key="FilterSheetWidth">440</x:Double>
     <SolidColorBrush x:Key="FilterSheetScrim" Color="#B0080D1A" />
+    <SolidColorBrush x:Key="HomeBackdropBrush" Color="#F70C1222" />
     <SolidColorBrush x:Key="FullscreenGameAccentBrush" Color="#D4E4FF" />
     <SolidColorBrush x:Key="FullscreenGameAccentForegroundBrush" Color="#111B30" />
     <SolidColorBrush x:Key="FullscreenGameAccentScrimBrush" Color="Transparent" />
@@ -67,6 +68,28 @@
                        MaxLines="1" TextTrimming="CharacterEllipsis" />
           </StackPanel>
         </Grid>
+      </Border>
+    </DataTemplate>
+    <DataTemplate x:Key="FullscreenHomeTile" x:DataType="fullscreen:FullscreenHomeCard">
+      <Border Classes="home-tile" Width="220" Padding="12" CornerRadius="10"
+              Background="{DynamicResource PlayniteSurfaceBrush}"
+              BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+        <StackPanel Spacing="8">
+          <Border Height="120" CornerRadius="8" ClipToBounds="True"
+                  Background="{DynamicResource PlayniteInputBackgroundBrush}">
+            <Grid>
+              <TextBlock Text="{Binding Name}" Margin="8" TextWrapping="Wrap" TextAlignment="Center"
+                         IsVisible="{Binding #HomeCover.Source, Converter={x:Static converters:ObjectConverters.IsNull}}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <Image x:Name="HomeCover" Stretch="UniformToFill"
+                     Loaded="OnHomeCoverLoaded" Unloaded="OnHomeCoverUnloaded" />
+            </Grid>
+          </Border>
+          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"
+                     MaxLines="2" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{Binding Reason}" Classes="muted" TextWrapping="Wrap"
+                     MaxLines="2" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
       </Border>
     </DataTemplate>
     <ControlTemplate x:Key="Ps5ishDetailsTemplate" TargetType="ContentControl">
@@ -339,6 +362,20 @@
     <Style Selector="Border.compact-details-cover">
       <Setter Property="Width" Value="280" />
       <Setter Property="Height" Value="360" />
+    </Style>
+    <Style Selector="ListBox.home-shelf">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="MaxHeight" Value="300" />
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector="ListBox.home-shelf ListBoxItem">
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.home-shelf ListBoxItem:selected Border.home-tile">
+      <Setter Property="BorderBrush" Value="{DynamicResource FullscreenGameAccentBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
     </Style>
     <Style Selector="Window.compact-band-compact Border.compact-cover">
       <Setter Property="Width" Value="64" />
@@ -722,6 +759,8 @@
                        Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
           <StackPanel x:Name="MainMenuActions" Grid.Row="1" Spacing="4">
+            <Button x:Name="MainMenuHomeButton" Classes="secondary-cta overlay-menu-item"
+                    Content="Home" Click="OnMainMenuHome" AutomationProperties.Name="Home" />
             <Button x:Name="SelectRandomGameButton" Classes="secondary-cta overlay-menu-item"
                     Content="Select random game" Click="OnSelectRandomGame" />
             <Button x:Name="MainMenuLibraryActionsButton" Classes="secondary-cta overlay-menu-item"
@@ -759,6 +798,52 @@
                   Content="Back to library" Click="OnCloseQuickAccess" AutomationProperties.Name="Back to library" />
         </Grid>
       </Border>
+    </Border>
+    <Border x:Name="HomeOverlay" Grid.RowSpan="6" Margin="32" IsVisible="False"
+            Background="{StaticResource HomeBackdropBrush}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Home">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,16">
+          <TextBlock Text="Home" Classes="h1" />
+          <TextBlock Text="Continue where you left off, or find something new."
+                     Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+        <Button x:Name="CloseHomeButton" DockPanel.Dock="Bottom" Margin="0,16,0,0"
+                Classes="secondary-cta overlay-menu-item" Content="Back to library"
+                Click="OnCloseHome" AutomationProperties.Name="Back to library" />
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" Focusable="False">
+          <StackPanel Spacing="24">
+            <StackPanel Spacing="8">
+              <TextBlock Text="CONTINUE" Classes="section-label" />
+              <ListBox x:Name="HomeContinueList" Classes="home-shelf" SelectionMode="Single" Focusable="True"
+                       ItemTemplate="{StaticResource FullscreenHomeTile}"
+                       AutomationProperties.Name="Continue shelf">
+                <ListBox.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <VirtualizingStackPanel Orientation="Horizontal" />
+                  </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+              </ListBox>
+            </StackPanel>
+            <StackPanel Spacing="8">
+              <TextBlock Text="DISCOVER" Classes="section-label" />
+              <ListBox x:Name="HomeDiscoverList" Classes="home-shelf" SelectionMode="Single" Focusable="True"
+                       ItemTemplate="{StaticResource FullscreenHomeTile}"
+                       AutomationProperties.Name="Discover shelf">
+                <ListBox.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <VirtualizingStackPanel Orientation="Horizontal" />
+                  </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+              </ListBox>
+            </StackPanel>
+            <TextBlock x:Name="HomeEmptyText" IsVisible="False" Classes="muted"
+                       Text="No recent or suggested games yet." TextWrapping="Wrap" />
+            <TextBlock x:Name="HomeStatusText" Classes="muted" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
     </Border>
     <Border x:Name="NotificationsOverlay" Grid.RowSpan="6" IsVisible="False" Background="{StaticResource FilterSheetScrim}"
             KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Notifications">

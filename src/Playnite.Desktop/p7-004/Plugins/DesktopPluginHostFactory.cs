@@ -40,6 +40,7 @@ internal static class DesktopPluginHostFactory
         host.RegisterBuiltIn(new AmazonLunaPlugin());
         host.RegisterBuiltIn(new SnesRomPlugin());
         host.RegisterBuiltIn(new ProtonDbPlugin(protonDbClient));
+        host.RegisterBuiltIn(new CouchLibraryPlugin());
         return host;
     }
 
@@ -75,6 +76,7 @@ internal static class DesktopPluginHostFactory
         host.RegisterBuiltIn(new AmazonLunaPlugin());
         host.RegisterBuiltIn(new SnesRomPlugin());
         host.RegisterBuiltIn(new ProtonDbPlugin(protonDbClient, settingsDir, effectiveProbe));
+        host.RegisterBuiltIn(new CouchLibraryPlugin());
 
         var pluginsDir = ResolvePluginsDirectory(databasePath, externalPluginsRoot);
         if (pluginsDir is not null && Directory.Exists(pluginsDir))
