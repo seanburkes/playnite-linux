@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -29,6 +30,9 @@ namespace Playnite.Desktop.Fullscreen;
 
 public sealed partial class FullscreenLibraryWindow : Window
 {
+    private const int MaxProfileNameLength = 40;
+    private const string ProfileNameKey = "fullscreen.profile.name";
+
     private static readonly (SortOrder Value, string Label)[] SortChoices =
     [
         (SortOrder.Name, "Name"),
@@ -47,8 +51,6 @@ public sealed partial class FullscreenLibraryWindow : Window
     private readonly HeroicPlayRequest heroicPlay;
     private readonly LunaPlayRequest lunaPlay;
     private readonly Dictionary<Image, FullscreenArtwork> carouselCovers = [];
-    private readonly List<Button> searchLetterKeys = [];
-    private bool searchCapsEnabled;
     private FullscreenTheme theme = FullscreenTheme.Grid;
     private ResourceDictionary? showcasePalette;
     private LibraryArtworkLoader? artworkLoader;
@@ -87,6 +89,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     private bool waitForFocusReturn;
     private bool busy;
     private FullscreenPreferences preferences = FullscreenPreferences.Default;
+    private string profileName = "";
     private Control? sheetReturnFocus;
     private bool exitApplicationRequested;
     private (bool Compact, FullscreenCompactBand Band)? appliedCompactLayout;
@@ -116,6 +119,24 @@ public sealed partial class FullscreenLibraryWindow : Window
         this.heroicPlay = heroicPlay ?? new HeroicPlayRequest(new SteamPlayRequest.DesktopOpener());
         AvaloniaXamlLoader.Load(this);
         games = this.FindControl<ListBox>("GameList")!;
+        SearchTextEntry.Title = "SEARCH";
+        SearchTextEntry.Placeholder = "Search games";
+        SearchTextEntry.ApplyLabel = "Apply search";
+        SearchTextEntry.CancelLabel = "Cancel";
+        SearchTextEntry.Submitted += OnSearchSubmitted;
+        SearchTextEntry.Cancelled += OnSearchCancelled;
+        AutomationProperties.SetName(SearchTextEntry.Input, "Search games");
+        ProfileTextEntry.Title = "PROFILE NAME";
+        ProfileTextEntry.Placeholder = "Display name";
+        ProfileTextEntry.ApplyLabel = "Apply name";
+        ProfileTextEntry.CancelLabel = "Cancel";
+        ProfileTextEntry.MaxLength = 0;
+        ProfileTextEntry.CharacterPolicy = IsAllowedProfileElement;
+        ProfileTextEntry.FocusInputOnOpen = true;
+        ProfileTextEntry.Submitted += OnProfileNameSubmitted;
+        ProfileTextEntry.Cancelled += OnProfileNameCancelled;
+        AutomationProperties.SetName(ProfileTextEntry.Input, "Profile display name");
+        profileName = LoadProfileName();
         BuildThemeChoices();
         SizeChanged += (_, _) => UpdateCompactLayout();
         ScalingChanged += (_, _) => UpdateCompactLayout();
@@ -141,18 +162,6 @@ public sealed partial class FullscreenLibraryWindow : Window
             UpdateLibraryCount();
             UpdateShowcase();
         };
-        var keys = Control<UniformGrid>("SearchKeys");
-        foreach (var key in "abcdefghijklmnopqrstuvwxyz0123456789")
-        {
-            var button = new Button { Content = key.ToString(), Tag = key.ToString() };
-            AutomationProperties.SetName(button, $"Insert {key}");
-            button.Click += (_, _) => SearchEditor.Text += button.Content as string ?? "";
-            keys.Children.Add(button);
-            if (char.IsAsciiLetter(key))
-            {
-                searchLetterKeys.Add(button);
-            }
-        }
         Closed += (_, _) =>
         {
             fullscreenClosed = true;
@@ -339,9 +348,16 @@ public sealed partial class FullscreenLibraryWindow : Window
             || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible || QuickAccessPanel.IsVisible
             || HomePanel.IsVisible || SummaryPanel.IsVisible)
         {
+            if (ProfileTextEntry.IsOpen
+                && ReferenceEquals(FocusManager?.GetFocusedElement(), ProfileTextEntry.Input))
+            {
+                // Let the native text box keep caret, selection and IME arrow handling.
+                return;
+            }
+
             var button = args.Key switch
             {
-                Key.Enter => GamepadButton.Accept,
+                Key.Enter when !ProfileTextEntry.IsOpen => GamepadButton.Accept,
                 Key.Up => GamepadButton.Up,
                 Key.Down => GamepadButton.Down,
                 Key.Left => GamepadButton.Left,
@@ -896,7 +912,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<Button>("AllPresetButton").IsEnabled = !busy;
         Control<Button>("FavoritesPresetButton").IsEnabled = !busy;
         Control<Button>("SearchButton").IsEnabled = !busy;
-        Control<Button>("ApplyButton").IsEnabled = !busy;
+        SearchTextEntry.ApplyKey.IsEnabled = !busy;
         Control<Button>("ThemeButton").IsEnabled = !busy;
         Control<Button>("FilterButton").IsEnabled = !busy;
         Control<Button>("LibraryActionsButton").IsEnabled = !busy;
@@ -1440,88 +1456,55 @@ public sealed partial class FullscreenLibraryWindow : Window
         artworkLoader?.Dispose();
     }
 
-    private TextBox SearchEditor => Control<TextBox>("SearchInput");
     private Border SearchControls => Control<Border>("SearchPanel");
-    private Button CapsToggle => Control<Button>("CapsButton");
+
+    internal FullscreenTextEntry SearchTextEntry => Control<FullscreenTextEntry>("SearchEntry");
+
+    internal FullscreenTextEntry ProfileEntry => Control<FullscreenTextEntry>("ProfileNameEntry");
+
+    private FullscreenTextEntry ProfileTextEntry => ProfileEntry;
+
+    internal string ProfileName => profileName;
 
     private void OnSearch(object? sender, RoutedEventArgs args)
     {
+        if (SearchTextEntry.IsOpen)
+        {
+            return;
+        }
+
         SetDetailsVisible(false);
-        SearchEditor.Text = model.SearchTerm;
         SearchControls.IsVisible = true;
+        SearchControls.UpdateLayout();
+        SearchTextEntry.Open(model.SearchTerm, Control<Button>("SearchButton"));
         UpdateActions();
         UpdateControllerHints();
-        Control<UniformGrid>("SearchKeys").Children[0].Focus(NavigationMethod.Directional);
     }
 
-    private void OnToggleCaps(object? sender, RoutedEventArgs args) => SetSearchCaps(!searchCapsEnabled);
-
-    private void SetSearchCaps(bool enabled)
-    {
-        searchCapsEnabled = enabled;
-        CapsToggle.Content = $"Caps: {(enabled ? "On" : "Off")}";
-        AutomationProperties.SetName(CapsToggle, (string)CapsToggle.Content);
-        foreach (var button in searchLetterKeys)
-        {
-            var key = (string)button.Tag!;
-            button.Content = enabled ? key.ToUpperInvariant() : key;
-            AutomationProperties.SetName(button, $"Insert {button.Content}");
-        }
-    }
-
-    private void OnSearchKey(object? sender, RoutedEventArgs args)
-    {
-        if (sender is Button { Content: string text })
-        {
-            SearchEditor.Text += text;
-        }
-    }
-
-    private void OnSearchKeyDown(object? sender, KeyEventArgs args)
-    {
-        if (args.Key == Key.Enter)
-        {
-            args.Handled = true;
-            Control<Button>("ApplyButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        }
-    }
-
-    private void OnSpace(object? sender, RoutedEventArgs args) => SearchEditor.Text += " ";
-
-    private void OnErase(object? sender, RoutedEventArgs args)
-    {
-        var value = SearchEditor.Text ?? "";
-        var elements = StringInfo.ParseCombiningCharacters(value);
-        if (elements.Length > 0)
-        {
-            SearchEditor.Text = value[..elements[^1]];
-        }
-    }
-
-    private void OnClear(object? sender, RoutedEventArgs args) => SearchEditor.Text = "";
-
-    private async void OnApplySearch(object? sender, RoutedEventArgs args)
+    private async void OnSearchSubmitted(object? sender, FullscreenTextEntrySubmittedEventArgs args)
     {
         if (busy)
         {
+            SearchControls.IsVisible = false;
+            UpdateActions();
+            UpdateControllerHints();
             return;
         }
 
         DismissMenus();
         UpdateControllerHints();
-        await LoadPageAsync(() => model.SetSearchTermAsync(SearchEditor.Text ?? "", lifetime.Token));
+        await LoadPageAsync(() => model.SetSearchTermAsync(args.Value, lifetime.Token));
         if (!lifetime.IsCancellationRequested)
         {
             games.Focus();
         }
     }
 
-    private void OnCancelSearch(object? sender, RoutedEventArgs args)
+    private void OnSearchCancelled(object? sender, EventArgs args)
     {
-        DismissMenus();
+        SearchControls.IsVisible = false;
         UpdateActions();
         UpdateControllerHints();
-        Control<Button>("SearchButton").Focus();
     }
 
     private void OnFilter(object? sender, RoutedEventArgs args)
@@ -1664,6 +1647,139 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private Border SettingsPanel => Control<Border>("SettingsOverlay");
 
+    private Border ProfileNameSheet => Control<Border>("ProfileNameOverlay");
+
+    private Grid ProfileSettingsBody => Control<Grid>("SettingsSheetBody");
+
+    private void OnEditProfileName(object? sender, RoutedEventArgs args)
+    {
+        if (busy || !SettingsPanel.IsVisible || ProfileTextEntry.IsOpen)
+        {
+            return;
+        }
+
+        ProfileSettingsBody.IsEnabled = false;
+        ProfileNameSheet.IsVisible = true;
+        ProfileTextEntry.Open(profileName, Control<Button>("ProfileNameButton"));
+        UpdateControllerHints();
+    }
+
+    private void CloseProfileNameEntry(bool restoreFocus = false)
+    {
+        ProfileTextEntry.Close(restoreFocus);
+        ProfileNameSheet.IsVisible = false;
+        ProfileSettingsBody.IsEnabled = true;
+    }
+
+    private void OnProfileNameSubmitted(object? sender, FullscreenTextEntrySubmittedEventArgs args)
+    {
+        var candidate = NormalizeProfileName(args.Value);
+        CloseProfileNameEntry();
+        if (!SaveProfileName(candidate))
+        {
+            SetStatus("Could not save the profile name.");
+            UpdateSettingsUi();
+            ProfileSettingsBody.IsEnabled = false;
+            ProfileNameSheet.IsVisible = true;
+            ProfileTextEntry.Open(candidate, Control<Button>("ProfileNameButton"));
+            ProfileTextEntry.Message = "Could not save the profile name. Apply to retry.";
+            UpdateControllerHints();
+            return;
+        }
+
+        SetStatus("");
+        profileName = candidate;
+        UpdateProfileNameUi();
+        UpdateSettingsUi();
+        UpdateControllerHints();
+        Control<Button>("ProfileNameButton").Focus(NavigationMethod.Directional);
+    }
+
+    private void OnProfileNameCancelled(object? sender, EventArgs args)
+    {
+        CloseProfileNameEntry();
+        UpdateSettingsUi();
+        UpdateControllerHints();
+        Control<Button>("ProfileNameButton").Focus(NavigationMethod.Directional);
+    }
+
+    private string LoadProfileName()
+    {
+        try
+        {
+            return NormalizeProfileName(
+                model.Plugins.SettingsStore.Get(PluginHost.HostStatePluginId, ProfileNameKey));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or InvalidOperationException or ArgumentException)
+        {
+            return "";
+        }
+    }
+
+    private bool SaveProfileName(string value)
+    {
+        try
+        {
+            model.Plugins.SettingsStore.Set(PluginHost.HostStatePluginId, ProfileNameKey, value);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsAllowedProfileElement(string element) => !element.Any(char.IsControl);
+
+    private static string NormalizeProfileName(string? value)
+    {
+        var filtered = new StringBuilder();
+        foreach (var element in EnumerateTextElements(value ?? ""))
+        {
+            if (IsAllowedProfileElement(element))
+            {
+                filtered.Append(element);
+            }
+        }
+
+        var trimmed = filtered.ToString().Trim();
+        var elements = StringInfo.ParseCombiningCharacters(trimmed);
+        return elements.Length <= MaxProfileNameLength
+            ? trimmed
+            : trimmed[..elements[MaxProfileNameLength]];
+    }
+
+    private static IEnumerable<string> EnumerateTextElements(string text)
+    {
+        var starts = StringInfo.ParseCombiningCharacters(text);
+        for (var index = 0; index < starts.Length; index++)
+        {
+            var start = starts[index];
+            var length = (index + 1 < starts.Length ? starts[index + 1] : text.Length) - start;
+            yield return text.Substring(start, length);
+        }
+    }
+
+    private void UpdateProfileNameUi()
+    {
+        var hasName = profileName.Length > 0;
+        var homeText = Control<TextBlock>("HomeProfileNameText");
+        homeText.Text = hasName ? $"Playing as {profileName}" : "";
+        homeText.IsVisible = hasName;
+        Control<TextBlock>("SettingsProfileNameText").Text = hasName
+            ? $"Profile: {profileName}"
+            : "No display name set.";
+        var button = Control<Button>("ProfileNameButton");
+        Control<TextBlock>("ProfileNameButtonText").Text = hasName
+            ? $"Display name: {profileName}"
+            : "Display name: (not set)";
+        AutomationProperties.SetName(button, hasName
+            ? $"Edit profile display name: {profileName}"
+            : "Edit profile display name: not set");
+    }
+
     private void OnOpenMainMenu(object? sender, RoutedEventArgs args) => OpenMainMenu();
 
     private void ToggleMainMenu()
@@ -1717,6 +1833,11 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void CloseMainMenu(bool restoreFocus = true)
     {
+        if (SettingsPanel.IsVisible)
+        {
+            CloseProfileNameEntry();
+        }
+
         MainMenuPanel.IsVisible = false;
         SettingsPanel.IsVisible = false;
         UpdateSheetState();
@@ -1798,6 +1919,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        CloseProfileNameEntry();
         SettingsPanel.IsVisible = false;
         MainMenuPanel.IsVisible = true;
         UpdateSheetState();
@@ -1990,6 +2112,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         AutomationProperties.SetName(Control<Button>("MainMenuSettingsButton"), "Settings");
         AutomationProperties.SetName(Control<Button>("SwitchToDesktopButton"), "Switch to desktop");
         AutomationProperties.SetName(Control<Button>("ExitPlayniteButton"), "Exit Playnite");
+        UpdateProfileNameUi();
     }
 
     private void SetToggleState(string controlName, string label, bool value)
@@ -2034,11 +2157,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             || MainMenuPanel.IsVisible
             || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible;
-        if (SearchControls.IsVisible)
-        {
-            SetSearchCaps(false);
-        }
-
+        SearchTextEntry.Close();
+        CloseProfileNameEntry();
         SearchControls.IsVisible = false;
         LibraryActionsPanel.IsVisible = false;
         GameMenuPanel.IsVisible = false;
@@ -2699,6 +2819,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             CloseNotifications();
         }
+        else if (ProfileTextEntry.IsOpen)
+        {
+            ProfileTextEntry.Cancel();
+        }
         else if (SettingsPanel.IsVisible)
         {
             CloseSettings();
@@ -2723,9 +2847,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             CloseLibraryActions();
         }
-        else if (SearchControls.IsVisible)
+        else if (SearchTextEntry.IsOpen)
         {
-            OnCancelSearch(null, new RoutedEventArgs());
+            SearchTextEntry.Cancel();
         }
         else if (DetailsScroller.IsVisible)
         {
@@ -2824,6 +2948,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                 ? "Left / Right: Hide overlay or stop game · A / Enter: Select · B / Esc: Hide overlay"
             : NotificationsPanel.IsVisible
             ? "D-Pad / Tab: Choose notification · A / Enter: Dismiss · B / Esc: Back"
+            : ProfileTextEntry.IsOpen
+                ? "D-Pad: Type · A / Enter: Apply · B / Esc: Cancel"
             : SettingsPanel.IsVisible
                 ? "D-Pad / Tab: Choose setting · A / Enter: Change · B / Esc: Back"
             : MainMenuPanel.IsVisible
@@ -2915,6 +3041,12 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        if (ProfileTextEntry.IsOpen)
+        {
+            ProfileTextEntry.Navigate(button);
+            return;
+        }
+
         if (SettingsPanel.IsVisible)
         {
             NavigateSettings(button, focused);
@@ -2975,9 +3107,9 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
-        if (SearchControls.IsVisible)
+        if (SearchTextEntry.IsOpen)
         {
-            NavigateSearch(button, focused);
+            SearchTextEntry.Navigate(button);
             return;
         }
 
@@ -3129,34 +3261,6 @@ public sealed partial class FullscreenLibraryWindow : Window
                 next.BringIntoView();
             }
         }
-    }
-
-    private void NavigateSearch(GamepadButton button, IInputElement? focused)
-    {
-        if (button == GamepadButton.Accept)
-        {
-            ClickControllerButton(focused as Button);
-            return;
-        }
-
-        var keys = Control<UniformGrid>("SearchKeys").Children.ToArray();
-        Control[] actions = [Control<Button>("SpaceButton"), Control<Button>("EraseButton"),
-            Control<Button>("ClearButton"), Control<Button>("ApplyButton"), Control<Button>("CancelSearchButton")];
-        Control[] symbols = [CapsToggle, Control<Button>("DashButton"), Control<Button>("ApostropheButton"),
-            Control<Button>("ColonButton")];
-        if (button is GamepadButton.Up or GamepadButton.Down && focused is Control current)
-        {
-            var (from, to) = button == GamepadButton.Down ? (actions, symbols) : (symbols, actions);
-            var rowIndex = Array.IndexOf(from, current);
-            if (rowIndex >= 0)
-            {
-                to[Math.Min(rowIndex, to.Length - 1)].Focus(NavigationMethod.Directional);
-                return;
-            }
-        }
-
-        Control[] order = [.. keys, .. actions, .. symbols];
-        MoveFocus(order, focused, button, 10);
     }
 
     private static void ClickControllerButton(Button? button)

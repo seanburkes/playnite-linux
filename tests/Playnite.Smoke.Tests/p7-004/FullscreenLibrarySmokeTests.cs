@@ -353,7 +353,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.True(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
                     fullscreen.HandleController(GamepadButton.Right);
                     fullscreen.HandleController(GamepadButton.Accept);
-                    Assert.Equal("b", fullscreen.FindControl<TextBox>("SearchInput")!.Text);
+                    Assert.Equal("b", fullscreen.SearchTextEntry.Input!.Text);
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(fullscreen.FindControl<Border>("SearchPanel")!.IsVisible);
 
@@ -382,7 +382,7 @@ public sealed class FullscreenLibrarySmokeTests
                         fullscreen.HandleController(GamepadButton.Down);
                     }
                     // The keyboard footer ends in Cancel. Move left to Apply after entering a query.
-                    var search = fullscreen.FindControl<TextBox>("SearchInput")!;
+                    var search = fullscreen.SearchTextEntry.Input!;
                     search.Text = "08";
                     fullscreen.HandleController(GamepadButton.Left);
                     fullscreen.HandleController(GamepadButton.Accept);
@@ -1367,22 +1367,22 @@ public sealed class FullscreenLibrarySmokeTests
 
                     // Unmatched search shows "0 games", single match shows "1 of 1 game", and clearing restores all 65 games.
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "zzz-nomatch";
-                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    fullscreen.SearchTextEntry.Input!.Text = "zzz-nomatch";
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
                     await fullscreen.OperationTask;
                     Assert.Equal(0, games.ItemCount);
                     Assert.Equal("0 games", countText.Text);
 
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "55";
-                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    fullscreen.SearchTextEntry.Input!.Text = "55";
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
                     await fullscreen.OperationTask;
                     Assert.Equal(1, games.ItemCount);
                     Assert.Equal("1 of 1 game", countText.Text);
 
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    Click(fullscreen.FindControl<Button>("ClearButton")!);
-                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    Click(fullscreen.SearchTextEntry.ClearKey!);
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
                     await fullscreen.OperationTask;
                     Assert.Equal(totalGames, games.ItemCount);
                     Assert.Equal("1 of 65 games", countText.Text);
@@ -1564,8 +1564,8 @@ public sealed class FullscreenLibrarySmokeTests
                     // Search and Library Actions update controller hints and clear back to Browse hints.
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
                     Assert.Contains("Type", hintText.Text);
-                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "zzz-empty";
-                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    fullscreen.SearchTextEntry.Input!.Text = "zzz-empty";
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
                     await fullscreen.OperationTask;
                     Assert.Equal(0, games.ItemCount);
                     Assert.False(quickStats.IsVisible);
@@ -1573,8 +1573,8 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Contains("Browse", hintText.Text);
 
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    Click(fullscreen.FindControl<Button>("ClearButton")!);
-                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    Click(fullscreen.SearchTextEntry.ClearKey!);
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
                     await fullscreen.OperationTask;
                     Assert.True(quickStats.IsVisible);
                     Assert.True(showcaseDetails.IsVisible);
@@ -1988,8 +1988,8 @@ public sealed class FullscreenLibrarySmokeTests
 
                     // An empty filtered list disables random selection instead of failing.
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "no-such-game";
-                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    fullscreen.SearchTextEntry.Input!.Text = "no-such-game";
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
                     await fullscreen.OperationTask;
                     Assert.Equal(0, games.ItemCount);
                     fullscreen.HandleController(GamepadButton.Start);
@@ -1997,8 +1997,8 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(random.IsEnabled);
                     fullscreen.HandleController(GamepadButton.Back);
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    Click(fullscreen.FindControl<Button>("ClearButton")!);
-                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    Click(fullscreen.SearchTextEntry.ClearKey!);
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
                     await fullscreen.OperationTask;
                     Assert.Equal(3, games.ItemCount);
 
@@ -6047,9 +6047,9 @@ public sealed class FullscreenLibrarySmokeTests
                     await fullscreen.OperationTask;
                     var games = fullscreen.FindControl<ListBox>("GameList")!;
                     var panel = fullscreen.FindControl<Border>("SearchPanel")!;
-                    var input = fullscreen.FindControl<TextBox>("SearchInput")!;
-                    var caps = fullscreen.FindControl<Button>("CapsButton")!;
-                    var keys = fullscreen.FindControl<Avalonia.Controls.Primitives.UniformGrid>("SearchKeys")!;
+                    var input = fullscreen.SearchTextEntry.Input!;
+                    var caps = fullscreen.SearchTextEntry.CapsKey!;
+                    var keys = fullscreen.SearchTextEntry.Keys!;
 
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
                     Assert.True(panel.IsVisible);
@@ -6069,9 +6069,9 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("B", input.Text);
 
                     // Punctuation keys append their literal character.
-                    Click(fullscreen.FindControl<Button>("DashButton")!);
-                    Click(fullscreen.FindControl<Button>("ApostropheButton")!);
-                    Click(fullscreen.FindControl<Button>("ColonButton")!);
+                    Click(fullscreen.SearchTextEntry.DashKey!);
+                    Click(fullscreen.SearchTextEntry.ApostropheKey!);
+                    Click(fullscreen.SearchTextEntry.ColonKey!);
                     Assert.Equal("B-':", input.Text);
 
                     // Caps off returns the keys to lowercase and the next letter is lowercase again.
@@ -6086,11 +6086,11 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("b", input.Text);
 
                     // Down from the action row reaches the Caps/punctuation row and Up returns.
-                    fullscreen.FindControl<Button>("ApplyButton")!.Focus(NavigationMethod.Directional);
+                    fullscreen.SearchTextEntry.ApplyKey!.Focus(NavigationMethod.Directional);
                     fullscreen.HandleController(GamepadButton.Down);
-                    Assert.Same(fullscreen.FindControl<Button>("ColonButton"), fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Same(fullscreen.SearchTextEntry.ColonKey, fullscreen.FocusManager.GetFocusedElement());
                     fullscreen.HandleController(GamepadButton.Up);
-                    Assert.Same(fullscreen.FindControl<Button>("ApplyButton"), fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Same(fullscreen.SearchTextEntry.ApplyKey, fullscreen.FocusManager.GetFocusedElement());
 
                     // Apply with the controller still filters the library.
                     input.Text = "Bra";
@@ -6102,7 +6102,7 @@ public sealed class FullscreenLibrarySmokeTests
                     }
 
                     fullscreen.HandleController(GamepadButton.Left);
-                    Assert.Same(fullscreen.FindControl<Button>("ApplyButton"), fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Same(fullscreen.SearchTextEntry.ApplyKey, fullscreen.FocusManager.GetFocusedElement());
                     fullscreen.HandleController(GamepadButton.Accept);
                     await fullscreen.OperationTask;
 
@@ -6123,6 +6123,480 @@ public sealed class FullscreenLibrarySmokeTests
             directory.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Fullscreen_text_entry_round_trips_keyboard_controller_and_unicode()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-text-entry-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "cafe", "Café 🎮") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "zulu", "Zulu") { IsInstalled = true });
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var panel = fullscreen.FindControl<Border>("SearchPanel")!;
+                    var searchButton = fullscreen.FindControl<Button>("SearchButton")!;
+                    var entry = fullscreen.SearchTextEntry;
+
+                    Click(searchButton);
+                    Assert.True(entry.IsOpen);
+                    Assert.True(panel.IsVisible);
+                    Assert.Same(entry.Keys.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+
+                    // The controller keyboard still types and edits.
+                    fullscreen.HandleController(GamepadButton.Right);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.Equal("b", entry.Value);
+                    Click(entry.BackspaceKey);
+                    Assert.Equal("", entry.Value);
+
+                    // Up from the top key row reaches the native field; Down returns.
+                    entry.Keys.Children[0].Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Same(entry.Input, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(entry.Keys.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                    Assert.DoesNotContain(" ", entry.Value);
+                    // A text input event reaches the field even while a controller key has focus.
+                    fullscreen.KeyTextInput("x");
+                    Assert.EndsWith("x", entry.Value);
+                    Assert.DoesNotContain(" ", entry.Value);
+                    Click(entry.ClearKey);
+
+                    // The native text box keeps the physical keyboard and IME path.
+                    entry.Input.Focus(NavigationMethod.Directional);
+                    fullscreen.KeyTextInput("Café ");
+                    fullscreen.KeyTextInput("🎮");
+                    Assert.Equal("Café 🎮", entry.Value);
+                    Click(entry.BackspaceKey);
+                    Assert.Equal("Café ", entry.Value);
+                    fullscreen.KeyTextInput("🎮");
+
+                    entry.ApplyKey.Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    Assert.False(entry.IsOpen);
+                    Assert.False(panel.IsVisible);
+                    Assert.Equal("Café 🎮", model.SearchTerm);
+                    Assert.Equal("Café 🎮", Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Name);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Reopening seeds the stored query, and cancelling keeps it unchanged.
+                    Click(searchButton);
+                    Assert.Equal("Café 🎮", entry.Value);
+                    entry.Value = "Zulu";
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(entry.IsOpen);
+                    Assert.False(panel.IsVisible);
+                    Assert.Equal("Café 🎮", model.SearchTerm);
+                    Assert.Equal("Café 🎮", entry.Value);
+                    Assert.Equal("Café 🎮", Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Name);
+                    Assert.Same(searchButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Controller Accept applies while the native field owns focus.
+                    Click(searchButton);
+                    entry.Input.Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.False(entry.IsOpen);
+                    Assert.False(panel.IsVisible);
+                    Assert.Equal("Café 🎮", model.SearchTerm);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Caps state resets when the keyboard reopens, matching the old search panel.
+                    Click(searchButton);
+                    Click(entry.CapsKey);
+                    Assert.Equal("Caps: On", entry.CapsKey.Content);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Click(searchButton);
+                    Assert.Equal("Caps: Off", entry.CapsKey.Content);
+                    Assert.Equal(["a", "b", "c"],
+                        entry.Keys.Children.OfType<Button>().Take(3).Select(button => (string)button.Content!));
+                    fullscreen.HandleController(GamepadButton.Back);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Fullscreen_text_entry_preserves_graphemes_and_bounds_overlength_input()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-text-entry-unicode-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token, new Game(Guid.NewGuid(), "zulu", "Zulu") { IsInstalled = true });
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    var entry = fullscreen.SearchTextEntry;
+                    entry.Input.Focus(NavigationMethod.Directional);
+
+                    // Intermediate Unicode editing keeps the combining sequence intact.
+                    fullscreen.KeyTextInput("e");
+                    fullscreen.KeyTextInput("\u0301");
+                    Assert.Equal("e\u0301", entry.Value);
+                    Assert.Single(StringInfo.ParseCombiningCharacters(entry.Value ?? ""));
+                    Click(entry.BackspaceKey);
+                    Assert.Equal("", entry.Value);
+
+                    // A surrogate pair is removed as one visible character.
+                    fullscreen.KeyTextInput("🎮🎮");
+                    Assert.Equal(4, entry.Value!.Length);
+                    Click(entry.BackspaceKey);
+                    Assert.Equal("🎮", entry.Value);
+
+                    // Typing past an explicit bound truncates on complete text elements only.
+                    entry.MaxLength = 40;
+                    fullscreen.KeyTextInput(string.Concat(Enumerable.Repeat("🎮", 85)));
+                    var bounded = entry.Value;
+                    Assert.Equal(40, StringInfo.ParseCombiningCharacters(bounded).Length);
+                    Assert.Equal(80, bounded.Length);
+                    AssertWellFormedUtf16(bounded);
+
+                    // Direct external assignment is bounded the same way and keeps pairs intact.
+                    entry.Value = string.Concat(Enumerable.Repeat("🎮", 100));
+                    Assert.Equal(40, StringInfo.ParseCombiningCharacters(entry.Value ?? "").Length);
+                    Assert.Equal(80, entry.Value!.Length);
+                    AssertWellFormedUtf16(entry.Value!);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Fullscreen_profile_name_applies_persists_and_cancels_without_mutation()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-profile-name-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var settingsRoot = Path.Combine(directory.FullName, "plugin-settings");
+            await SeedFullscreenGamesAsync(path, token, new Game(Guid.NewGuid(), "zulu", "Zulu") { IsInstalled = true });
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                using (var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen,
+                           settingsStore: new FilePluginSettingsStore(settingsRoot)))
+                {
+                    var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                    var owner = new Window { Width = 1280, Height = 720 };
+                    var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                    owner.Show();
+                    var closed = fullscreen.RunAsync(owner);
+                    try
+                    {
+                        await fullscreen.OperationTask;
+                        OpenSettings(fullscreen);
+                        var profileButton = fullscreen.FindControl<Button>("ProfileNameButton")!;
+                        var overlay = fullscreen.FindControl<Border>("ProfileNameOverlay")!;
+                        var entry = fullscreen.ProfileEntry;
+
+                        Click(profileButton);
+                        Assert.True(overlay.IsVisible);
+                        Assert.True(entry.IsOpen);
+                        Assert.Same(entry.Input, fullscreen.FocusManager!.GetFocusedElement());
+                        entry.Value = "Ada";
+                        fullscreen.KeyTextInput(" ");
+                        Assert.Equal("Ada ", entry.Value);
+                        fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                        var tabbed = Assert.IsAssignableFrom<Control>(fullscreen.FocusManager!.GetFocusedElement());
+                        Assert.Contains(tabbed, entry.GetVisualDescendants().OfType<Control>());
+
+                        entry.Value = " " + new string('n', 40) + " ";
+                        entry.ApplyKey.Focus(NavigationMethod.Directional);
+                        fullscreen.HandleController(GamepadButton.Accept);
+                        Assert.Equal(new string('n', 40), fullscreen.ProfileName);
+                        Assert.Equal(new string('n', 40),
+                            host.SettingsStore.Get(PluginHost.HostStatePluginId, "fullscreen.profile.name"));
+
+                        Click(profileButton);
+                        entry.Value = "  Ada Lovelace  ";
+                        entry.ApplyKey.Focus(NavigationMethod.Directional);
+                        fullscreen.HandleController(GamepadButton.Accept);
+
+                        Assert.False(overlay.IsVisible);
+                        Assert.False(entry.IsOpen);
+                        Assert.Equal("Ada Lovelace", fullscreen.ProfileName);
+                        Assert.Equal("Ada Lovelace",
+                            host.SettingsStore.Get(PluginHost.HostStatePluginId, "fullscreen.profile.name"));
+                        var homeName = fullscreen.FindControl<TextBlock>("HomeProfileNameText")!;
+                        Assert.True(homeName.IsVisible);
+                        Assert.Equal("Playing as Ada Lovelace", homeName.Text);
+                        Assert.Same(profileButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                        // Cancel discards the edit and leaves persisted state untouched.
+                        Click(profileButton);
+                        entry.Value = "Grace Hopper";
+                        fullscreen.HandleController(GamepadButton.Back);
+                        Assert.False(overlay.IsVisible);
+                        Assert.False(entry.IsOpen);
+                        Assert.Equal("Ada Lovelace", fullscreen.ProfileName);
+                        Assert.Equal("Ada Lovelace", entry.Value);
+                        Assert.Equal("Ada Lovelace",
+                            host.SettingsStore.Get(PluginHost.HostStatePluginId, "fullscreen.profile.name"));
+                        Assert.Equal("Playing as Ada Lovelace", homeName.Text);
+                        Assert.Same(profileButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                        // Physical arrows stay in the native field, and native Enter submits it.
+                        Click(profileButton);
+                        entry.Input.Focus(NavigationMethod.Directional);
+                        entry.Input.CaretIndex = 4;
+                        fullscreen.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, "");
+                        Assert.Equal(3, entry.Input.CaretIndex);
+                        fullscreen.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, "");
+                        Assert.Equal(4, entry.Input.CaretIndex);
+                        Assert.Same(entry.Input, fullscreen.FocusManager!.GetFocusedElement());
+                        fullscreen.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
+                        Assert.False(entry.IsOpen);
+                        Assert.Equal("Ada Lovelace", fullscreen.ProfileName);
+                        Assert.Same(profileButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                        // Enter on Cancel cancels instead of applying the edit.
+                        Click(profileButton);
+                        entry.Value = "Grace Hopper";
+                        entry.CancelKey.Focus(NavigationMethod.Directional);
+                        fullscreen.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
+                        Assert.False(entry.IsOpen);
+                        Assert.Equal("Ada Lovelace", fullscreen.ProfileName);
+                        Assert.Equal("Ada Lovelace", entry.Value);
+                        Assert.Same(profileButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                        // Empty is allowed and clears the host chrome.
+                        Click(profileButton);
+                        entry.Value = "";
+                        entry.ApplyKey.Focus(NavigationMethod.Directional);
+                        fullscreen.HandleController(GamepadButton.Accept);
+                        Assert.Equal("", fullscreen.ProfileName);
+                        Assert.Equal("", host.SettingsStore.Get(PluginHost.HostStatePluginId, "fullscreen.profile.name"));
+                        Assert.False(homeName.IsVisible);
+                        Assert.Equal("No display name set.",
+                            fullscreen.FindControl<TextBlock>("SettingsProfileNameText")!.Text);
+
+                        // Restore the name before the restart check.
+                        Click(profileButton);
+                        entry.Value = "Ada Lovelace";
+                        entry.ApplyKey.Focus(NavigationMethod.Directional);
+                        fullscreen.HandleController(GamepadButton.Accept);
+                        Assert.Equal("Ada Lovelace", fullscreen.ProfileName);
+                    }
+                    finally
+                    {
+                        fullscreen.Close();
+                        await closed;
+                        owner.Close();
+                    }
+                }
+
+                using (var restartedHost = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen,
+                           settingsStore: new FilePluginSettingsStore(settingsRoot)))
+                {
+                    var model = new LibraryViewModel(path, restartedHost, ownsPlugins: false);
+                    var owner = new Window { Width = 1280, Height = 720 };
+                    var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                    owner.Show();
+                    var closed = fullscreen.RunAsync(owner);
+                    try
+                    {
+                        await fullscreen.OperationTask;
+                        Assert.Equal("Ada Lovelace", fullscreen.ProfileName);
+                        var homeName = fullscreen.FindControl<TextBlock>("HomeProfileNameText")!;
+                        Assert.True(homeName.IsVisible);
+                        Assert.Equal("Playing as Ada Lovelace", homeName.Text);
+
+                        OpenSettings(fullscreen);
+                        var restartedProfileButton = fullscreen.FindControl<Button>("ProfileNameButton")!;
+                        Assert.Contains(restartedProfileButton.GetVisualDescendants().OfType<TextBlock>(),
+                            text => text.Text == "Display name: Ada Lovelace");
+                        Assert.Equal("Display name: Ada Lovelace",
+                            fullscreen.FindControl<TextBlock>("ProfileNameButtonText")!.Text);
+                    }
+                    finally
+                    {
+                        fullscreen.Close();
+                        await closed;
+                        owner.Close();
+                    }
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Fullscreen_text_entry_restores_focus_and_ignores_input_when_closed(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-text-entry-focus-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "zulu", "Zulu") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "yankee", "Yankee") { IsInstalled = true });
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var panel = fullscreen.FindControl<Border>("SearchPanel")!;
+                    var searchButton = fullscreen.FindControl<Button>("SearchButton")!;
+                    var entry = fullscreen.SearchTextEntry;
+
+                    // Cancel restores the invoker and never applies the edit.
+                    searchButton.Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    Assert.True(entry.IsOpen);
+                    Assert.Same(entry.Keys.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+                    entry.Value = "Zulu";
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(entry.IsOpen);
+                    Assert.False(panel.IsVisible);
+                    Assert.Equal("", model.SearchTerm);
+                    Assert.Equal("", entry.Value);
+                    Assert.Equal(2, games.ItemCount);
+                    Assert.Same(searchButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Repeated open/cancel cycles keep the same clean state and focus.
+                    for (var attempt = 0; attempt < 3; attempt++)
+                    {
+                        Click(searchButton);
+                        Assert.True(entry.IsOpen);
+                        fullscreen.HandleController(GamepadButton.Back);
+                        Assert.False(entry.IsOpen);
+                        Assert.False(panel.IsVisible);
+                        Assert.Same(searchButton, fullscreen.FocusManager!.GetFocusedElement());
+                    }
+
+                    // Apply closes the entry and hands focus back to the library grid.
+                    searchButton.Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    entry.Value = "Zulu";
+                    entry.ApplyKey.Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.False(entry.IsOpen);
+                    Assert.False(panel.IsVisible);
+                    Assert.Equal("Zulu", model.SearchTerm);
+                    Assert.Equal("Zulu", Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Name);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // A closed entry takes no keyboard or controller input.
+                    var storedTerm = model.SearchTerm;
+                    var storedText = entry.Value;
+                    games.Focus(NavigationMethod.Directional);
+                    fullscreen.KeyTextInput("leak");
+                    fullscreen.KeyPress(Key.L, RawInputModifiers.None, PhysicalKey.L, "l");
+                    entry.Navigate(GamepadButton.Accept);
+                    Assert.False(entry.IsOpen);
+                    Assert.False(panel.IsVisible);
+                    Assert.Equal(storedText, entry.Value);
+                    Assert.Equal(storedTerm, model.SearchTerm);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // The same focus contract holds for the second host field.
+                    OpenSettings(fullscreen);
+                    var profileButton = fullscreen.FindControl<Button>("ProfileNameButton")!;
+                    Click(profileButton);
+                    Assert.True(fullscreen.ProfileEntry.IsOpen);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.ProfileEntry.IsOpen);
+                    Assert.Same(profileButton, fullscreen.FocusManager!.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static void AssertWellFormedUtf16(string text)
+    {
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (char.IsHighSurrogate(text[index]))
+            {
+                Assert.True(index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]),
+                    "A high surrogate was left without its pair.");
+                index++;
+            }
+            else
+            {
+                Assert.False(char.IsLowSurrogate(text[index]), "A low surrogate was left without its pair.");
+            }
+        }
+    }
+
 
     [Fact]
     public async Task Home_queries_only_on_route_open_stays_bounded_and_invalidates_after_a_local_edit()
@@ -6418,8 +6892,8 @@ public sealed class FullscreenLibrarySmokeTests
                     // A search filter excludes the Home card; activating it must clear filters
                     // and still use the existing details path.
                     Click(fullscreen.FindControl<Button>("SearchButton")!);
-                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "no-such-game";
-                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    fullscreen.SearchTextEntry.Input!.Text = "no-such-game";
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
                     await fullscreen.OperationTask;
                     Assert.Equal(0, games.ItemCount);
 
