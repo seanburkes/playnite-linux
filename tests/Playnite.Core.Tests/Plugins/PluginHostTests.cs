@@ -139,6 +139,38 @@ public sealed class PluginHostTests
     }
 
     [Fact]
+    public void News_feed_providers_are_indexed_ordered_and_removed_with_the_plugin()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakeNewsFeedPlugin("test.newsfeeds",
+            [new FakeNewsFeedProvider("news.b"), new FakeNewsFeedProvider("news.a")])));
+
+        Assert.Equal(["news.a", "news.b"],
+            host.GetNewsFeedProviders().Select(provider => provider.ProviderId).ToArray());
+
+        Assert.True(host.Disable("test.newsfeeds"));
+        Assert.Empty(host.GetNewsFeedProviders());
+        Assert.Equal(0, host.GetNewsFeedProviders(activateLazy: false).Count);
+    }
+
+    [Fact]
+    public void Duplicate_or_blank_news_feed_provider_ids_are_rejected()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakeNewsFeedPlugin("test.newsfeeds.one",
+            [new FakeNewsFeedProvider("news.same")])));
+
+        Assert.False(host.RegisterBuiltIn(new FakeNewsFeedPlugin("test.newsfeeds.two",
+            [new FakeNewsFeedProvider("news.same")])));
+        Assert.False(host.RegisterBuiltIn(new FakeNewsFeedPlugin("test.newsfeeds.three",
+            [new FakeNewsFeedProvider("news.dup"), new FakeNewsFeedProvider("news.dup")])));
+        Assert.False(host.RegisterBuiltIn(new FakeNewsFeedPlugin("test.newsfeeds.four",
+            [new FakeNewsFeedProvider(" ")])));
+
+        Assert.Single(host.GetNewsFeedProviders());
+    }
+
+    [Fact]
     public async Task Built_in_plugin_registers_capabilities_commands_settings_and_events()
     {
         var token = TestContext.Current.CancellationToken;
@@ -2258,6 +2290,38 @@ public sealed class PluginHostTests
         public PluginRegistration Setup(PluginContext context) => new()
         {
             PlayerCountProviders = providers,
+        };
+    }
+
+    private sealed class FakeNewsFeedProvider(string providerId) : INewsFeedProvider
+    {
+        public string ProviderId { get; } = providerId;
+
+        public string DisplayName => ProviderId;
+
+        public Task<NewsFeedSnapshot> GetNewsAsync(
+            NewsFeedRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(NewsFeedSnapshot.Unavailable(
+                ProviderId, ProviderId, DateTimeOffset.UnixEpoch, "test"));
+    }
+
+    private sealed class FakeNewsFeedPlugin(string pluginId, IReadOnlyList<INewsFeedProvider> providers)
+        : IPlaynitePlugin
+    {
+        public PluginDescriptor Descriptor { get; } = new(
+            pluginId,
+            Guid.Empty,
+            pluginId,
+            new Version(1, 0, 0),
+            PluginLoadKind.BuiltIn,
+            PluginSurface.Core | PluginSurface.Fullscreen,
+            PluginCapabilityKind.NewsFeeds,
+            new PluginEntryPoints());
+
+        public PluginRegistration Setup(PluginContext context) => new()
+        {
+            NewsFeedProviders = providers,
         };
     }
 }

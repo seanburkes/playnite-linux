@@ -175,6 +175,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             ClearQuickAccessState();
             ClearCapturesState();
             ClearAchievementsState();
+            ClearNewsState();
             ResetPatchNotes();
             ResetPlayerCount();
             DisposeHomeArtwork();
@@ -325,7 +326,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
 
             if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
-                && !CapturesPanel.IsVisible && !AchievementsPanel.IsVisible)
+                && !CapturesPanel.IsVisible && !AchievementsPanel.IsVisible && !NewsOverlayControl.IsVisible)
             {
                 ReopenGameStatusOverlay();
             }
@@ -352,7 +353,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible
             || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible || QuickAccessPanel.IsVisible
             || HomePanel.IsVisible || SummaryPanel.IsVisible || CapturesPanel.IsVisible
-            || AchievementsPanel.IsVisible)
+            || AchievementsPanel.IsVisible || NewsOverlayControl.IsVisible)
         {
             if (ProfileTextEntry.IsOpen
                 && ReferenceEquals(FocusManager?.GetFocusedElement(), ProfileTextEntry.Input))
@@ -821,6 +822,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             || ActionSelectionPanel.IsVisible
             || CapturesPanel.IsVisible
             || AchievementsPanel.IsVisible
+            || NewsOverlayControl.IsVisible
             || launchPending
             || returnGame is not Guid id)
         {
@@ -1814,7 +1816,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
         && !QuickAccessPanel.IsVisible && !DetailsScroller.IsVisible && !HomePanel.IsVisible
-        && !SummaryPanel.IsVisible && !CapturesPanel.IsVisible && !AchievementsPanel.IsVisible;
+        && !SummaryPanel.IsVisible && !CapturesPanel.IsVisible && !AchievementsPanel.IsVisible
+        && !NewsOverlayControl.IsVisible;
 
     private void OpenMainMenu()
     {
@@ -2042,6 +2045,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         var themeSaved = model.Plugins.SetActiveFullscreenThemeId(FullscreenTheme.Grid.Id);
         SetSteamNewsPreference(false);
         SetSteamPlayerCountPreference(false);
+        SetOnlineNewsPreference(false);
         var previous = preferences;
         preferences = FullscreenPreferences.Default;
         ApplyAudioPreferences(previous);
@@ -2118,6 +2122,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetToggleState("AccentArtworkToggle", "Artwork accents", preferences.ArtworkAccentsEnabled);
         SetToggleState("SteamNewsToggle", "Online patch notes", IsOnlinePatchNotesEnabled);
         SetToggleState("SteamPlayerCountToggle", "Online player counts", IsOnlinePlayerCountEnabled);
+        SetToggleState("OnlineNewsToggle", "Gaming news", IsOnlineNewsEnabled);
         UpdateAudioSettingsUi();
         SetClockFormatChoice("ClockFormatSystemButton", "System", FullscreenClockFormat.System);
         SetClockFormatChoice("ClockFormat12Button", "12-hour", FullscreenClockFormat.TwelveHour);
@@ -2177,6 +2182,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             || NotificationsPanel.IsVisible;
         var hadCaptures = CapturesPanel.IsVisible;
         var hadAchievements = AchievementsPanel.IsVisible;
+        var hadNews = NewsOverlayControl.IsVisible;
         SearchTextEntry.Close();
         CloseProfileNameEntry();
         SearchControls.IsVisible = false;
@@ -2207,15 +2213,20 @@ public sealed partial class FullscreenLibraryWindow : Window
             ClearAchievementsState();
         }
 
+        if (NewsOverlayControl.IsVisible)
+        {
+            ClearNewsState();
+        }
+
         sheetReturnFocus = null;
         UpdateSheetState();
         ClearActionSelectionState();
-        if (hadMenu || hadCaptures || hadAchievements)
+        if (hadMenu || hadCaptures || hadAchievements || hadNews)
         {
             UpdateControllerHints();
         }
 
-        if ((hadCaptures || hadAchievements) && !lifetime.IsCancellationRequested)
+        if ((hadCaptures || hadAchievements || hadNews) && !lifetime.IsCancellationRequested)
         {
             games.Focus(NavigationMethod.Directional);
         }
@@ -2224,7 +2235,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     private void UpdateSheetState() =>
         Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible || QuickAccessPanel.IsVisible || HomePanel.IsVisible
-            || SummaryPanel.IsVisible || CapturesPanel.IsVisible || AchievementsPanel.IsVisible);
+            || SummaryPanel.IsVisible || CapturesPanel.IsVisible || AchievementsPanel.IsVisible
+            || NewsOverlayControl.IsVisible);
 
     private void ClearActionSelectionState()
     {
@@ -2862,6 +2874,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             CloseAchievements();
         }
+        else if (NewsOverlayControl.IsVisible)
+        {
+            CloseNews();
+        }
         else if (CapturesPanel.IsVisible)
         {
             CloseCaptures();
@@ -2968,7 +2984,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                     || FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
                     || MainMenuPanel.IsVisible || SettingsPanel.IsVisible || QuickAccessPanel.IsVisible
                     || HomePanel.IsVisible || SummaryPanel.IsVisible || CapturesPanel.IsVisible
-                    || AchievementsPanel.IsVisible
+                    || AchievementsPanel.IsVisible || NewsOverlayControl.IsVisible
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
                         ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
@@ -3014,6 +3030,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                 ? "D-Pad / Tab: Choose capture · A / Enter: Preview · B / Esc: Back"
             : AchievementsPanel.IsVisible
                 ? "D-Pad / Tab: Choose achievement · A / Enter: Details · B / Esc: Back"
+            : NewsOverlayControl.IsVisible
+                ? "D-Pad / Tab: Choose story · A / Enter: Open in browser · B / Esc: Back"
             : SummaryPanel.IsVisible
                 ? "D-Pad / Tab: Choose period · A / Enter: Select · B / Esc: Back"
             : HomePanel.IsVisible
@@ -3065,6 +3083,12 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (AchievementsPanel.IsVisible)
         {
             NavigateAchievements(button);
+            return;
+        }
+
+        if (NewsOverlayControl.IsVisible)
+        {
+            NavigateNews(button);
             return;
         }
 

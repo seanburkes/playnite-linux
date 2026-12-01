@@ -194,6 +194,9 @@ public sealed class PluginRegistration
     /// <summary>Gets the live player-count providers supplied by the plugin.</summary>
     public IReadOnlyList<IGamePlayerCountProvider> PlayerCountProviders { get; init; } = [];
 
+    /// <summary>Gets the opt-in fixed-feed news providers supplied by the plugin.</summary>
+    public IReadOnlyList<INewsFeedProvider> NewsFeedProviders { get; init; } = [];
+
     /// <summary>Gets the declarative settings schema for the plugin, if any.</summary>
     public IPluginSettingsCapability? Settings { get; init; }
 

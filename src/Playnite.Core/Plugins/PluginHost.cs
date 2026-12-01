@@ -73,6 +73,8 @@ public sealed class PluginHost : IDisposable
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OwnerPluginId, IGamePlayerCountProvider Capability)> playerCountIndex =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string OwnerPluginId, INewsFeedProvider Capability)> newsFeedIndex =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<string, IPluginSettingsCapability> settingsIndex =
         new(StringComparer.Ordinal);
 
@@ -1702,6 +1704,28 @@ public sealed class PluginHost : IDisposable
         }
     }
 
+    /// <summary>Returns active fixed-feed news providers in deterministic provider-id order.</summary>
+    public IReadOnlyList<INewsFeedProvider> GetNewsFeedProviders(bool activateLazy = true)
+    {
+        if (activateLazy)
+        {
+            var pending = SnapshotLazyEntries(PluginCapabilityKind.NewsFeeds);
+            foreach (var lazyEntry in pending)
+            {
+                ActivateEntry(lazyEntry);
+            }
+        }
+
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            return newsFeedIndex.Values
+                .Select(item => item.Capability)
+                .OrderBy(item => item.ProviderId, StringComparer.Ordinal)
+                .ToArray();
+        }
+    }
+
     /// <summary>Looks up a metadata provider by identifier, activating pending lazy metadata plugins if needed.</summary>
     public bool TryGetMetadataProvider(string providerId, out IMetadataCapability capability)
     {
@@ -2744,6 +2768,33 @@ public sealed class PluginHost : IDisposable
             }
         }
 
+        var seenNewsFeedIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var provider in registration.NewsFeedProviders)
+        {
+            if (provider is null || string.IsNullOrWhiteSpace(provider.ProviderId))
+            {
+                return $"Plugin '{pluginId}' declared a news-feed provider with a blank ProviderId.";
+            }
+
+            var normalizedId = provider.ProviderId.Trim();
+            if (!seenNewsFeedIds.Add(normalizedId))
+            {
+                return $"Plugin '{pluginId}' declared duplicate news-feed provider '{normalizedId}'.";
+            }
+
+            if (newsFeedIndex.TryGetValue(normalizedId, out var existing)
+                && !string.Equals(existing.OwnerPluginId, pluginId, StringComparison.Ordinal))
+            {
+                return $"News-feed provider '{normalizedId}' is already registered by plugin '{existing.OwnerPluginId}'.";
+            }
+
+            if (!string.Equals(normalizedId, pluginId, StringComparison.Ordinal)
+                && entriesById.ContainsKey(normalizedId))
+            {
+                return $"News-feed provider '{normalizedId}' collides with plugin ID '{normalizedId}'.";
+            }
+        }
+
         return null;
     }
 
@@ -2892,6 +2943,14 @@ public sealed class PluginHost : IDisposable
             if (!string.IsNullOrWhiteSpace(playerCountProvider.ProviderId))
             {
                 playerCountIndex[playerCountProvider.ProviderId.Trim()] = (entry.Descriptor.Id, playerCountProvider);
+            }
+        }
+
+        foreach (var newsFeedProvider in registration.NewsFeedProviders)
+        {
+            if (!string.IsNullOrWhiteSpace(newsFeedProvider.ProviderId))
+            {
+                newsFeedIndex[newsFeedProvider.ProviderId.Trim()] = (entry.Descriptor.Id, newsFeedProvider);
             }
         }
 
@@ -3064,6 +3123,21 @@ public sealed class PluginHost : IDisposable
                 && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
             {
                 playerCountIndex.Remove(providerId);
+            }
+        }
+
+        foreach (var newsFeedProvider in registration.NewsFeedProviders)
+        {
+            if (newsFeedProvider is null || string.IsNullOrWhiteSpace(newsFeedProvider.ProviderId))
+            {
+                continue;
+            }
+
+            var providerId = newsFeedProvider.ProviderId.Trim();
+            if (newsFeedIndex.TryGetValue(providerId, out var existing)
+                && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
+            {
+                newsFeedIndex.Remove(providerId);
             }
         }
 

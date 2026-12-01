@@ -30,6 +30,7 @@ public enum PluginCapabilityKind
     Achievements = 2048,
     Supplements = 4096,
     PlayerCounts = 8192,
+    NewsFeeds = 16384,
 }
 
 /// <summary>How a plugin is hosted inside the runtime.</summary>

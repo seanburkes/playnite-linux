@@ -51,6 +51,10 @@ internal static class DesktopPluginHostFactory
             httpClient: null,
             settingsStore: host.SettingsStore,
             timeProvider: timeProvider));
+        host.RegisterBuiltIn(new SteamNewsFeedProvider(
+            httpClient: null,
+            settingsStore: host.SettingsStore,
+            timeProvider: timeProvider));
         return host;
     }
 
@@ -96,6 +100,10 @@ internal static class DesktopPluginHostFactory
             settingsStore: resolvedSettings,
             timeProvider: timeProvider));
         host.RegisterBuiltIn(new SteamPlayerCountProvider(
+            httpClient: null,
+            settingsStore: resolvedSettings,
+            timeProvider: timeProvider));
+        host.RegisterBuiltIn(new SteamNewsFeedProvider(
             httpClient: null,
             settingsStore: resolvedSettings,
             timeProvider: timeProvider));
