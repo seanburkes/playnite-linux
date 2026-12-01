@@ -75,6 +75,38 @@ public sealed class PluginHostTests
     }
 
     [Fact]
+    public void Supplement_providers_are_indexed_ordered_and_removed_with_the_plugin()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakeSupplementPlugin("test.supplements",
+            [new FakeSupplementProvider("supplement.b"), new FakeSupplementProvider("supplement.a")])));
+
+        Assert.Equal(["supplement.a", "supplement.b"],
+            host.GetGameSupplementProviders().Select(provider => provider.ProviderId).ToArray());
+
+        Assert.True(host.Disable("test.supplements"));
+        Assert.Empty(host.GetGameSupplementProviders());
+        Assert.Equal(0, host.GetGameSupplementProviders(activateLazy: false).Count);
+    }
+
+    [Fact]
+    public void Duplicate_or_blank_supplement_provider_ids_are_rejected()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakeSupplementPlugin("test.supplements.one",
+            [new FakeSupplementProvider("supplement.same")])));
+
+        Assert.False(host.RegisterBuiltIn(new FakeSupplementPlugin("test.supplements.two",
+            [new FakeSupplementProvider("supplement.same")])));
+        Assert.False(host.RegisterBuiltIn(new FakeSupplementPlugin("test.supplements.three",
+            [new FakeSupplementProvider("supplement.dup"), new FakeSupplementProvider("supplement.dup")])));
+        Assert.False(host.RegisterBuiltIn(new FakeSupplementPlugin("test.supplements.four",
+            [new FakeSupplementProvider(" ")])));
+
+        Assert.Single(host.GetGameSupplementProviders());
+    }
+
+    [Fact]
     public async Task Built_in_plugin_registers_capabilities_commands_settings_and_events()
     {
         var token = TestContext.Current.CancellationToken;
@@ -2129,6 +2161,39 @@ public sealed class PluginHostTests
         public PluginRegistration Setup(PluginContext context) => new()
         {
             AchievementProviders = providers,
+        };
+    }
+
+    private sealed class FakeSupplementProvider(string providerId) : IGameSupplementProvider
+    {
+        public string ProviderId { get; } = providerId;
+
+        public string DisplayName => ProviderId;
+
+        public Task<GameSupplementResult> GetSupplementAsync(
+            GameSupplementRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new GameSupplementResult(
+                ProviderId, ProviderId, request.GameId, [], DateTimeOffset.UnixEpoch,
+                GameSupplementState.Empty, Stale: false));
+    }
+
+    private sealed class FakeSupplementPlugin(string pluginId, IReadOnlyList<IGameSupplementProvider> providers)
+        : IPlaynitePlugin
+    {
+        public PluginDescriptor Descriptor { get; } = new(
+            pluginId,
+            Guid.Empty,
+            pluginId,
+            new Version(1, 0, 0),
+            PluginLoadKind.BuiltIn,
+            PluginSurface.Core | PluginSurface.Fullscreen,
+            PluginCapabilityKind.Supplements,
+            new PluginEntryPoints());
+
+        public PluginRegistration Setup(PluginContext context) => new()
+        {
+            SupplementProviders = providers,
         };
     }
 }

@@ -43,6 +43,10 @@ internal static class DesktopPluginHostFactory
         host.RegisterBuiltIn(new CouchLibraryPlugin());
         host.RegisterBuiltIn(new LocalCaptureProvider());
         host.RegisterBuiltIn(new LocalAchievementProvider());
+        host.RegisterBuiltIn(new SteamPatchNotesProvider(
+            httpClient: null,
+            settingsStore: host.SettingsStore,
+            timeProvider: timeProvider));
         return host;
     }
 
@@ -83,6 +87,10 @@ internal static class DesktopPluginHostFactory
             Path.GetDirectoryName(Path.GetFullPath(databasePath))));
         host.RegisterBuiltIn(new LocalAchievementProvider(
             Path.GetDirectoryName(Path.GetFullPath(databasePath))));
+        host.RegisterBuiltIn(new SteamPatchNotesProvider(
+            httpClient: null,
+            settingsStore: resolvedSettings,
+            timeProvider: timeProvider));
 
         var pluginsDir = ResolvePluginsDirectory(databasePath, externalPluginsRoot);
         if (pluginsDir is not null && Directory.Exists(pluginsDir))

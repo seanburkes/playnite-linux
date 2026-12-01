@@ -69,6 +69,8 @@ public sealed class PluginHost : IDisposable
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OwnerPluginId, IAchievementProvider Capability)> achievementIndex =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string OwnerPluginId, IGameSupplementProvider Capability)> supplementIndex =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<string, IPluginSettingsCapability> settingsIndex =
         new(StringComparer.Ordinal);
 
@@ -1654,6 +1656,28 @@ public sealed class PluginHost : IDisposable
         }
     }
 
+    /// <summary>Returns active supplement providers in deterministic provider-id order.</summary>
+    public IReadOnlyList<IGameSupplementProvider> GetGameSupplementProviders(bool activateLazy = true)
+    {
+        if (activateLazy)
+        {
+            var pending = SnapshotLazyEntries(PluginCapabilityKind.Supplements);
+            foreach (var lazyEntry in pending)
+            {
+                ActivateEntry(lazyEntry);
+            }
+        }
+
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            return supplementIndex.Values
+                .Select(item => item.Capability)
+                .OrderBy(item => item.ProviderId, StringComparer.Ordinal)
+                .ToArray();
+        }
+    }
+
     /// <summary>Looks up a metadata provider by identifier, activating pending lazy metadata plugins if needed.</summary>
     public bool TryGetMetadataProvider(string providerId, out IMetadataCapability capability)
     {
@@ -2642,6 +2666,33 @@ public sealed class PluginHost : IDisposable
             }
         }
 
+        var seenSupplementIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var provider in registration.SupplementProviders)
+        {
+            if (provider is null || string.IsNullOrWhiteSpace(provider.ProviderId))
+            {
+                return $"Plugin '{pluginId}' declared a supplement provider with a blank ProviderId.";
+            }
+
+            var normalizedId = provider.ProviderId.Trim();
+            if (!seenSupplementIds.Add(normalizedId))
+            {
+                return $"Plugin '{pluginId}' declared duplicate supplement provider '{normalizedId}'.";
+            }
+
+            if (supplementIndex.TryGetValue(normalizedId, out var existing)
+                && !string.Equals(existing.OwnerPluginId, pluginId, StringComparison.Ordinal))
+            {
+                return $"Supplement provider '{normalizedId}' is already registered by plugin '{existing.OwnerPluginId}'.";
+            }
+
+            if (!string.Equals(normalizedId, pluginId, StringComparison.Ordinal)
+                && entriesById.ContainsKey(normalizedId))
+            {
+                return $"Supplement provider '{normalizedId}' collides with plugin ID '{normalizedId}'.";
+            }
+        }
+
         return null;
     }
 
@@ -2774,6 +2825,14 @@ public sealed class PluginHost : IDisposable
             if (!string.IsNullOrWhiteSpace(achievementProvider.ProviderId))
             {
                 achievementIndex[achievementProvider.ProviderId.Trim()] = (entry.Descriptor.Id, achievementProvider);
+            }
+        }
+
+        foreach (var supplementProvider in registration.SupplementProviders)
+        {
+            if (!string.IsNullOrWhiteSpace(supplementProvider.ProviderId))
+            {
+                supplementIndex[supplementProvider.ProviderId.Trim()] = (entry.Descriptor.Id, supplementProvider);
             }
         }
 
@@ -2916,6 +2975,21 @@ public sealed class PluginHost : IDisposable
                 && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
             {
                 achievementIndex.Remove(providerId);
+            }
+        }
+
+        foreach (var supplementProvider in registration.SupplementProviders)
+        {
+            if (supplementProvider is null || string.IsNullOrWhiteSpace(supplementProvider.ProviderId))
+            {
+                continue;
+            }
+
+            var providerId = supplementProvider.ProviderId.Trim();
+            if (supplementIndex.TryGetValue(providerId, out var existing)
+                && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
+            {
+                supplementIndex.Remove(providerId);
             }
         }
 

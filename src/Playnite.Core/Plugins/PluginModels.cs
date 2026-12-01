@@ -28,6 +28,7 @@ public enum PluginCapabilityKind
     FullscreenHome = 512,
     CaptureProviders = 1024,
     Achievements = 2048,
+    Supplements = 4096,
 }
 
 /// <summary>How a plugin is hosted inside the runtime.</summary>

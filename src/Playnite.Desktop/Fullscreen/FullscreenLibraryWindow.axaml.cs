@@ -175,6 +175,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             ClearQuickAccessState();
             ClearCapturesState();
             ClearAchievementsState();
+            ResetPatchNotes();
             DisposeHomeArtwork();
             CancelHeroStats();
             StopController();
@@ -2038,6 +2039,7 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         var preferencesSaved = model.Plugins.SetFullscreenPreferences(FullscreenPreferences.Default);
         var themeSaved = model.Plugins.SetActiveFullscreenThemeId(FullscreenTheme.Grid.Id);
+        SetSteamNewsPreference(false);
         var previous = preferences;
         preferences = FullscreenPreferences.Default;
         ApplyAudioPreferences(previous);
@@ -2112,6 +2114,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetToggleState("ShowHintsToggle", "Show controller hints", preferences.ShowControllerHints);
         SetToggleState("ShowQuickStatsToggle", "Show quick stats", preferences.ShowQuickStats);
         SetToggleState("AccentArtworkToggle", "Artwork accents", preferences.ArtworkAccentsEnabled);
+        SetToggleState("SteamNewsToggle", "Online patch notes", IsOnlinePatchNotesEnabled);
         UpdateAudioSettingsUi();
         SetClockFormatChoice("ClockFormatSystemButton", "System", FullscreenClockFormat.System);
         SetClockFormatChoice("ClockFormat12Button", "12-hour", FullscreenClockFormat.TwelveHour);
@@ -2233,6 +2236,11 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         var immersive = visible && HasDedicatedDetails;
         DetailsScroller.IsVisible = visible;
+        if (!visible)
+        {
+            ResetPatchNotes();
+        }
+
         var detail = visible ? row ?? model.Selected ?? games.SelectedItem as LibraryRow : null;
         Control<ContentControl>("DetailsLayout").DataContext = detail;
         Classes.Set("immersive-details", immersive);
@@ -2593,7 +2601,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetDetailsVisible(true, row);
         var anchor = FocusDetailsEntry();
         await StartOperation(
-            () => LoadDetailsAsync(row),
+            () => LoadDetailsAsync(row, loadPatchNotes: true),
             () =>
             {
                 if (IsImmersiveDetailsOpen && IsShowingDetails(row.Id))
@@ -2611,10 +2619,14 @@ public sealed partial class FullscreenLibraryWindow : Window
         !lifetime.IsCancellationRequested && DetailsScroller.IsVisible
         && games.SelectedItem is LibraryRow row && row.Id == id;
 
-    private async Task LoadDetailsAsync(LibraryRow row)
+    private async Task LoadDetailsAsync(LibraryRow row, bool loadPatchNotes = false)
     {
         ResetCapturesAvailability();
         ResetAchievementsAvailability();
+        if (loadPatchNotes)
+        {
+            ResetPatchNotes();
+        }
         await model.SelectAsync(row, lifetime.Token);
         if (!IsShowingDetails(row.Id) || model.Selected is not { } detail)
         {
@@ -2638,6 +2650,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         await LoadPluginSlotsAsync(detail);
         await availability;
         await achievementAvailability;
+        if (loadPatchNotes)
+        {
+            PatchNotesTask = UpdatePatchNotesAsync(row);
+        }
     }
 
     private void PopulatePluginActions(Panel actions, PluginCommandPlacement placement, LibraryRow? game = null)
