@@ -135,7 +135,8 @@ public sealed class SqliteLibraryInsightsQuery : ILibraryInsightsQuery
         long revision,
         CancellationToken cancellationToken)
     {
-        // Fetch a bounded overscan so linked-title collapse still leaves a full shelf.
+        // Fetch a bounded overscan. A dense group of linked titles may still leave the shelf
+        // shorter than the requested limit; shelves are deliberately "up to" six items.
         var parameters = new
         {
             IncludeHidden = policy.IncludeHidden ? 1 : 0,

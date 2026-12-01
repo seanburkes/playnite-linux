@@ -102,6 +102,23 @@ public sealed class LibraryInsightsQueryTests
     }
 
     [Fact]
+    public async Task Continue_caps_the_shelf_at_the_requested_limit()
+    {
+        using var files = new DatabaseTestDirectory();
+        var token = TestContext.Current.CancellationToken;
+        var database = await SeedAsync(files, token, Enumerable.Range(1, 9)
+            .Select(id => Played(id, $"Played {id:D2}", Utc(2026, 11, 10).AddDays(id)))
+            .ToArray());
+        var query = new SqliteLibraryInsightsQuery(database, files.PathFor());
+
+        var snapshot = await query.GetHomeAsync(continueLimit: 6, cancellationToken: token);
+
+        Assert.Equal(6, snapshot.Continue.Count);
+        Assert.Equal(["Played 09", "Played 08", "Played 07", "Played 06", "Played 05", "Played 04"],
+            snapshot.Continue.Select(game => game.Name));
+    }
+
+    [Fact]
     public async Task Empty_library_returns_two_empty_shelves()
     {
         using var files = new DatabaseTestDirectory();

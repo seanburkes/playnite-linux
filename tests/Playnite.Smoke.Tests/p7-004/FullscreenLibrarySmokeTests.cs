@@ -6267,6 +6267,7 @@ public sealed class FullscreenLibrarySmokeTests
                     IsInstalled = true,
                     LastActivity = DateTime.UtcNow.AddDays(-1),
                     PlayCount = 2,
+                    CoverImage = "cover.png",
                 },
                 new Game(Guid.NewGuid(), "bravo", "Bravo")
                 {
@@ -6285,6 +6286,7 @@ public sealed class FullscreenLibrarySmokeTests
             await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
             await DispatchAsync(session, async () =>
             {
+                WriteSolidPng(Path.Combine(directory.FullName, "cover.png"), Colors.DarkSlateBlue);
                 var model = new LibraryViewModel(path, host, ownsPlugins: false);
                 var owner = new Window { Width = 1280, Height = 720 };
                 var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()));
@@ -6334,6 +6336,9 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Contains(discoverCards, card => card.Name == "Charlie");
                     Assert.Contains(discoverCards, card => card.Name == "Delta");
                     Assert.Contains("played", continueCards[0].Reason, StringComparison.OrdinalIgnoreCase);
+                    fullscreen.UpdateLayout();
+                    PumpUntil(() => fullscreen.HomeArtworkLoads > 0, token);
+                    Assert.InRange(fullscreen.HomeArtworkLoads, 1, CouchLibraryPlugin.MaxShelfItems * 2);
 
                     // Back returns to the library with the same selection and invoking focus.
                     fullscreen.HandleController(GamepadButton.Back);
@@ -6405,6 +6410,15 @@ public sealed class FullscreenLibrarySmokeTests
                     await fullscreen.OperationTask;
                     var games = fullscreen.FindControl<ListBox>("GameList")!;
                     var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+
+                    // A search filter excludes the Home card; activating it must clear filters
+                    // and still use the existing details path.
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    fullscreen.FindControl<TextBox>("SearchInput")!.Text = "no-such-game";
+                    Click(fullscreen.FindControl<Button>("ApplyButton")!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, games.ItemCount);
+
                     Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
                     var homeRow = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
                         .OfType<Button>().Single(button => Equals(button.Content, "Home"));

@@ -13,7 +13,7 @@ public static class LibraryStorageRevision
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         var full = Path.GetFullPath(databasePath);
         long signature = 17;
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        foreach (var suffix in new[] { "", "-wal" })
         {
             var path = full + suffix;
             FileInfo info;

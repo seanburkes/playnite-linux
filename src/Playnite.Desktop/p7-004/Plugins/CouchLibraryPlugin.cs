@@ -77,38 +77,51 @@ internal sealed class CouchLibraryPlugin : IPlaynitePlugin, IFullscreenHomeCapab
             ??= await SqliteLibraryInsightsQuery.OpenAsync(request.DatabasePath, cancellationToken).ConfigureAwait(false);
         var continueLimit = Math.Clamp(request.ContinueLimit, 1, MaxShelfItems);
         var discoverLimit = Math.Clamp(request.DiscoverLimit, 1, MaxShelfItems);
-        var key = new HomeCacheKey(LibraryStorageRevision.For(request.DatabasePath), request.IncludeHidden, continueLimit, discoverLimit);
 
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            lock (cache)
+            // Sample the storage revision only after the serialization gate, and retry once if
+            // a local commit lands while the projection is reading.
+            var revision = LibraryStorageRevision.For(request.DatabasePath);
+            for (var attempt = 0; ; attempt++)
             {
-                if (cache.TryGetValue(key, out var cached))
+                var key = new HomeCacheKey(revision, request.IncludeHidden, continueLimit, discoverLimit);
+                lock (cache)
                 {
-                    return cached;
-                }
-            }
-
-            var snapshot = await query.GetHomeAsync(
-                new LibraryInsightsPolicy(request.IncludeHidden),
-                continueLimit,
-                discoverLimit,
-                cancellationToken).ConfigureAwait(false);
-            var home = new FullscreenHomeSnapshot(BuildShelves(snapshot), snapshot.LibraryRevision);
-            lock (cache)
-            {
-                // A bounded cache: only the newest revision/policy keys matter for a route open.
-                if (cache.Count >= 4)
-                {
-                    cache.Clear();
+                    if (cache.TryGetValue(key, out var cached))
+                    {
+                        return cached;
+                    }
                 }
 
-                cache[key] = home;
-            }
+                var snapshot = await query.GetHomeAsync(
+                    new LibraryInsightsPolicy(request.IncludeHidden),
+                    continueLimit,
+                    discoverLimit,
+                    cancellationToken).ConfigureAwait(false);
+                var after = LibraryStorageRevision.For(request.DatabasePath);
+                if (after != revision && attempt == 0)
+                {
+                    revision = after;
+                    continue;
+                }
 
-            QueryCount++;
-            return home;
+                var home = new FullscreenHomeSnapshot(BuildShelves(snapshot), after);
+                lock (cache)
+                {
+                    // A bounded cache: only the newest revision/policy keys matter for a route open.
+                    if (cache.Count >= 4)
+                    {
+                        cache.Clear();
+                    }
+
+                    cache[new HomeCacheKey(after, request.IncludeHidden, continueLimit, discoverLimit)] = home;
+                }
+
+                QueryCount++;
+                return home;
+            }
         }
         finally
         {

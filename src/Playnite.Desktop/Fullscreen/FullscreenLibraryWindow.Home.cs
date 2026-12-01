@@ -100,22 +100,62 @@ public sealed partial class FullscreenLibraryWindow
         UpdateControllerHints();
         try
         {
-            var provider = model.Plugins.GetFullscreenHomeProviders().FirstOrDefault();
-            if (provider is null)
+            var providers = model.Plugins.GetFullscreenHomeProviders();
+            if (providers.Count == 0)
             {
                 ShowHomeEmpty();
                 return;
             }
 
-            var snapshot = await provider.GetHomeAsync(
-                new FullscreenHomeRequest(model.DatabasePath), lifetime.Token);
+            var shelves = new Dictionary<string, List<FullscreenHomeItem>>(StringComparer.Ordinal);
+            foreach (var provider in providers)
+            {
+                FullscreenHomeSnapshot snapshot;
+                try
+                {
+                    snapshot = await provider.GetHomeAsync(
+                        new FullscreenHomeRequest(model.DatabasePath), lifetime.Token);
+                }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    Console.Error.WriteLine($"Fullscreen Home provider failed ({exception.GetType().Name}).");
+                    continue;
+                }
+
+                foreach (var shelf in snapshot.Shelves)
+                {
+                    if (!shelves.TryGetValue(shelf.Id, out var items))
+                    {
+                        items = [];
+                        shelves[shelf.Id] = items;
+                    }
+
+                    foreach (var item in shelf.Items)
+                    {
+                        if (items.Count == HomeShelfLimit)
+                        {
+                            break;
+                        }
+
+                        if (!items.Any(existing => existing.GameId == item.GameId))
+                        {
+                            items.Add(item);
+                        }
+                    }
+                }
+            }
+
             if (fullscreenClosed || lifetime.IsCancellationRequested || !HomePanel.IsVisible)
             {
                 return;
             }
 
-            var continueCards = Cards(snapshot, "continue");
-            var discoverCards = Cards(snapshot, "discover");
+            var continueCards = Cards(shelves.GetValueOrDefault("continue", []));
+            var discoverCards = Cards(shelves.GetValueOrDefault("discover", []));
             HomeContinueShelf.ItemsSource = continueCards;
             HomeDiscoverShelf.ItemsSource = discoverCards;
             Control<TextBlock>("HomeStatusText").Text = string.Empty;
@@ -142,23 +182,14 @@ public sealed partial class FullscreenLibraryWindow
         Control<Button>("CloseHomeButton").Focus(NavigationMethod.Directional);
     }
 
-    private static IReadOnlyList<FullscreenHomeCard> Cards(FullscreenHomeSnapshot snapshot, string shelfId)
-    {
-        var shelf = snapshot.Shelves.FirstOrDefault(item =>
-            string.Equals(item.Id, shelfId, StringComparison.Ordinal));
-        if (shelf is null)
-        {
-            return [];
-        }
-
-        return shelf.Items.Take(HomeShelfLimit)
+    private static IReadOnlyList<FullscreenHomeCard> Cards(IReadOnlyList<FullscreenHomeItem> items) =>
+        items.Take(HomeShelfLimit)
             .Select(item => new FullscreenHomeCard(
                 item.GameId,
                 item.Name,
                 item.Reason,
                 BuildArtworkRow(item)))
             .ToArray();
-    }
 
     private static LibraryRow BuildArtworkRow(FullscreenHomeItem item)
     {
@@ -277,10 +308,13 @@ public sealed partial class FullscreenLibraryWindow
             return;
         }
 
+        var returnGame = homeReturnGame;
         CloseHome(restore: false);
         if (model.Rows.FirstOrDefault(row => row.Id == card.GameId) is null)
         {
-            await LoadPageAsync(() => model.SetFilterAsync(LibraryFilterMode.All, lifetime.Token), card.GameId);
+            // The current search, source or collection may exclude the chosen title; clear
+            // every filter so the existing details path can still open it.
+            await LoadPageAsync(() => model.ResetFiltersAsync(lifetime.Token), card.GameId);
         }
 
         if (lifetime.IsCancellationRequested)
@@ -291,7 +325,7 @@ public sealed partial class FullscreenLibraryWindow
         var row = model.Rows.FirstOrDefault(item => item.Id == card.GameId);
         if (row is null)
         {
-            RestoreLibrarySelection(homeReturnGame);
+            RestoreLibrarySelection(returnGame);
             SetStatus($"{card.Name} is no longer in the library.");
             games.Focus(NavigationMethod.Directional);
             return;
