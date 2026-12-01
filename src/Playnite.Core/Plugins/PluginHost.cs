@@ -65,6 +65,8 @@ public sealed class PluginHost : IDisposable
     private readonly Dictionary<string, (string OwnerPluginId, IMetadataCapability Capability)> metadataIndex =
         new(StringComparer.Ordinal);
     private readonly List<(string PluginId, IFullscreenHomeCapability Capability)> fullscreenHomeIndex = [];
+    private readonly Dictionary<string, (string OwnerPluginId, ICaptureProvider Capability)> captureIndex =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<string, IPluginSettingsCapability> settingsIndex =
         new(StringComparer.Ordinal);
 
@@ -1606,6 +1608,28 @@ public sealed class PluginHost : IDisposable
         }
     }
 
+    /// <summary>Returns active capture providers in deterministic provider-id order.</summary>
+    public IReadOnlyList<ICaptureProvider> GetCaptureProviders(bool activateLazy = true)
+    {
+        if (activateLazy)
+        {
+            var pending = SnapshotLazyEntries(PluginCapabilityKind.CaptureProviders);
+            foreach (var lazyEntry in pending)
+            {
+                ActivateEntry(lazyEntry);
+            }
+        }
+
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            return captureIndex.Values
+                .Select(item => item.Capability)
+                .OrderBy(item => item.ProviderId, StringComparer.Ordinal)
+                .ToArray();
+        }
+    }
+
     /// <summary>Looks up a metadata provider by identifier, activating pending lazy metadata plugins if needed.</summary>
     public bool TryGetMetadataProvider(string providerId, out IMetadataCapability capability)
     {
@@ -1784,6 +1808,7 @@ public sealed class PluginHost : IDisposable
             uiSlotIndex.Clear();
             metadataIndex.Clear();
             fullscreenHomeIndex.Clear();
+            captureIndex.Clear();
             settingsIndex.Clear();
             leases = packageUsage.Values.ToArray();
             packageUsage.Clear();
@@ -2538,6 +2563,33 @@ public sealed class PluginHost : IDisposable
             }
         }
 
+        var seenCaptureIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var provider in registration.CaptureProviders)
+        {
+            if (provider is null || string.IsNullOrWhiteSpace(provider.ProviderId))
+            {
+                return $"Plugin '{pluginId}' declared a capture provider with a blank ProviderId.";
+            }
+
+            var normalizedId = provider.ProviderId.Trim();
+            if (!seenCaptureIds.Add(normalizedId))
+            {
+                return $"Plugin '{pluginId}' declared duplicate capture provider '{normalizedId}'.";
+            }
+
+            if (captureIndex.TryGetValue(normalizedId, out var existing)
+                && !string.Equals(existing.OwnerPluginId, pluginId, StringComparison.Ordinal))
+            {
+                return $"Capture provider '{normalizedId}' is already registered by plugin '{existing.OwnerPluginId}'.";
+            }
+
+            if (!string.Equals(normalizedId, pluginId, StringComparison.Ordinal)
+                && entriesById.ContainsKey(normalizedId))
+            {
+                return $"Capture provider '{normalizedId}' collides with plugin ID '{normalizedId}'.";
+            }
+        }
+
         return null;
     }
 
@@ -2657,6 +2709,14 @@ public sealed class PluginHost : IDisposable
             }
         }
 
+        foreach (var captureProvider in registration.CaptureProviders)
+        {
+            if (!string.IsNullOrWhiteSpace(captureProvider.ProviderId))
+            {
+                captureIndex[captureProvider.ProviderId.Trim()] = (entry.Descriptor.Id, captureProvider);
+            }
+        }
+
         if (registration.Settings is not null)
         {
             settingsIndex[entry.Descriptor.Id] = registration.Settings;
@@ -2768,6 +2828,21 @@ public sealed class PluginHost : IDisposable
         }
 
         fullscreenHomeIndex.RemoveAll(item => string.Equals(item.PluginId, entry.Descriptor.Id, StringComparison.Ordinal));
+
+        foreach (var captureProvider in registration.CaptureProviders)
+        {
+            if (captureProvider is null || string.IsNullOrWhiteSpace(captureProvider.ProviderId))
+            {
+                continue;
+            }
+
+            var providerId = captureProvider.ProviderId.Trim();
+            if (captureIndex.TryGetValue(providerId, out var existing)
+                && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
+            {
+                captureIndex.Remove(providerId);
+            }
+        }
 
         settingsIndex.Remove(entry.Descriptor.Id);
     }

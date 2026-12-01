@@ -173,6 +173,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             }
             HideGameStatusOverlay(restoreFocus: false, returnToQuickAccess: false);
             ClearQuickAccessState();
+            ClearCapturesState();
             DisposeHomeArtwork();
             CancelHeroStats();
             StopController();
@@ -320,7 +321,8 @@ public sealed partial class FullscreenLibraryWindow : Window
                 return;
             }
 
-            if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible)
+            if (trackedLaunch && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
+                && !CapturesPanel.IsVisible)
             {
                 ReopenGameStatusOverlay();
             }
@@ -346,7 +348,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
         else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible
             || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible || QuickAccessPanel.IsVisible
-            || HomePanel.IsVisible || SummaryPanel.IsVisible)
+            || HomePanel.IsVisible || SummaryPanel.IsVisible || CapturesPanel.IsVisible)
         {
             if (ProfileTextEntry.IsOpen
                 && ReferenceEquals(FocusManager?.GetFocusedElement(), ProfileTextEntry.Input))
@@ -813,6 +815,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             || LibraryActionsPanel.IsVisible
             || GameMenuPanel.IsVisible
             || ActionSelectionPanel.IsVisible
+            || CapturesPanel.IsVisible
             || launchPending
             || returnGame is not Guid id)
         {
@@ -1806,7 +1809,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
         && !QuickAccessPanel.IsVisible && !DetailsScroller.IsVisible && !HomePanel.IsVisible
-        && !SummaryPanel.IsVisible;
+        && !SummaryPanel.IsVisible && !CapturesPanel.IsVisible;
 
     private void OpenMainMenu()
     {
@@ -2163,6 +2166,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             || MainMenuPanel.IsVisible
             || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible;
+        var hadCaptures = CapturesPanel.IsVisible;
         SearchTextEntry.Close();
         CloseProfileNameEntry();
         SearchControls.IsVisible = false;
@@ -2183,19 +2187,29 @@ public sealed partial class FullscreenLibraryWindow : Window
             ClearQuickAccessState();
         }
 
+        if (CapturesPanel.IsVisible)
+        {
+            ClearCapturesState();
+        }
+
         sheetReturnFocus = null;
         UpdateSheetState();
         ClearActionSelectionState();
-        if (hadMenu)
+        if (hadMenu || hadCaptures)
         {
             UpdateControllerHints();
+        }
+
+        if (hadCaptures && !lifetime.IsCancellationRequested)
+        {
+            games.Focus(NavigationMethod.Directional);
         }
     }
 
     private void UpdateSheetState() =>
         Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible || QuickAccessPanel.IsVisible || HomePanel.IsVisible
-            || SummaryPanel.IsVisible);
+            || SummaryPanel.IsVisible || CapturesPanel.IsVisible);
 
     private void ClearActionSelectionState()
     {
@@ -2220,6 +2234,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         UpdateTrailerAction(immersive, detail);
         var detailsStatus = Control<TextBlock>("DetailsStatusText");
         detailsStatus.IsVisible = immersive && !string.IsNullOrWhiteSpace(detailsStatus.Text);
+        UpdateCapturesActionVisibility();
         UpdateActions();
         UpdateControllerHints();
         if (visible && IsVisible)
@@ -2588,6 +2603,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private async Task LoadDetailsAsync(LibraryRow row)
     {
+        ResetCapturesAvailability();
         await model.SelectAsync(row, lifetime.Token);
         if (!IsShowingDetails(row.Id) || model.Selected is not { } detail)
         {
@@ -2606,7 +2622,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         PopulatePluginActions(actions, PluginCommandPlacement.GameContext, detail);
         actions.IsVisible = actions.Children.Count > 0;
 
+        var availability = UpdateCapturesAvailabilityAsync(row);
         await LoadPluginSlotsAsync(detail);
+        await availability;
     }
 
     private void PopulatePluginActions(Panel actions, PluginCommandPlacement placement, LibraryRow? game = null)
@@ -2802,7 +2820,11 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void Back()
     {
-        if (ConfirmationSheet.IsVisible)
+        if (CapturesPanel.IsVisible)
+        {
+            CloseCaptures();
+        }
+        else if (ConfirmationSheet.IsVisible)
         {
             CloseConfirmation();
         }
@@ -2903,7 +2925,7 @@ public sealed partial class FullscreenLibraryWindow : Window
                 ? ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible
                     || FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
                     || MainMenuPanel.IsVisible || SettingsPanel.IsVisible || QuickAccessPanel.IsVisible
-                    || HomePanel.IsVisible || SummaryPanel.IsVisible
+                    || HomePanel.IsVisible || SummaryPanel.IsVisible || CapturesPanel.IsVisible
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
                         ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
@@ -2945,6 +2967,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         Control<TextBlock>("ControllerHintText").Text = ConfirmationSheet.IsVisible
             ? "Left / Right: Choose · A / Enter: Confirm · B / Esc: Cancel"
+            : CapturesPanel.IsVisible
+                ? "D-Pad / Tab: Choose capture · A / Enter: Preview · B / Esc: Back"
             : SummaryPanel.IsVisible
                 ? "D-Pad / Tab: Choose period · A / Enter: Select · B / Esc: Back"
             : HomePanel.IsVisible
@@ -2990,6 +3014,12 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (button == GamepadButton.Back)
         {
             Back();
+            return;
+        }
+
+        if (CapturesPanel.IsVisible)
+        {
+            NavigateCaptures(button);
             return;
         }
 
