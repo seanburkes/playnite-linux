@@ -1016,8 +1016,7 @@
           <Border x:Name="ProfileNameOverlay" Grid.RowSpan="3" IsVisible="False"
                   Background="{StaticResource FilterSheetScrim}"
                   AutomationProperties.Name="Profile name entry">
-            <fullscreen:FullscreenTextEntry x:Name="ProfileNameEntry" Width="440"
-                                            HorizontalAlignment="Right" Margin="24" />
+            <fullscreen:FullscreenTextEntry x:Name="ProfileNameEntry" HorizontalAlignment="Stretch" />
           </Border>
         </Grid>
       </Border>

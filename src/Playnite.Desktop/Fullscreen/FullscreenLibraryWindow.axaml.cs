@@ -124,6 +124,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SearchTextEntry.CancelLabel = "Cancel";
         SearchTextEntry.Submitted += OnSearchSubmitted;
         SearchTextEntry.Cancelled += OnSearchCancelled;
+        AutomationProperties.SetName(SearchTextEntry.Input, "Search games");
         ProfileTextEntry.Title = "PROFILE NAME";
         ProfileTextEntry.Placeholder = "Display name";
         ProfileTextEntry.ApplyLabel = "Apply name";
