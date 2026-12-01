@@ -174,6 +174,8 @@ src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml.cs	p7-004	ff2ecce3
 src/Playnite.Desktop/Fullscreen/FullscreenMediaLocator.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
 src/Playnite.Desktop/Fullscreen/FullscreenNotificationHost.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/Fullscreen/FullscreenPaletteService.cs	p7-004	e50184ea3c230ed1595f9a6233562e38a6b545e1	pull/292
+src/Playnite.Desktop/Fullscreen/FullscreenTextEntry.axaml	p7-004	cfe3b52d16a83a4b1d010bb9536cb6f12aa7b552	pull/298
+src/Playnite.Desktop/Fullscreen/FullscreenTextEntry.cs	p7-004	cfe3b52d16a83a4b1d010bb9536cb6f12aa7b552	pull/298
 src/Playnite.Desktop/Fullscreen/FullscreenTheme.cs	p7-004	f24c096a97899b695045089d2ab374de24a7c6ca	pull/277
 src/Playnite.Desktop/Fullscreen/LibrarySummaryPresenter.cs	p7-004	675d7b7fbfa4ca8325540cf414251bc7f03e4c45	pull/297
 src/Playnite.Desktop/Integration/SteamPlayRequest.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
