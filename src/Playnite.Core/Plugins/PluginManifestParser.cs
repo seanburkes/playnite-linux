@@ -412,6 +412,12 @@ public static class PluginManifestParser
                 case "fullscreen-home":
                     result |= PluginCapabilityKind.FullscreenHome;
                     break;
+                case "captures":
+                case "capture":
+                case "captureproviders":
+                case "capture-providers":
+                    result |= PluginCapabilityKind.CaptureProviders;
+                    break;
                 default:
                     diagnostics.Add(new PluginDiagnostic(pluginId, InvalidManifestCode,
                         $"{sourceName}: $.capabilities contains unknown capability '{item.GetString()}'."));

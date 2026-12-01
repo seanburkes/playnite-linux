@@ -313,6 +313,70 @@ internal sealed class LibraryArtworkLoader : IDisposable
     }
 
     /// <summary>
+    /// Decodes a validated local image path on a shared artwork decode worker. The caller is
+    /// responsible for the path coming from a capability that already verified containment.
+    /// </summary>
+    internal Task<Bitmap?> LoadBitmapFromPathAsync(
+        string path,
+        int decodeWidth,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(decodeWidth);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (disposed || !Path.IsPathFullyQualified(path) || path.Contains('\0'))
+        {
+            return Task.FromResult<Bitmap?>(null);
+        }
+
+        return Task.Run(async () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (disposed)
+            {
+                return null;
+            }
+
+            try
+            {
+                // The bounded reader refuses symlinks, FIFOs and other non-regular leaves, and
+                // caps the bytes read, so a misbehaving capture path cannot hang or exhaust memory.
+                var bytes = GetOrReadBytes(path, cancellationToken);
+                if (bytes is null || bytes.Length == 0 || disposed || !ValidateImageDimensions(bytes))
+                {
+                    return null;
+                }
+
+                await decodeSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var bitmap = DecodeBitmap(bytes, decodeWidth);
+                    if (bitmap is not null)
+                    {
+                        Interlocked.Increment(ref decodeCount);
+                    }
+
+                    return bitmap;
+                }
+                finally
+                {
+                    decodeSlots.Release();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception exception) when (IsDecodeOrIoFailure(exception))
+            {
+                return null;
+            }
+        }, cancellationToken);
+    }
+
+    /// <summary>
     /// Decodes a bounded longest-edge thumbnail on a shared artwork decode worker. The
     /// returned pixels are BGRA in the target framebuffer layout.
     /// </summary>
@@ -561,7 +625,7 @@ internal sealed class LibraryArtworkLoader : IDisposable
             && (long)width * height <= MaxImagePixels;
     }
 
-    private static bool TryReadImageDimensions(ReadOnlySpan<byte> bytes, out int width, out int height)
+    internal static bool TryReadImageDimensions(ReadOnlySpan<byte> bytes, out int width, out int height)
     {
         width = 0;
         height = 0;
@@ -645,6 +709,39 @@ internal sealed class LibraryArtworkLoader : IDisposable
                 }
 
                 offset += segmentLength;
+            }
+        }
+
+        // WebP RIFF container: VP8 (lossy), VP8L (lossless) or VP8X (extended).
+        if (bytes.Length >= 30
+            && bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F'
+            && bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P')
+        {
+            var chunk = bytes.Slice(12, 4);
+            if (chunk.SequenceEqual("VP8 "u8)
+                && bytes[23] == 0x9D && bytes[24] == 0x01 && bytes[25] == 0x2A)
+            {
+                width = BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(26, 2)) & 0x3FFF;
+                height = BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(28, 2)) & 0x3FFF;
+                return width > 0 && height > 0;
+            }
+
+            if (chunk.SequenceEqual("VP8L"u8) && bytes[20] == 0x2F)
+            {
+                int b1 = bytes[21];
+                int b2 = bytes[22];
+                int b3 = bytes[23];
+                int b4 = bytes[24];
+                width = (b1 | ((b2 & 0x3F) << 8)) + 1;
+                height = (((b2 >> 6) | (b3 << 2) | ((b4 & 0x0F) << 10))) + 1;
+                return true;
+            }
+
+            if (chunk.SequenceEqual("VP8X"u8))
+            {
+                width = (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)) + 1;
+                height = (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)) + 1;
+                return true;
             }
         }
 

@@ -26,6 +26,7 @@ public enum PluginCapabilityKind
     Theme = 128,
     LibrarySync = 256,
     FullscreenHome = 512,
+    CaptureProviders = 1024,
 }
 
 /// <summary>How a plugin is hosted inside the runtime.</summary>

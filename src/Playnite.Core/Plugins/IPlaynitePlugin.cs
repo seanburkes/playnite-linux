@@ -182,6 +182,9 @@ public sealed class PluginRegistration
     /// <summary>Gets the fullscreen Home contributors supplied by the plugin.</summary>
     public IReadOnlyList<IFullscreenHomeCapability> FullscreenHomeProviders { get; init; } = [];
 
+    /// <summary>Gets the paged capture providers supplied by the plugin.</summary>
+    public IReadOnlyList<ICaptureProvider> CaptureProviders { get; init; } = [];
+
     /// <summary>Gets the declarative settings schema for the plugin, if any.</summary>
     public IPluginSettingsCapability? Settings { get; init; }
 

@@ -389,6 +389,17 @@
       <Setter Property="BorderBrush" Value="{DynamicResource FullscreenGameAccentBrush}" />
       <Setter Property="BorderThickness" Value="2" />
     </Style>
+    <Style Selector="Button.capture-card">
+      <Setter Property="Width" Value="200" />
+      <Setter Property="Padding" Value="6" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Button.capture-card.active">
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
     <Style Selector="Window.compact-band-compact Border.compact-cover">
       <Setter Property="Width" Value="64" />
       <Setter Property="Height" Value="64" />
@@ -619,6 +630,8 @@
                   Content="Play" Click="OnPlay" IsVisible="False" />
           <Button x:Name="PlayTrailerButton" Classes="secondary-cta" HorizontalAlignment="Left"
                   Content="Play trailer" AutomationProperties.Name="Play trailer" Click="OnPlayTrailer" IsVisible="False" />
+          <Button x:Name="CapturesButton" Classes="secondary-cta" HorizontalAlignment="Left"
+                  Content="Captures" AutomationProperties.Name="Captures" Click="OnOpenCaptures" IsVisible="False" />
           <WrapPanel x:Name="DetailsPluginActions" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
           <TextBlock x:Name="DetailsStatusText" IsVisible="False" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite" />
@@ -939,6 +952,52 @@
                        AutomationProperties.LiveSetting="Polite" />
           </StackPanel>
         </ScrollViewer>
+      </DockPanel>
+    </Border>
+    <Border x:Name="CapturesOverlay" Grid.RowSpan="6" IsVisible="False"
+            Background="{StaticResource HomeBackdropBrush}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Game captures">
+      <DockPanel Margin="32">
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,16">
+          <TextBlock Text="Captures" Classes="h1" />
+          <TextBlock x:Name="CapturesGameText" Classes="muted" TextWrapping="Wrap" />
+          <TextBlock x:Name="CapturesPageText" Classes="muted" TextWrapping="Wrap"
+                     AutomationProperties.Name="Capture page" />
+          <TextBlock x:Name="CapturesStatusText" Classes="muted" TextWrapping="Wrap"
+                     AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,16,0,0" ItemSpacing="8">
+          <Button x:Name="CapturesPreviousButton" Classes="secondary-cta" Content="Previous page"
+                  Click="OnCapturesPrevious" AutomationProperties.Name="Previous capture page" />
+          <Button x:Name="CapturesNextButton" Classes="secondary-cta" Content="Next page"
+                  Click="OnCapturesNext" AutomationProperties.Name="Next capture page" />
+          <Button x:Name="CapturesRefreshButton" Classes="secondary-cta" Content="Refresh"
+                  Click="OnCapturesRefresh" AutomationProperties.Name="Refresh captures" />
+          <Button x:Name="CloseCapturesButton" Classes="secondary-cta" Content="Back"
+                  Click="OnCloseCaptures" AutomationProperties.Name="Back from captures" />
+        </WrapPanel>
+        <Grid RowDefinitions="Auto,*" RowSpacing="12">
+          <Border Height="240" CornerRadius="10" ClipToBounds="True"
+                  Background="{DynamicResource PlayniteInputBackgroundBrush}"
+                  BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+            <Grid>
+              <TextBlock x:Name="CapturePreviewFallback" Margin="12" TextWrapping="Wrap"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                         AutomationProperties.Name="No capture selected" />
+              <Image x:Name="CapturePreviewImage" Stretch="Uniform" />
+              <TextBlock x:Name="CapturePreviewCaption" VerticalAlignment="Bottom" HorizontalAlignment="Left"
+                         Margin="12" FontWeight="SemiBold" TextWrapping="Wrap"
+                         AutomationProperties.Name="Selected capture" />
+            </Grid>
+          </Border>
+          <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel Spacing="12">
+              <TextBlock x:Name="CapturesEmptyText" IsVisible="False" Classes="muted"
+                         Text="No captures for this game yet." TextWrapping="Wrap" />
+              <WrapPanel x:Name="CaptureCards" ItemSpacing="10" LineSpacing="10" />
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
       </DockPanel>
     </Border>
     <Border x:Name="NotificationsOverlay" Grid.RowSpan="6" IsVisible="False" Background="{StaticResource FilterSheetScrim}"

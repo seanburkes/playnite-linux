@@ -2846,6 +2846,292 @@ public sealed class FullscreenLibrarySmokeTests
         bitmap.Save(path, PngBitmapEncoderOptions.Default);
     }
 
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Captures_action_requires_items_and_gallery_restores_the_same_game(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-captures-gallery-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var captureGameId = Guid.NewGuid();
+            var emptyGameId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(captureGameId, "local-capture", "Alpha Capture") { IsInstalled = true },
+                new Game(emptyGameId, "local-empty", "Zulu Empty") { IsInstalled = true });
+
+            var network = new CountingHandler();
+            using var client = new HttpClient(network);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            var provider = new LocalCaptureProvider(directory.FullName);
+            Assert.True(host.RegisterBuiltIn(provider));
+            Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var captureDirectory = Directory.CreateDirectory(Path.Combine(
+                    directory.FullName, "captures", captureGameId.ToString("D")));
+                for (var index = 0; index < 14; index++)
+                {
+                    var file = Path.Combine(captureDirectory.FullName, $"capture-{index:D2}.png");
+                    WriteSolidPng(file, Colors.DarkSlateBlue, 48);
+                    File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-index));
+                }
+
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, provider.ScanCount);
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    Assert.Equal("Alpha Capture", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+
+                    await OpenGameDetailsAsync(fullscreen);
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    Assert.True(details.IsVisible);
+                    var captures = fullscreen.FindControl<Button>("CapturesButton")!;
+                    if (themeId == ThemePackDefaults.DefaultFullscreenThemeId)
+                    {
+                        // Grid has no dedicated Game Details view, so the action stays absent.
+                        Assert.False(captures.IsVisible);
+                        fullscreen.HandleController(GamepadButton.Back);
+                        games.SelectedIndex = 1;
+                        await OpenGameDetailsAsync(fullscreen);
+                        Assert.False(fullscreen.FindControl<Button>("CapturesButton")!.IsVisible);
+                        fullscreen.HandleController(GamepadButton.Back);
+                        return;
+                    }
+
+                    Assert.True(captures.IsVisible);
+                    Click(captures);
+                    await fullscreen.CapturesTask;
+                    var overlay = fullscreen.FindControl<Border>("CapturesOverlay")!;
+                    Assert.True(overlay.IsVisible);
+                    var cards = Captures(fullscreen);
+                    Assert.Equal(CapturePageLimits.DefaultPageSize, cards.Length);
+                    Assert.Contains("Page 1 of 2", fullscreen.FindControl<TextBlock>("CapturesPageText")!.Text);
+                    Assert.Equal(1, fullscreen.CapturePageLoadCount);
+                    var firstImage = cards[0].GetLogicalDescendants().OfType<Image>().Single();
+                    await WaitForArtworkAsync(firstImage, token);
+                    Assert.NotNull(firstImage.Source);
+
+                    var next = fullscreen.FindControl<Button>("CapturesNextButton")!;
+                    var previous = fullscreen.FindControl<Button>("CapturesPreviousButton")!;
+                    Assert.True(next.IsEnabled);
+                    Assert.False(previous.IsEnabled);
+
+                    // A file added before the cursor anchor changes the revision; Next
+                    // rewinds to the first page instead of mislabelling a restart.
+                    var addedCapture = Path.Combine(captureDirectory.FullName, "capture-new.png");
+                    WriteSolidPng(addedCapture, Colors.SeaGreen, 48);
+                    File.SetLastWriteTimeUtc(addedCapture, DateTime.UtcNow.AddMinutes(1));
+                    Click(next);
+                    await fullscreen.CapturesTask;
+                    Assert.Equal(2, fullscreen.CapturePageLoadCount);
+                    Assert.Contains("Page 1 of 2", fullscreen.FindControl<TextBlock>("CapturesPageText")!.Text);
+                    Assert.Contains("Captures changed", fullscreen.FindControl<TextBlock>("CapturesStatusText")!.Text);
+                    Assert.Equal(CapturePageLimits.DefaultPageSize, Captures(fullscreen).Length);
+
+                    Click(next);
+                    await fullscreen.CapturesTask;
+                    cards = Captures(fullscreen);
+                    Assert.Equal(3, cards.Length);
+                    Assert.Contains("Page 2 of 2", fullscreen.FindControl<TextBlock>("CapturesPageText")!.Text);
+                    Assert.False(next.IsEnabled);
+                    Assert.True(previous.IsEnabled);
+                    Click(previous);
+                    await fullscreen.CapturesTask;
+                    cards = Captures(fullscreen);
+                    Assert.Equal(CapturePageLimits.DefaultPageSize, cards.Length);
+
+                    // Down from the last card reaches the enabled navigation row and Up
+                    // returns to the cards instead of trapping focus on a button.
+                    cards[^1].Focus();
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(next, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Contains(fullscreen.FocusManager.GetFocusedElement(), cards.Cast<Control>());
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+                    Assert.True(details.IsVisible);
+                    Assert.Equal(captureGameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(captures, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Equal(0, network.RequestCount);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    games.SelectedIndex = 1;
+                    await OpenGameDetailsAsync(fullscreen);
+                    Assert.False(fullscreen.FindControl<Button>("CapturesButton")!.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Captures_gallery_refreshes_by_revision_and_shows_an_honest_empty_state()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-captures-refresh-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var gameId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(gameId, "local-capture", "Alpha Capture") { IsInstalled = true });
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new LocalCaptureProvider(directory.FullName)));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var captureDirectory = Directory.CreateDirectory(Path.Combine(
+                    directory.FullName, "captures", gameId.ToString("D")));
+                for (var index = 0; index < 2; index++)
+                {
+                    var file = Path.Combine(captureDirectory.FullName, $"capture-{index:D2}.png");
+                    WriteSolidPng(file, Colors.DarkSlateBlue, 48);
+                    File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-index));
+                }
+
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    await OpenGameDetailsAsync(fullscreen);
+                    Click(fullscreen.FindControl<Button>("CapturesButton")!);
+                    await fullscreen.CapturesTask;
+                    var next = fullscreen.FindControl<Button>("CapturesNextButton")!;
+                    var previous = fullscreen.FindControl<Button>("CapturesPreviousButton")!;
+                    Assert.Equal(2, Captures(fullscreen).Length);
+                    Assert.Contains("Page 1 of 1", fullscreen.FindControl<TextBlock>("CapturesPageText")!.Text);
+                    Assert.False(next.IsEnabled);
+                    Assert.False(previous.IsEnabled);
+                    var firstRevision = fullscreen.CaptureRevision;
+                    Assert.False(string.IsNullOrWhiteSpace(firstRevision));
+
+                    var added = Path.Combine(captureDirectory.FullName, "capture-02.png");
+                    WriteSolidPng(added, Colors.SeaGreen, 48);
+                    Click(fullscreen.FindControl<Button>("CapturesRefreshButton")!);
+                    await fullscreen.CapturesTask;
+                    Assert.Equal(3, Captures(fullscreen).Length);
+                    Assert.NotEqual(firstRevision, fullscreen.CaptureRevision);
+
+                    foreach (var file in Directory.EnumerateFiles(captureDirectory.FullName))
+                    {
+                        File.Delete(file);
+                    }
+
+                    Click(fullscreen.FindControl<Button>("CapturesRefreshButton")!);
+                    await fullscreen.CapturesTask;
+                    Assert.Empty(Captures(fullscreen));
+                    var empty = fullscreen.FindControl<TextBlock>("CapturesEmptyText")!;
+                    Assert.True(empty.IsVisible);
+                    Assert.Contains("No captures for this game yet", empty.Text);
+                    Assert.False(next.IsEnabled);
+                    Assert.False(previous.IsEnabled);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("CapturesOverlay")!.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Captures_provider_failure_is_isolated_and_back_restores_the_game()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-captures-broken-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var gameId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(gameId, "local-capture", "Alpha Capture") { IsInstalled = true });
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new BrokenCaptureProvider()));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    await OpenGameDetailsAsync(fullscreen);
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var captures = fullscreen.FindControl<Button>("CapturesButton")!;
+                    Assert.True(captures.IsVisible);
+                    Click(captures);
+                    await fullscreen.CapturesTask;
+                    var overlay = fullscreen.FindControl<Border>("CapturesOverlay")!;
+                    Assert.True(overlay.IsVisible);
+                    Assert.Empty(Captures(fullscreen));
+                    Assert.Contains("could not be loaded", fullscreen.FindControl<TextBlock>("CapturesEmptyText")!.Text);
+                    Assert.Same(fullscreen.FindControl<Button>("CloseCapturesButton"),
+                        fullscreen.FocusManager!.GetFocusedElement());
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(overlay.IsVisible);
+                    Assert.True(details.IsVisible);
+                    Assert.Equal(gameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Same(captures, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Fullscreen_main_menu_switches_to_desktop_and_exit_request_closes_the_owner()
     {
@@ -7671,6 +7957,15 @@ public sealed class FullscreenLibrarySmokeTests
         Assert.True(condition(), "Timed out waiting for the fullscreen UI to settle.");
     }
 
+    private static async Task OpenGameDetailsAsync(FullscreenLibraryWindow fullscreen)
+    {
+        Click(fullscreen.FindControl<Button>("DetailsButton")!);
+        await fullscreen.OperationTask;
+    }
+
+    private static Button[] Captures(FullscreenLibraryWindow fullscreen) =>
+        fullscreen.FindControl<WrapPanel>("CaptureCards")!.Children.OfType<Button>().ToArray();
+
     private static void Click(Button button)
     {
         Assert.True(button.IsEnabled);
@@ -7732,6 +8027,40 @@ public sealed class FullscreenLibrarySmokeTests
             Requests.Add(request);
             return Task.FromResult(exitCode);
         }
+    }
+
+    private sealed class CountingHandler : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            return Task.FromResult(new HttpResponseMessage());
+        }
+    }
+
+    private sealed class BrokenCaptureProvider : IPlaynitePlugin, ICaptureProvider
+    {
+        public PluginDescriptor Descriptor { get; } = new(
+            "smoke.broken-captures", Guid.Empty, "Broken captures", new Version(1, 0),
+            PluginLoadKind.BuiltIn, PluginSurface.Fullscreen, PluginCapabilityKind.CaptureProviders,
+            new PluginEntryPoints());
+
+        public string ProviderId => Descriptor.Id;
+
+        public string DisplayName => "Broken captures";
+
+        public Task<bool> HasCapturesAsync(Guid gameId, CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+
+        public Task<CapturePage> GetCapturesAsync(
+            CapturePageRequest request, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("broken capture provider");
+
+        public PluginRegistration Setup(PluginContext context) =>
+            new() { CaptureProviders = [this] };
     }
 
     private sealed class ProtonDbHandler : HttpMessageHandler

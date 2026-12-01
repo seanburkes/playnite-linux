@@ -11,6 +11,38 @@ namespace Playnite.Core.Tests.Plugins;
 public sealed class PluginHostTests
 {
     [Fact]
+    public void Capture_providers_are_indexed_ordered_and_removed_with_the_plugin()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakeCapturePlugin("test.captures",
+            [new FakeCaptureProvider("capture.b"), new FakeCaptureProvider("capture.a")])));
+
+        Assert.Equal(["capture.a", "capture.b"],
+            host.GetCaptureProviders().Select(provider => provider.ProviderId).ToArray());
+
+        Assert.True(host.Disable("test.captures"));
+        Assert.Empty(host.GetCaptureProviders());
+        Assert.Equal(0, host.GetCaptureProviders(activateLazy: false).Count);
+    }
+
+    [Fact]
+    public void Duplicate_or_blank_capture_provider_ids_are_rejected()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakeCapturePlugin("test.captures.one",
+            [new FakeCaptureProvider("capture.same")])));
+
+        Assert.False(host.RegisterBuiltIn(new FakeCapturePlugin("test.captures.two",
+            [new FakeCaptureProvider("capture.same")])));
+        Assert.False(host.RegisterBuiltIn(new FakeCapturePlugin("test.captures.three",
+            [new FakeCaptureProvider("capture.dup"), new FakeCaptureProvider("capture.dup")])));
+        Assert.False(host.RegisterBuiltIn(new FakeCapturePlugin("test.captures.four",
+            [new FakeCaptureProvider(" ")])));
+
+        Assert.Single(host.GetCaptureProviders());
+    }
+
+    [Fact]
     public async Task Built_in_plugin_registers_capabilities_commands_settings_and_events()
     {
         var token = TestContext.Current.CancellationToken;
@@ -1999,6 +2031,39 @@ public sealed class PluginHostTests
 
         public Task<PluginCommandResult> ExecuteAsync(string commandId, PluginCommandContext context, CancellationToken cancellationToken) =>
             Task.FromResult(new PluginCommandResult(true, "unreachable"));
+    }
+
+    private sealed class FakeCaptureProvider(string providerId) : ICaptureProvider
+    {
+        public string ProviderId { get; } = providerId;
+
+        public string DisplayName => ProviderId;
+
+        public Task<bool> HasCapturesAsync(Guid gameId, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
+        public Task<CapturePage> GetCapturesAsync(
+            CapturePageRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new CapturePage(ProviderId, request.GameId, [], 0, null, "empty"));
+    }
+
+    private sealed class FakeCapturePlugin(string pluginId, IReadOnlyList<ICaptureProvider> providers)
+        : IPlaynitePlugin
+    {
+        public PluginDescriptor Descriptor { get; } = new(
+            pluginId,
+            Guid.Empty,
+            pluginId,
+            new Version(1, 0, 0),
+            PluginLoadKind.BuiltIn,
+            PluginSurface.Core | PluginSurface.Fullscreen,
+            PluginCapabilityKind.CaptureProviders,
+            new PluginEntryPoints());
+
+        public PluginRegistration Setup(PluginContext context) => new()
+        {
+            CaptureProviders = providers,
+        };
     }
 }
 
