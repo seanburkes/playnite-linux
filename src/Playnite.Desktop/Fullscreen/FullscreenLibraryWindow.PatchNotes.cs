@@ -160,7 +160,7 @@ public sealed partial class FullscreenLibraryWindow
             PatchNotesStatus.Text =
                 $"Showing last known patch notes \u00b7 updated {FormatAge(result.ObservedAt, now)} \u00b7 Refresh to try again";
         }
-        else if (result.State == GameSupplementState.Unavailable)
+        else if (result.Stale || result.State == GameSupplementState.Unavailable)
         {
             PatchNotesStatus.Text = "Patch notes are unavailable right now. Refresh to try again.";
         }
