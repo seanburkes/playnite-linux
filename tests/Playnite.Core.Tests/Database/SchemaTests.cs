@@ -300,6 +300,76 @@ public sealed class SchemaTests
         Assert.Empty(await after.QueryAsync("PRAGMA foreign_key_check;"));
     }
 
+    [Fact]
+    public async Task Recording_the_same_session_twice_keeps_one_row_and_one_aggregate_update()
+    {
+        using var files = new DatabaseTestDirectory();
+        var started = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var ended = started.AddMinutes(1);
+        var entry = new TrackedSessionHistory(
+            Guid.Parse("55555555-5555-5555-5555-555555555555"), GameId, started, ended, 60,
+            TrackedSessionTerminalState.Completed, TrackedSessionHistory.LocalProcessSource);
+        var database = await LibraryDatabase.OpenAsync(files.PathFor());
+        await database.WriteAsync(async s =>
+        {
+            await s.Games.AddAsync(new StoredGame(new Game(GameId, "570", "Dota 2") { Playtime = 100 }));
+            return true;
+        });
+
+        Assert.True(await database.WriteAsync(s => s.SessionHistory.RecordAsync(entry, ended)));
+        Assert.False(await database.WriteAsync(s => s.SessionHistory.RecordAsync(entry, ended)));
+
+        var stored = await database.ReadAsync(s => s.Games.GetAsync(GameId));
+        Assert.Equal(160UL, stored!.Value.Playtime);
+        Assert.Equal(1UL, stored.Value.PlayCount);
+        Assert.Equal(ended, stored.Value.LastActivity);
+        Assert.Equal(1, await database.ReadAsync(s => s.SessionHistory.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Recording_a_session_for_a_missing_game_is_ignored()
+    {
+        using var files = new DatabaseTestDirectory();
+        var started = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var entry = new TrackedSessionHistory(
+            Guid.Parse("66666666-6666-6666-6666-666666666666"), GameId, started, started.AddMinutes(1), 60,
+            TrackedSessionTerminalState.Stopped, TrackedSessionHistory.LocalProcessSource);
+        var database = await LibraryDatabase.OpenAsync(files.PathFor());
+
+        Assert.False(await database.WriteAsync(s => s.SessionHistory.RecordAsync(entry, entry.EndedUtc)));
+        Assert.Equal(0, await database.ReadAsync(s => s.SessionHistory.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Session_history_and_aggregate_update_roll_back_with_the_callers_transaction()
+    {
+        using var files = new DatabaseTestDirectory();
+        var started = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var entry = new TrackedSessionHistory(
+            Guid.Parse("77777777-7777-7777-7777-777777777777"), GameId, started, started.AddMinutes(1), 60,
+            TrackedSessionTerminalState.Crashed, TrackedSessionHistory.LocalProcessSource);
+        var database = await LibraryDatabase.OpenAsync(files.PathFor());
+        await database.WriteAsync(async s =>
+        {
+            await s.Games.AddAsync(new StoredGame(new Game(GameId, "570", "Dota 2") { Playtime = 100 }));
+            return true;
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => database.WriteAsync<bool>(async s =>
+        {
+            await s.SessionHistory.RecordAsync(entry, entry.EndedUtc);
+            throw new InvalidOperationException("rollback probe");
+        }));
+
+        var stored = await database.ReadAsync(s => s.Games.GetAsync(GameId));
+        Assert.Equal(100UL, stored!.Value.Playtime);
+        Assert.Equal(0UL, stored.Value.PlayCount);
+        Assert.Null(stored.Value.LastActivity);
+        Assert.Equal(0, await database.ReadAsync(s => s.SessionHistory.CountAsync()));
+        using var connection = DatabaseTestDirectory.Connect(files.PathFor());
+        Assert.Equal(0, await connection.QuerySingleAsync<int>("SELECT Revision FROM session_history_state WHERE Id=1;"));
+    }
+
     private static async Task<string[]> Shape(Microsoft.Data.Sqlite.SqliteConnection connection)
         => (await connection.QueryAsync<string>("SELECT type || ':' || name || ':' || sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type, name;")).ToArray();
 }
