@@ -2601,7 +2601,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetDetailsVisible(true, row);
         var anchor = FocusDetailsEntry();
         await StartOperation(
-            () => LoadDetailsAsync(row),
+            () => LoadDetailsAsync(row, loadPatchNotes: true),
             () =>
             {
                 if (IsImmersiveDetailsOpen && IsShowingDetails(row.Id))
@@ -2619,11 +2619,14 @@ public sealed partial class FullscreenLibraryWindow : Window
         !lifetime.IsCancellationRequested && DetailsScroller.IsVisible
         && games.SelectedItem is LibraryRow row && row.Id == id;
 
-    private async Task LoadDetailsAsync(LibraryRow row)
+    private async Task LoadDetailsAsync(LibraryRow row, bool loadPatchNotes = false)
     {
         ResetCapturesAvailability();
         ResetAchievementsAvailability();
-        ResetPatchNotes();
+        if (loadPatchNotes)
+        {
+            ResetPatchNotes();
+        }
         await model.SelectAsync(row, lifetime.Token);
         if (!IsShowingDetails(row.Id) || model.Selected is not { } detail)
         {
@@ -2647,7 +2650,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         await LoadPluginSlotsAsync(detail);
         await availability;
         await achievementAvailability;
-        PatchNotesTask = UpdatePatchNotesAsync(row);
+        if (loadPatchNotes)
+        {
+            PatchNotesTask = UpdatePatchNotesAsync(row);
+        }
     }
 
     private void PopulatePluginActions(Panel actions, PluginCommandPlacement placement, LibraryRow? game = null)

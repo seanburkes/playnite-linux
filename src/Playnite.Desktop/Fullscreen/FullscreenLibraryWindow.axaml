@@ -653,7 +653,7 @@
           <WrapPanel x:Name="DetailsPluginBadges" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
           <StackPanel x:Name="DetailsPluginSections" IsVisible="False" Spacing="8" />
           <Border x:Name="PatchNotesSection" IsVisible="False" Padding="16" CornerRadius="8"
-                  Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                  Background="{DynamicResource PlayniteSurfaceBrush}"
                   BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
                   AutomationProperties.Name="Patch notes">
             <StackPanel Spacing="8">

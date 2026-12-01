@@ -350,6 +350,39 @@ public sealed class SteamPatchNotesProviderTests
     }
 
     [Fact]
+    public async Task Caller_cancellation_stops_the_in_flight_request()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new StubHandler(async (_, cancellationToken) =>
+        {
+            entered.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                canceled.TrySetResult();
+                throw;
+            }
+
+            return Json(Feed());
+        });
+        using var client = new HttpClient(handler);
+        var provider = new SteamPatchNotesProvider(client, EnabledStore(), new MutableTimeProvider(Anchor));
+        using var cancellation = new CancellationTokenSource();
+
+        var pending = provider.GetSupplementAsync(Request(), cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+    }
+
+    [Fact]
     public async Task Concurrent_identical_requests_are_coalesced()
     {
         var token = TestContext.Current.CancellationToken;

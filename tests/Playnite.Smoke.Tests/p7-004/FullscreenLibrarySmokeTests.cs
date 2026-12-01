@@ -3614,6 +3614,16 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal(0, handler.RequestCount);
                     Assert.Equal(steamGameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
 
+                    games.SelectedIndex = 1;
+                    await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PatchNotesTask;
+                    Assert.True(details.IsVisible);
+                    Assert.False(section.IsVisible);
+                    Assert.Equal(0, handler.RequestCount);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    games.SelectedIndex = 0;
+
                     await OpenGameDetailsAsync(fullscreen);
                     await fullscreen.PatchNotesTask;
                     Assert.True(details.IsVisible);

@@ -15,6 +15,7 @@ public sealed partial class FullscreenLibraryWindow
     private int patchNotesGeneration;
     private bool patchNotesLoading;
     private Guid? patchNotesGameId;
+    private CancellationTokenSource patchNotesCancellation = new();
 
     /// <summary>Gets the pending patch-notes load so tests and teardown can await it.</summary>
     internal Task PatchNotesTask { get; private set; } = Task.CompletedTask;
@@ -32,6 +33,9 @@ public sealed partial class FullscreenLibraryWindow
 
     private void ResetPatchNotes()
     {
+        var previous = patchNotesCancellation;
+        patchNotesCancellation = new CancellationTokenSource();
+        previous.Cancel();
         patchNotesGeneration++;
         patchNotesLoading = false;
         patchNotesGameId = null;
@@ -122,12 +126,13 @@ public sealed partial class FullscreenLibraryWindow
             row.GameId,
             CultureInfo.CurrentUICulture.TwoLetterISOLanguageName,
             forceRefresh);
+        var cancellationToken = patchNotesCancellation.Token;
         GameSupplementResult result;
         try
         {
-            result = await provider.GetSupplementAsync(request, lifetime.Token);
+            result = await provider.GetSupplementAsync(request, cancellationToken);
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return;
         }
