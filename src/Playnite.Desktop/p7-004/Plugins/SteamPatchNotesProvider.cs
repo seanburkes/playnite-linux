@@ -132,7 +132,7 @@ internal sealed class SteamPatchNotesProvider(
                     ProviderId, DisplayName, request.GameId, now, "Patch notes are temporarily unavailable.");
         }
 
-        var lazy = GetOrAddInflight(key, appId, locale);
+        var lazy = GetOrAddInflight(key, appId, locale, cancellationToken);
         CachedFeed? feed;
         try
         {
@@ -188,7 +188,11 @@ internal sealed class SteamPatchNotesProvider(
         }
     }
 
-    private Lazy<Task<CachedFeed?>> GetOrAddInflight(string key, uint appId, string locale)
+    private Lazy<Task<CachedFeed?>> GetOrAddInflight(
+        string key,
+        uint appId,
+        string locale,
+        CancellationToken cancellationToken)
     {
         lock (cacheGate)
         {
@@ -198,7 +202,7 @@ internal sealed class SteamPatchNotesProvider(
             }
 
             var created = new Lazy<Task<CachedFeed?>>(
-                () => FetchAsync(key, appId, locale),
+                () => FetchAsync(key, appId, locale, cancellationToken),
                 LazyThreadSafetyMode.ExecutionAndPublication);
             inflight[key] = created;
             return created;
@@ -248,14 +252,21 @@ internal sealed class SteamPatchNotesProvider(
         }
     }
 
-    private async Task<CachedFeed?> FetchAsync(string key, uint appId, string locale)
+    private async Task<CachedFeed?> FetchAsync(
+        string key,
+        uint appId,
+        string locale,
+        CancellationToken cancellationToken)
     {
         try
         {
             using var timeoutCts = new CancellationTokenSource(timeout);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+                timeoutCts.Token,
+                cancellationToken);
             var requestUri = BuildRequestUri(appId, locale);
             using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -269,9 +280,9 @@ internal sealed class SteamPatchNotesProvider(
                 return null;
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
-            var bytes = await ReadBoundedBytesAsync(stream, MaxResponseBytes, timeoutCts.Token).ConfigureAwait(false);
-            if (bytes is null || !TryParseFeed(bytes, clock.GetUtcNow(), locale, out var feed))
+            await using var stream = await response.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
+            var bytes = await ReadBoundedBytesAsync(stream, MaxResponseBytes, linkedCts.Token).ConfigureAwait(false);
+            if (bytes is null || !TryParseFeed(bytes, appId, clock.GetUtcNow(), locale, out var feed))
             {
                 RecordBackoff(key);
                 return null;
@@ -284,6 +295,10 @@ internal sealed class SteamPatchNotesProvider(
             }
 
             return feed;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (OperationCanceledException)
         {
@@ -306,11 +321,20 @@ internal sealed class SteamPatchNotesProvider(
             retryAfter[key] = now + backoffDuration;
             if (retryAfter.Count > MaxBackoffEntries)
             {
+                List<string>? expired = null;
                 foreach (var pair in retryAfter)
                 {
                     if (pair.Value <= now)
                     {
-                        retryAfter.Remove(pair.Key);
+                        (expired ??= []).Add(pair.Key);
+                    }
+                }
+
+                if (expired is not null)
+                {
+                    foreach (var expiredKey in expired)
+                    {
+                        retryAfter.Remove(expiredKey);
                     }
                 }
             }
@@ -412,7 +436,12 @@ internal sealed class SteamPatchNotesProvider(
             && appId > 0;
     }
 
-    private static bool TryParseFeed(byte[] utf8Bytes, DateTimeOffset observedAt, string locale, out CachedFeed feed)
+    private static bool TryParseFeed(
+        byte[] utf8Bytes,
+        uint requestedAppId,
+        DateTimeOffset observedAt,
+        string locale,
+        out CachedFeed feed)
     {
         feed = null!;
         try
@@ -427,6 +456,10 @@ internal sealed class SteamPatchNotesProvider(
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("appnews", out var appNews)
                 || appNews.ValueKind != JsonValueKind.Object
+                || !appNews.TryGetProperty("appid", out var appIdElement)
+                || appIdElement.ValueKind != JsonValueKind.Number
+                || !appIdElement.TryGetUInt32(out var returnedAppId)
+                || returnedAppId != requestedAppId
                 || !appNews.TryGetProperty("newsitems", out var newsItems)
                 || newsItems.ValueKind != JsonValueKind.Array)
             {
@@ -454,8 +487,12 @@ internal sealed class SteamPatchNotesProvider(
                     continue;
                 }
 
+                if (!TryReadPublishedAt(item, out var publishedAt))
+                {
+                    continue;
+                }
+
                 var summary = Sanitize(ReadString(item, "contents"), MaxSummaryLength);
-                var publishedAt = ReadPublishedAt(item, now);
                 var url = NormalizeSourceUrl(ReadString(item, "url"));
                 var id = Sanitize(ReadString(item, "gid"), 64);
                 if (string.IsNullOrWhiteSpace(id))
@@ -477,17 +514,19 @@ internal sealed class SteamPatchNotesProvider(
         }
     }
 
-    private static DateTimeOffset ReadPublishedAt(JsonElement item, DateTimeOffset now)
+    private static bool TryReadPublishedAt(JsonElement item, out DateTimeOffset publishedAt)
     {
+        publishedAt = default;
         if (item.TryGetProperty("date", out var date)
             && date.ValueKind == JsonValueKind.Number
             && date.TryGetInt64(out var seconds)
             && seconds is > 0 and < 253402300800)
         {
-            return DateTimeOffset.FromUnixTimeSeconds(seconds);
+            publishedAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
+            return true;
         }
 
-        return now;
+        return false;
     }
 
     private static string? ReadString(JsonElement item, string property) =>
@@ -495,11 +534,8 @@ internal sealed class SteamPatchNotesProvider(
             ? value.GetString()
             : null;
 
-    private static string Sanitize(string? raw, int maxLength)
-    {
-        var text = DescriptionTextFormatter.Format(raw, maxLength);
-        return text.Length > maxLength ? text[..maxLength] : text;
-    }
+    private static string Sanitize(string? raw, int maxLength) =>
+        DescriptionTextFormatter.Format(raw, maxLength);
 
     internal static string? NormalizeSourceUrl(string? raw)
     {

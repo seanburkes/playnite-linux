@@ -2648,7 +2648,6 @@ public sealed partial class FullscreenLibraryWindow : Window
         await availability;
         await achievementAvailability;
         PatchNotesTask = UpdatePatchNotesAsync(row);
-        await PatchNotesTask;
     }
 
     private void PopulatePluginActions(Panel actions, PluginCommandPlacement placement, LibraryRow? game = null)

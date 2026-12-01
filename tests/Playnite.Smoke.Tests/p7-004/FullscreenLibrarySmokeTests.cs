@@ -3577,6 +3577,7 @@ public sealed class FullscreenLibrarySmokeTests
 
                     // Off by default: opening details makes no request and shows no section.
                     await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PatchNotesTask;
                     Assert.True(details.IsVisible);
                     Assert.False(section.IsVisible);
                     Assert.Equal(0, handler.RequestCount);
@@ -3614,6 +3615,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal(steamGameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
 
                     await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PatchNotesTask;
                     Assert.True(details.IsVisible);
                     Assert.True(section.IsVisible);
                     Assert.Equal(1, handler.RequestCount);
@@ -3692,6 +3694,7 @@ public sealed class FullscreenLibrarySmokeTests
                     var games = fullscreen.FindControl<ListBox>("GameList")!;
                     var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
                     await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PatchNotesTask;
 
                     var play = fullscreen.FindControl<Button>("DetailsPlayButton")!;
                     var refresh = fullscreen.FindControl<Button>("PatchNotesRefreshButton")!;
@@ -3721,6 +3724,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(details.IsVisible);
                     games.SelectedIndex = 1;
                     await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PatchNotesTask;
                     var section = fullscreen.FindControl<Border>("PatchNotesSection")!;
                     Assert.True(section.IsVisible);
                     Assert.Empty(PatchNotes(fullscreen));
@@ -8707,7 +8711,11 @@ public sealed class FullscreenLibrarySmokeTests
 
             return new JsonObject
             {
-                ["appnews"] = new JsonObject { ["newsitems"] = items },
+                ["appnews"] = new JsonObject
+                {
+                    ["appid"] = 220,
+                    ["newsitems"] = items,
+                },
             }.ToJsonString();
         }
     }

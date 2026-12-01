@@ -135,6 +135,69 @@ public sealed class SteamPatchNotesProviderTests
     }
 
     [Fact]
+    public async Task Mismatched_app_id_response_is_rejected()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var body = new JsonObject
+        {
+            ["appnews"] = new JsonObject
+            {
+                ["appid"] = 999,
+                ["newsitems"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["gid"] = "gid",
+                        ["title"] = "Wrong app",
+                        ["contents"] = "Wrong feed.",
+                        ["date"] = 1_760_000_000,
+                        ["url"] = "https://store.steampowered.com/news/app/999",
+                    },
+                },
+            },
+        }.ToJsonString();
+        var handler = new StubHandler((_, _) => Task.FromResult(Json(body)));
+        using var client = new HttpClient(handler);
+        var provider = new SteamPatchNotesProvider(client, EnabledStore(), new MutableTimeProvider(Anchor));
+
+        var result = await provider.GetSupplementAsync(Request(), token);
+
+        Assert.Equal(GameSupplementState.Unavailable, result.State);
+        Assert.Empty(result.Items);
+    }
+
+    [Fact]
+    public async Task Undated_items_are_skipped_instead_of_claiming_now()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var body = new JsonObject
+        {
+            ["appnews"] = new JsonObject
+            {
+                ["appid"] = 220,
+                ["newsitems"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["gid"] = "undated",
+                        ["title"] = "Undated patch",
+                        ["contents"] = "No date.",
+                        ["url"] = "https://store.steampowered.com/news/app/220",
+                    },
+                },
+            },
+        }.ToJsonString();
+        var handler = new StubHandler((_, _) => Task.FromResult(Json(body)));
+        using var client = new HttpClient(handler);
+        var provider = new SteamPatchNotesProvider(client, EnabledStore(), new MutableTimeProvider(Anchor));
+
+        var result = await provider.GetSupplementAsync(Request(), token);
+
+        Assert.Equal(GameSupplementState.Empty, result.State);
+        Assert.Empty(result.Items);
+    }
+
+    [Fact]
     public async Task Html_and_script_content_becomes_bounded_plain_text()
     {
         var token = TestContext.Current.CancellationToken;
