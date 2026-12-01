@@ -85,24 +85,54 @@ internal sealed class SteamUpdateSnapshot
 /// </summary>
 internal sealed class SteamUpdateSnapshotStore
 {
+    private readonly Lock gate = new();
     private SteamUpdateSnapshot current = SteamUpdateSnapshot.Empty;
+    private long started;
+    private long applied;
 
     public SteamUpdateSnapshot Current => Volatile.Read(ref current);
 
-    public void ApplyDiscovery(SteamSyncDiscovery discovery)
+    /// <summary>
+    /// Marks the start of a sync so a slow, superseded run cannot overwrite a later observation.
+    /// </summary>
+    public long BeginSync() => Interlocked.Increment(ref started);
+
+    public void ApplyDiscovery(SteamSyncDiscovery discovery, long syncGeneration)
     {
         ArgumentNullException.ThrowIfNull(discovery);
-        ApplySnapshot(SteamUpdateSnapshot.FromApps(discovery.Apps));
+        lock (gate)
+        {
+            // Only the newest started sync may publish. A run that began earlier and finishes
+            // later is stale evidence, even when nobody cancelled it.
+            if (syncGeneration < applied)
+            {
+                return;
+            }
+
+            applied = syncGeneration;
+            Volatile.Write(ref current, SteamUpdateSnapshot.FromApps(discovery.Apps));
+        }
     }
 
     /// <summary>Copies evidence recorded by a sync the caller already ran on another runner.</summary>
     public void ApplySnapshot(SteamUpdateSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        Volatile.Write(ref current, snapshot);
+        lock (gate)
+        {
+            applied = Interlocked.Read(ref started);
+            Volatile.Write(ref current, snapshot);
+        }
     }
 
-    public void Clear() => Volatile.Write(ref current, SteamUpdateSnapshot.Empty);
+    public void Clear()
+    {
+        lock (gate)
+        {
+            applied = Interlocked.Read(ref started);
+            Volatile.Write(ref current, SteamUpdateSnapshot.Empty);
+        }
+    }
 }
 
 /// <summary>Lets the library view resolve the store owned by the active Steam sync provider.</summary>

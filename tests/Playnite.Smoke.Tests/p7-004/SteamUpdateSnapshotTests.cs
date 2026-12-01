@@ -42,15 +42,34 @@ public sealed class SteamUpdateSnapshotTests
         Assert.Null(snapshot.Find(99));
 
         var store = new SteamUpdateSnapshotStore();
-        store.ApplyDiscovery(new SteamSyncDiscovery(apps, [], [], true));
+        var first = store.BeginSync();
+        store.ApplyDiscovery(new SteamSyncDiscovery(apps, [], [], true), first);
         Assert.Equal(SteamUpdateDisplayState.UpdatePending, store.Current.Find(20)!.DisplayState);
         // A discovery that observed nothing is not evidence for the old app set; the previous
         // snapshot must not keep claiming a state for an app it no longer saw.
-        store.ApplyDiscovery(SteamSyncDiscovery.Empty(false));
+        var second = store.BeginSync();
+        store.ApplyDiscovery(SteamSyncDiscovery.Empty(false), second);
         Assert.Null(store.Current.Find(20));
-        store.ApplyDiscovery(new SteamSyncDiscovery(apps, [], [], true));
+        var third = store.BeginSync();
+        store.ApplyDiscovery(new SteamSyncDiscovery(apps, [], [], true), third);
         store.Clear();
         Assert.Null(store.Current.Find(20));
+    }
+
+    [Fact]
+    public void A_superseded_sync_cannot_overwrite_newer_evidence()
+    {
+        var older = SteamSyncDiscovery.Empty(false);
+        var newer = new SteamSyncDiscovery(
+            [App(20, SteamAppState.UpdatePending, 6, InstalledUpdated)], [], [], true);
+        var store = new SteamUpdateSnapshotStore();
+
+        var olderGeneration = store.BeginSync();
+        var newerGeneration = store.BeginSync();
+        store.ApplyDiscovery(newer, newerGeneration);
+        store.ApplyDiscovery(older, olderGeneration);
+
+        Assert.Equal(SteamUpdateDisplayState.UpdatePending, store.Current.Find(20)!.DisplayState);
     }
 
     [Fact]
@@ -284,7 +303,8 @@ public sealed class SteamUpdateSnapshotTests
         foreach (var line in File.ReadAllLines(fixture))
         {
             var trimmed = line.TrimStart();
-            var parts = trimmed.Split('\t', StringSplitOptions.RemoveEmptyEntries);
+            // Both the tab-separated and space-separated fixture manifests are in scope.
+            var parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             var key = parts.FirstOrDefault()?.Trim('"');
             if (key is "appid")
             {

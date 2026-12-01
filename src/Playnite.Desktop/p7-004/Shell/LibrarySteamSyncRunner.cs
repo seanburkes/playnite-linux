@@ -28,6 +28,7 @@ internal sealed class LibrarySteamSyncRunner(
 
         return Task.Run(async () =>
         {
+            var syncGeneration = Updates.BeginSync();
             var fileSystem = new LinuxFileSystem();
             var paths = new LinuxPaths(environment, fileSystem);
             var discovery = new RecordingSteamDiscovery(new SteamDiscoverySource(
@@ -43,11 +44,12 @@ internal sealed class LibrarySteamSyncRunner(
 
             var database = await LibraryDatabase.OpenAsync(databasePath, cancellationToken).ConfigureAwait(false);
             var result = await new SteamLibrarySyncService(discovery).SyncAsync(database, cancellationToken).ConfigureAwait(false);
-            // Only a completed discovery refreshes the snapshot. A throw or cancellation above
-            // leaves the previous session evidence alone rather than claiming a new observation.
+            // Only a completed, still-wanted discovery refreshes the snapshot. A throw or
+            // cancellation above, or a newer sync finishing first, must not publish stale state.
+            cancellationToken.ThrowIfCancellationRequested();
             if (discovery.Snapshot is { } snapshot)
             {
-                Updates.ApplyDiscovery(snapshot);
+                Updates.ApplyDiscovery(snapshot, syncGeneration);
             }
 
             return result;
