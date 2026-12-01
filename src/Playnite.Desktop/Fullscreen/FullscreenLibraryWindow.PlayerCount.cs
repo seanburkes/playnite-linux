@@ -20,7 +20,7 @@ public sealed partial class FullscreenLibraryWindow
     /// <summary>Gets whether the opt-in online current-player-count setting is enabled.</summary>
     internal bool IsOnlinePlayerCountEnabled => SteamPlayerCountProvider.IsEnabled(model.Plugins.SettingsStore);
 
-    private StackPanel PlayerCountPanel => Control<StackPanel>("PlayerCountSection");
+    private Grid PlayerCountPanel => Control<Grid>("PlayerCountSection");
 
     private Button PlayerCountRefresh => Control<Button>("PlayerCountRefreshButton");
 
@@ -31,6 +31,7 @@ public sealed partial class FullscreenLibraryWindow
         var previous = playerCountCancellation;
         playerCountCancellation = new CancellationTokenSource();
         previous.Cancel();
+        previous.Dispose();
         playerCountGeneration++;
         playerCountLoading = false;
         playerCountGameId = null;

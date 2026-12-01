@@ -121,22 +121,9 @@ internal sealed class SteamPlayerCountProvider(
                     "The current player count is temporarily unavailable.");
         }
 
-        var lazy = GetOrAddInflight(key, appId, cancellationToken);
+        var lazy = GetOrAddInflight(key, appId);
         CachedCount? count;
-        try
-        {
-            count = await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            lock (cacheGate)
-            {
-                if (inflight.TryGetValue(key, out var current) && ReferenceEquals(current, lazy))
-                {
-                    inflight.Remove(key);
-                }
-            }
-        }
+        count = await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         if (count is not null)
         {
@@ -177,10 +164,7 @@ internal sealed class SteamPlayerCountProvider(
         }
     }
 
-    private Lazy<Task<CachedCount?>> GetOrAddInflight(
-        string key,
-        uint appId,
-        CancellationToken cancellationToken)
+    private Lazy<Task<CachedCount?>> GetOrAddInflight(string key, uint appId)
     {
         lock (cacheGate)
         {
@@ -190,9 +174,26 @@ internal sealed class SteamPlayerCountProvider(
             }
 
             var created = new Lazy<Task<CachedCount?>>(
-                () => FetchAsync(key, appId, cancellationToken),
+                () => FetchAsync(key, appId),
                 LazyThreadSafetyMode.ExecutionAndPublication);
             inflight[key] = created;
+
+            // The shared fetch outlives its first waiter: drop the in-flight entry only when the
+            // shared task actually completes so a cancelled caller cannot start a duplicate request.
+            _ = created.Value.ContinueWith(
+                _ =>
+                {
+                    lock (cacheGate)
+                    {
+                        if (inflight.TryGetValue(key, out var current) && ReferenceEquals(current, created))
+                        {
+                            inflight.Remove(key);
+                        }
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
             return created;
         }
     }
@@ -240,19 +241,13 @@ internal sealed class SteamPlayerCountProvider(
         }
     }
 
-    private async Task<CachedCount?> FetchAsync(
-        string key,
-        uint appId,
-        CancellationToken cancellationToken)
+    private async Task<CachedCount?> FetchAsync(string key, uint appId)
     {
         try
         {
             using var timeoutCts = new CancellationTokenSource(timeout);
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
-                timeoutCts.Token,
-                cancellationToken);
             using var request = new HttpRequestMessage(HttpMethod.Get, BuildRequestUri(appId));
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -266,8 +261,8 @@ internal sealed class SteamPlayerCountProvider(
                 return null;
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
-            var bytes = await ReadBoundedBytesAsync(stream, MaxResponseBytes, linkedCts.Token).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+            var bytes = await ReadBoundedBytesAsync(stream, MaxResponseBytes, timeoutCts.Token).ConfigureAwait(false);
             if (bytes is null || !TryParseCount(bytes, clock.GetUtcNow(), out var count))
             {
                 RecordBackoff(key);
@@ -281,10 +276,6 @@ internal sealed class SteamPlayerCountProvider(
             }
 
             return count;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
         }
         catch (OperationCanceledException)
         {

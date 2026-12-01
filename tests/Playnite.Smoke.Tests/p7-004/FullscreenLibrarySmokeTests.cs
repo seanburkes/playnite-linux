@@ -3800,7 +3800,7 @@ public sealed class FullscreenLibrarySmokeTests
                     await fullscreen.OperationTask;
                     var games = fullscreen.FindControl<ListBox>("GameList")!;
                     var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
-                    var section = fullscreen.FindControl<StackPanel>("PlayerCountSection")!;
+                    var section = fullscreen.FindControl<Grid>("PlayerCountSection")!;
                     Assert.Equal(0, handler.RequestCount);
 
                     // Off by default: opening details makes no request and shows no line.
@@ -3857,6 +3857,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.True(details.IsVisible);
                     Assert.True(section.IsVisible);
                     Assert.Equal(1, handler.RequestCount);
+                    Assert.Contains("appid=220", handler.LastUri!.Query);
                     var text = fullscreen.FindControl<TextBlock>("PlayerCountText")!;
                     Assert.Contains("1,234 playing now", text.Text);
                     Assert.True(text.Text!.Contains("updated", StringComparison.OrdinalIgnoreCase)
@@ -3967,11 +3968,97 @@ public sealed class FullscreenLibrarySmokeTests
                     games.SelectedIndex = 1;
                     await OpenGameDetailsAsync(fullscreen);
                     await fullscreen.PlayerCountTask;
-                    Assert.True(fullscreen.FindControl<StackPanel>("PlayerCountSection")!.IsVisible);
+                    Assert.True(fullscreen.FindControl<Grid>("PlayerCountSection")!.IsVisible);
+                    Assert.Contains("appid=999", handler.LastUri!.Query);
                     var unavailable = text.Text ?? string.Empty;
                     Assert.Contains("Unavailable", unavailable, StringComparison.OrdinalIgnoreCase);
                     Assert.DoesNotContain("0 playing now", unavailable);
                     Assert.DoesNotContain("playing now", unavailable);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Player_count_zero_displays_as_zero_and_a_details_reload_hides_the_line_without_a_request()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-player-counts-reload-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "220", "Alpha Steam Game")
+                {
+                    PluginId = StoreCatalog.SteamPluginId,
+                    IsInstalled = true,
+                });
+
+            var settings = new InMemoryPluginSettingsStore();
+            settings.Set(PluginHost.HostStatePluginId, SteamPlayerCountProvider.EnabledSettingKey, "true");
+            var handler = new SteamPlayerCountHandler { PlayerCount = 0 };
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new SteamPlayerCountProvider(client, settings)));
+            Assert.True(host.RegisterBuiltIn(new RefreshDetailsPlugin()));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var section = fullscreen.FindControl<Grid>("PlayerCountSection")!;
+                    var text = fullscreen.FindControl<TextBlock>("PlayerCountText")!;
+                    await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PlayerCountTask;
+
+                    Assert.True(section.IsVisible);
+                    Assert.Equal(1, handler.RequestCount);
+                    Assert.Contains("appid=220", handler.LastUri!.Query);
+                    Assert.Contains("0 playing now", text.Text);
+
+                    var refreshAction = Assert.IsType<Button>(
+                        Assert.Single(fullscreen.FindControl<WrapPanel>("DetailsPluginActions")!.Children));
+                    for (var press = 0;
+                         press < 10 && !ReferenceEquals(fullscreen.FocusManager!.GetFocusedElement(), refreshAction);
+                         press++)
+                    {
+                        fullscreen.HandleController(GamepadButton.Right);
+                    }
+
+                    Assert.Same(refreshAction, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+
+                    // The plugin RefreshLibrary reload is not an explicit details open: it must not
+                    // fetch again and must not leave a frozen-age line on screen.
+                    Assert.True(details.IsVisible);
+                    Assert.False(section.IsVisible);
+                    Assert.Equal(1, handler.RequestCount);
+                    Assert.True(string.IsNullOrEmpty(text.Text));
 
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(details.IsVisible);
@@ -8856,6 +8943,22 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    private sealed class RefreshDetailsPlugin : IPlaynitePlugin, ICommandCapability
+    {
+        public PluginDescriptor Descriptor { get; } = new("smoke.refresh-details", Guid.Empty, "Refresh details",
+            new Version(1, 0), PluginLoadKind.BuiltIn, PluginSurface.Fullscreen,
+            PluginCapabilityKind.Commands, new PluginEntryPoints());
+
+        public IReadOnlyList<PluginCommandDescriptor> Commands =>
+            [new("smoke.refresh-details.run", Descriptor.Id, "Refresh details", PluginCommandPlacement.GameContext)];
+
+        public PluginRegistration Setup(PluginContext context) => new() { CommandProviders = [this] };
+
+        public Task<PluginCommandResult> ExecuteAsync(
+            string commandId, PluginCommandContext context, CancellationToken cancellationToken) =>
+            Task.FromResult(new PluginCommandResult(true, "Refreshed details.", RefreshLibrary: true));
+    }
+
     private sealed class HeroStatsPlugin(
         string id, Func<PluginGameSnapshot, CancellationToken, Task<PluginUiSectionField[]>> resolve,
         PluginSurface surface = PluginSurface.Fullscreen) : IPlaynitePlugin, IUiSlotCapability
@@ -8967,6 +9070,8 @@ public sealed class FullscreenLibrarySmokeTests
 
         public int RequestCount => Volatile.Read(ref requestCount);
 
+        public Uri? LastUri { get; private set; }
+
         public bool Fail { get; set; }
 
         public int PlayerCount { get; set; } = 1234;
@@ -8975,6 +9080,7 @@ public sealed class FullscreenLibrarySmokeTests
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref requestCount);
+            LastUri = request.RequestUri;
             if (Fail)
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));

@@ -2630,8 +2630,11 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (loadOnlineExtras)
         {
             ResetPatchNotes();
-            ResetPlayerCount();
         }
+
+        // A launch-return or plugin-refresh reload is not an explicit open; never leave a
+        // player-count line whose age text would silently freeze.
+        ResetPlayerCount();
         await model.SelectAsync(row, lifetime.Token);
         if (!IsShowingDetails(row.Id) || model.Selected is not { } detail)
         {

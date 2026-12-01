@@ -140,6 +140,7 @@ public sealed class SteamPlayerCountProviderTests
     [InlineData(HttpStatusCode.OK, "{\"response\":{\"result\":0,\"player_count\":10}}")]
     [InlineData(HttpStatusCode.OK, "{\"response\":{\"result\":1,\"player_count\":-5}}")]
     [InlineData(HttpStatusCode.OK, "{\"response\":{\"result\":1,\"player_count\":\"many\"}}")]
+    [InlineData(HttpStatusCode.OK, "{\"response\":{\"result\":1,\"player_count\":2147483648}}")]
     [InlineData(HttpStatusCode.OK, "[]")]
     public async Task Failures_and_malformed_responses_are_unavailable_without_a_count(
         HttpStatusCode status,
@@ -166,6 +167,23 @@ public sealed class SteamPlayerCountProviderTests
         var token = TestContext.Current.CancellationToken;
         var oversized = "{}" + new string(' ', SteamPlayerCountProvider.MaxResponseBytes);
         var handler = new StubHandler((_, _) => Task.FromResult(Json(oversized)));
+        using var client = new HttpClient(handler);
+        var provider = new SteamPlayerCountProvider(client, EnabledStore(), new MutableTimeProvider(Anchor));
+
+        var result = await provider.GetPlayerCountAsync(Request(), token);
+
+        Assert.Equal(GamePlayerCountState.Unavailable, result.State);
+        Assert.Null(result.PlayerCount);
+    }
+
+    [Fact]
+    public async Task Streamed_response_without_content_length_is_bounded()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new UnboundedContent(SteamPlayerCountProvider.MaxResponseBytes + 4096),
+        }));
         using var client = new HttpClient(handler);
         var provider = new SteamPlayerCountProvider(client, EnabledStore(), new MutableTimeProvider(Anchor));
 
@@ -273,36 +291,64 @@ public sealed class SteamPlayerCountProviderTests
     }
 
     [Fact]
-    public async Task Caller_cancellation_stops_the_in_flight_request()
+    public async Task Five_minute_cache_and_backoff_are_independent_per_app_id()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var handler = new StubHandler((request, _) =>
+            Task.FromResult(request.RequestUri!.Query.Contains("appid=220", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : Json(Count(42))));
+        using var client = new HttpClient(handler);
+        var clock = new MutableTimeProvider(Anchor);
+        var provider = new SteamPlayerCountProvider(client, EnabledStore(), clock);
+
+        var failed = await provider.GetPlayerCountAsync(Request(220), token);
+        var succeeded = await provider.GetPlayerCountAsync(Request(999), token);
+
+        Assert.Equal(GamePlayerCountState.Unavailable, failed.State);
+        Assert.Equal(GamePlayerCountState.Available, succeeded.State);
+        Assert.Equal(42, succeeded.PlayerCount);
+        Assert.Equal(2, handler.RequestCount);
+
+        // 220 is backed off while 999 is cached fresh; neither app borrows the other's state.
+        await provider.GetPlayerCountAsync(Request(220), token);
+        await provider.GetPlayerCountAsync(Request(999), token);
+        Assert.Equal(2, handler.RequestCount);
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await provider.GetPlayerCountAsync(Request(220), token);
+        Assert.Equal(3, handler.RequestCount);
+    }
+
+    [Fact]
+    public async Task Cancelling_one_waiter_does_not_fail_a_live_joiner_or_duplicate_the_request()
     {
         var token = TestContext.Current.CancellationToken;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var handler = new StubHandler(async (_, cancellationToken) =>
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new StubHandler(async (_, _) =>
         {
             entered.TrySetResult();
-            try
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                canceled.TrySetResult();
-                throw;
-            }
-
+            await release.Task;
             return Json(Count(1234));
         });
         using var client = new HttpClient(handler);
         var provider = new SteamPlayerCountProvider(client, EnabledStore(), new MutableTimeProvider(Anchor));
-        using var cancellation = new CancellationTokenSource();
+        using var firstCancellation = new CancellationTokenSource();
 
-        var pending = provider.GetPlayerCountAsync(Request(), cancellation.Token);
+        var first = provider.GetPlayerCountAsync(Request(), firstCancellation.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
-        cancellation.Cancel();
+        var second = provider.GetPlayerCountAsync(Request(), token);
+        firstCancellation.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
-        await canceled.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        Assert.Equal(1, handler.RequestCount);
+
+        release.SetResult();
+        var result = await second;
+        Assert.Equal(GamePlayerCountState.Available, result.State);
+        Assert.Equal(1234, result.PlayerCount);
+        Assert.Equal(1, handler.RequestCount);
     }
 
     [Fact]
@@ -343,6 +389,21 @@ public sealed class SteamPlayerCountProviderTests
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json"),
     };
+
+    private sealed class UnboundedContent(int byteCount) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new NotSupportedException();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override Task<Stream> CreateContentReadStreamAsync() =>
+            Task.FromResult<Stream>(new MemoryStream(new byte[byteCount]));
+    }
 
     private sealed class StubHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
