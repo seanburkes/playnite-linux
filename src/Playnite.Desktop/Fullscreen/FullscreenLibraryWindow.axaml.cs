@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -129,8 +130,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         ProfileTextEntry.Placeholder = "Display name";
         ProfileTextEntry.ApplyLabel = "Apply name";
         ProfileTextEntry.CancelLabel = "Cancel";
-        ProfileTextEntry.MaxLength = MaxProfileNameLength;
-        ProfileTextEntry.CharacterPolicy = element => !element.Any(char.IsControl);
+        ProfileTextEntry.MaxLength = 0;
+        ProfileTextEntry.CharacterPolicy = IsAllowedProfileElement;
         ProfileTextEntry.Submitted += OnProfileNameSubmitted;
         ProfileTextEntry.Cancelled += OnProfileNameCancelled;
         AutomationProperties.SetName(ProfileTextEntry.Input, "Profile display name");
@@ -1677,11 +1678,14 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             SetStatus("Could not save the profile name.");
             UpdateSettingsUi();
+            ProfileSettingsBody.IsEnabled = false;
+            ProfileNameSheet.IsVisible = true;
+            ProfileTextEntry.Open(candidate, Control<Button>("ProfileNameButton"));
             UpdateControllerHints();
-            Control<Button>("ProfileNameButton").Focus(NavigationMethod.Directional);
             return;
         }
 
+        SetStatus("");
         profileName = candidate;
         UpdateProfileNameUi();
         UpdateSettingsUi();
@@ -1725,13 +1729,35 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
     }
 
+    private static bool IsAllowedProfileElement(string element) => !element.Any(char.IsControl);
+
     private static string NormalizeProfileName(string? value)
     {
-        var trimmed = (value ?? "").Trim();
+        var filtered = new StringBuilder();
+        foreach (var element in EnumerateTextElements(value ?? ""))
+        {
+            if (IsAllowedProfileElement(element))
+            {
+                filtered.Append(element);
+            }
+        }
+
+        var trimmed = filtered.ToString().Trim();
         var elements = StringInfo.ParseCombiningCharacters(trimmed);
         return elements.Length <= MaxProfileNameLength
             ? trimmed
             : trimmed[..elements[MaxProfileNameLength]];
+    }
+
+    private static IEnumerable<string> EnumerateTextElements(string text)
+    {
+        var starts = StringInfo.ParseCombiningCharacters(text);
+        for (var index = 0; index < starts.Length; index++)
+        {
+            var start = starts[index];
+            var length = (index + 1 < starts.Length ? starts[index + 1] : text.Length) - start;
+            yield return text.Substring(start, length);
+        }
     }
 
     private void UpdateProfileNameUi()

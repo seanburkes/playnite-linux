@@ -413,7 +413,7 @@ public sealed partial class FullscreenTextEntry : UserControl
                 args.Handled = true;
                 Backspace();
                 break;
-            case Key.Space:
+            case Key.Space when focused is not Button:
                 args.Handled = true;
                 Insert(" ");
                 break;

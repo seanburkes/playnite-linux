@@ -969,7 +969,7 @@
               <StackPanel Spacing="4">
                 <TextBlock Text="Profile" Classes="section-label" />
                 <Button x:Name="ProfileNameButton" Classes="secondary-cta overlay-menu-item"
-                        Click="OnEditProfileName">
+                        ContentTemplate="{x:Null}" Click="OnEditProfileName">
                   <TextBlock x:Name="ProfileNameButtonText" TextWrapping="Wrap" />
                 </Button>
               </StackPanel>

@@ -6171,10 +6171,11 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.HandleController(GamepadButton.Down);
                     Assert.Same(entry.Keys.Children[0], fullscreen.FocusManager!.GetFocusedElement());
                     fullscreen.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
-                    Assert.Equal(" ", entry.Value);
+                    Assert.DoesNotContain(" ", entry.Value);
                     // A text input event reaches the field even while a controller key has focus.
                     fullscreen.KeyTextInput("x");
-                    Assert.Equal(" x", entry.Value);
+                    Assert.EndsWith("x", entry.Value);
+                    Assert.DoesNotContain(" ", entry.Value);
                     Click(entry.ClearKey);
 
                     // The native text box keeps the physical keyboard and IME path.
@@ -6343,9 +6344,18 @@ public sealed class FullscreenLibrarySmokeTests
                         Assert.True(overlay.IsVisible);
                         Assert.True(entry.IsOpen);
                         Assert.Same(entry.Keys.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+                        fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
+                        var tabbed = Assert.IsAssignableFrom<Control>(fullscreen.FocusManager!.GetFocusedElement());
+                        Assert.Contains(tabbed, entry.GetVisualDescendants().OfType<Control>());
 
-                        entry.Value = new string('n', 45);
-                        Assert.Equal(40, StringInfo.ParseCombiningCharacters(entry.Value ?? "").Length);
+                        entry.Value = " " + new string('n', 40) + " ";
+                        entry.ApplyKey.Focus(NavigationMethod.Directional);
+                        fullscreen.HandleController(GamepadButton.Accept);
+                        Assert.Equal(new string('n', 40), fullscreen.ProfileName);
+                        Assert.Equal(new string('n', 40),
+                            host.SettingsStore.Get(PluginHost.HostStatePluginId, "fullscreen.profile.name"));
+
+                        Click(profileButton);
                         entry.Value = "  Ada Lovelace  ";
                         entry.ApplyKey.Focus(NavigationMethod.Directional);
                         fullscreen.HandleController(GamepadButton.Accept);
@@ -6376,8 +6386,11 @@ public sealed class FullscreenLibrarySmokeTests
                         // Physical arrows stay in the native field, and native Enter submits it.
                         Click(profileButton);
                         entry.Input.Focus(NavigationMethod.Directional);
+                        entry.Input.CaretIndex = 4;
                         fullscreen.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, "");
+                        Assert.Equal(3, entry.Input.CaretIndex);
                         fullscreen.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, "");
+                        Assert.Equal(4, entry.Input.CaretIndex);
                         Assert.Same(entry.Input, fullscreen.FocusManager!.GetFocusedElement());
                         fullscreen.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
                         Assert.False(entry.IsOpen);
@@ -6437,6 +6450,9 @@ public sealed class FullscreenLibrarySmokeTests
                         Assert.Equal("Playing as Ada Lovelace", homeName.Text);
 
                         OpenSettings(fullscreen);
+                        var restartedProfileButton = fullscreen.FindControl<Button>("ProfileNameButton")!;
+                        Assert.Contains(restartedProfileButton.GetVisualDescendants().OfType<TextBlock>(),
+                            text => text.Text == "Display name: Ada Lovelace");
                         Assert.Equal("Display name: Ada Lovelace",
                             fullscreen.FindControl<TextBlock>("ProfileNameButtonText")!.Text);
                     }
