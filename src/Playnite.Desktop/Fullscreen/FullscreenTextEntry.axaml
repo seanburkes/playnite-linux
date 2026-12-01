@@ -1,0 +1,39 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Playnite.Desktop.Fullscreen.FullscreenTextEntry"
+             IsVisible="False">
+  <Border x:Name="EntryChrome" CornerRadius="12" Padding="18,14"
+          Background="{DynamicResource PlayniteSurfaceBrush}"
+          BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
+          AutomationProperties.Name="Text entry keyboard">
+    <StackPanel Spacing="10">
+      <StackPanel Spacing="2">
+        <TextBlock x:Name="EntryTitle" Classes="section-label" Text="ENTER TEXT" />
+        <TextBlock x:Name="EntryHelp" Classes="muted" Text="Type with the D-pad or a keyboard." TextWrapping="Wrap" />
+      </StackPanel>
+      <TextBox x:Name="EntryInput" AutomationProperties.Name="Text field" />
+      <UniformGrid x:Name="EntryKeys" Columns="10" />
+      <WrapPanel ItemSpacing="6" LineSpacing="6">
+        <Button x:Name="EntrySpaceButton" Content="Space" Click="OnSpace" AutomationProperties.Name="Insert space" />
+        <Button x:Name="EntryBackspaceButton" Content="Backspace" Click="OnBackspace"
+                AutomationProperties.Name="Delete last character" />
+        <Button x:Name="EntryClearButton" Content="Clear" Click="OnClear"
+                AutomationProperties.Name="Clear text" />
+        <Button x:Name="EntryApplyButton" Content="Apply" Click="OnApply"
+                AutomationProperties.Name="Apply text" />
+        <Button x:Name="EntryCancelButton" Content="Cancel" Click="OnCancel"
+                AutomationProperties.Name="Cancel text" />
+      </WrapPanel>
+      <WrapPanel ItemSpacing="6" LineSpacing="6">
+        <Button x:Name="EntryCapsButton" Content="Caps: Off" Click="OnToggleCaps"
+                AutomationProperties.Name="Caps: Off" />
+        <Button x:Name="EntryDashButton" Content="-" Click="OnSymbol"
+                AutomationProperties.Name="Insert hyphen" />
+        <Button x:Name="EntryApostropheButton" Content="'" Click="OnSymbol"
+                AutomationProperties.Name="Insert apostrophe" />
+        <Button x:Name="EntryColonButton" Content=":" Click="OnSymbol"
+                AutomationProperties.Name="Insert colon" />
+      </WrapPanel>
+    </StackPanel>
+  </Border>
+</UserControl>
