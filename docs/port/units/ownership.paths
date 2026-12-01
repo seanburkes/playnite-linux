@@ -64,8 +64,10 @@ src/Playnite.Core/Import/LibraryImportService.cs	p6-002	c051da647f058b815254cc11
 src/Playnite.Core/Import/LibraryMigration.cs	p4-002	9f81d30b3cc4a6beb0e15f39610ecd219ebc19f7	pull/94
 src/Playnite.Core/Import/LibraryMigration.cs	p4-003	8ff04700cf62708a5dbf3fbbc9dae08016fed9f5	pull/97
 src/Playnite.Core/Import/LibraryMigration.cs	p4-005	f12a4325c58cf66d47b93c5768e46861696d3052	pull/96
+src/Playnite.Core/Library/LibraryInsightsQuery.cs	p7-004	91e844cf8242571c43a8f0a3c33c397942d07fb4	pull/294
 src/Playnite.Core/Library/LibraryQuery.cs	p6-001	7e6d39dd85c1ceec4bde01dfc852516defae3ec8	pull/161
 src/Playnite.Core/Library/LibraryService.cs	p6-001	7e6d39dd85c1ceec4bde01dfc852516defae3ec8	pull/161
+src/Playnite.Core/Library/LibraryStorageRevision.cs	p7-004	91e844cf8242571c43a8f0a3c33c397942d07fb4	pull/294
 src/Playnite.Core/Library/PagedLibraryComparer.cs	p6-012	e6f7c4fed225c276545b3756476a3f4b8c8206eb	pull/168
 src/Playnite.Core/Library/PagedLibraryQuery.cs	p6-012	e6f7c4fed225c276545b3756476a3f4b8c8206eb	pull/168
 src/Playnite.Core/Library/PagedLibraryReader.cs	p6-012	e6f7c4fed225c276545b3756476a3f4b8c8206eb	pull/168
@@ -155,11 +157,13 @@ src/Playnite.Desktop/AssemblyMarker.cs	p2-001	9afd818ae8a695e921bb98f386bfceb83d
 src/Playnite.Desktop/AssemblyMarker.cs	p2-002	abdb82bedd0bcadfe93c1fc6f11937c55b116b7c	pull/37
 src/Playnite.Desktop/Fullscreen/FullscreenArtwork.cs	p7-004	f24c096a97899b695045089d2ab374de24a7c6ca	pull/277
 src/Playnite.Desktop/Fullscreen/FullscreenCompactLayout.cs	p7-004	758641008f9ff90382c4028dcbc6b0ff1567693d	pull/291
+src/Playnite.Desktop/Fullscreen/FullscreenHomeCard.cs	p7-004	91e844cf8242571c43a8f0a3c33c397942d07fb4	pull/294
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.HeroStats.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Home.cs	p7-004	91e844cf8242571c43a8f0a3c33c397942d07fb4	pull/294
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Media.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Notifications.cs	p7-004	8d4382af889c946cffcd18e300d214a0dee8c21a	pull/293
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Overlays.cs	p7-004	8d4382af889c946cffcd18e300d214a0dee8c21a	pull/293
-src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.QuickAccess.cs	p7-004	8d4382af889c946cffcd18e300d214a0dee8c21a	pull/293
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.QuickAccess.cs	p7-004	91e844cf8242571c43a8f0a3c33c397942d07fb4	pull/294
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.axaml.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 src/Playnite.Desktop/Fullscreen/FullscreenMediaLocator.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
@@ -226,6 +230,7 @@ src/Playnite.Desktop/p7-004/AssemblyInfo.cs	p7-004	6c8e1374ca543ca3cb9d4134071a5
 src/Playnite.Desktop/p7-004/LibraryTheme.axaml	p7-004	adfc74619c7f5b5805a0c230011187c120cf6b59	pull/245
 src/Playnite.Desktop/p7-004/LibraryTheme.axaml.cs	p7-004	adfc74619c7f5b5805a0c230011187c120cf6b59	pull/245
 src/Playnite.Desktop/p7-004/Plugins/AmazonLunaPlugin.cs	p7-004	3472c07b5d822cfb1ad8c949bfd2defff62dcba3	pull/264
+src/Playnite.Desktop/p7-004/Plugins/CouchLibraryPlugin.cs	p7-004	91e844cf8242571c43a8f0a3c33c397942d07fb4	pull/294
 src/Playnite.Desktop/p7-004/Plugins/DesktopPluginHostFactory.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
 src/Playnite.Desktop/p7-004/Plugins/HeroicPlugin.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
 src/Playnite.Desktop/p7-004/Plugins/ProtonDbPlugin.cs	p7-004	564734b85be946da16d129bf307b15cd2afb7d3d	pull/268
@@ -511,6 +516,7 @@ tests/Playnite.Core.Tests/Integration/ProtocolHandlerTests.cs	p5-005a	785b892006
 tests/Playnite.Core.Tests/Integration/SingleInstanceTests.cs	p5-005a	785b89200666ab63f07ca2fd1af4e757c3ef1e36	pull/119
 tests/Playnite.Core.Tests/Integration/XdgDirectoriesTests.cs	p5-005a	785b89200666ab63f07ca2fd1af4e757c3ef1e36	pull/119
 tests/Playnite.Core.Tests/Library/LibraryCliPagingEqualityTests.cs	p6-001	5b968b956e789c8a454b851e4189677795186f6c	pull/172
+tests/Playnite.Core.Tests/Library/LibraryInsightsQueryTests.cs	p7-004	91e844cf8242571c43a8f0a3c33c397942d07fb4	pull/294
 tests/Playnite.Core.Tests/Library/LibraryServiceContractTests.cs	p6-001	7e6d39dd85c1ceec4bde01dfc852516defae3ec8	pull/161
 tests/Playnite.Core.Tests/Library/LibraryServiceImportTests.cs	p6-001	7e6d39dd85c1ceec4bde01dfc852516defae3ec8	pull/161
 tests/Playnite.Core.Tests/Library/LibraryServicePagingTests.cs	p6-001	5b968b956e789c8a454b851e4189677795186f6c	pull/172
