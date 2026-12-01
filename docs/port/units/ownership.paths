@@ -43,6 +43,7 @@ src/Playnite.Core/Database/LibrarySession.cs	p4-001	ff928db55f998fd65c51f6159945
 src/Playnite.Core/Database/LibraryTitleRepository.cs	p4-001	897c4238618f3847f7c551bb8fc6af53307004fc	pull/253
 src/Playnite.Core/Database/MetadataRepository.cs	p4-001	ff928db55f998fd65c51f61599453f4fc753d3f5	pull/90
 src/Playnite.Core/Database/SchemaMigrator.cs	p4-001	ff928db55f998fd65c51f61599453f4fc753d3f5	pull/90
+src/Playnite.Core/Database/SessionHistory.cs	p4-001	f90f7a85b8ceeb656827d93680a5282486cb7b37	pull/295
 src/Playnite.Core/Database/StorageValues.cs	p4-001	ff928db55f998fd65c51f61599453f4fc753d3f5	pull/90
 src/Playnite.Core/Database/StoreMetadataRepository.cs	p4-001	897c4238618f3847f7c551bb8fc6af53307004fc	pull/253
 src/Playnite.Core/DateTimes.cs	*	29f665a47aa385cafbf87538c4465a8ee70badef	pull/67
