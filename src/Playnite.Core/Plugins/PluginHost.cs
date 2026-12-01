@@ -1906,6 +1906,7 @@ public sealed class PluginHost : IDisposable
             fullscreenHomeIndex.Clear();
             captureIndex.Clear();
             achievementIndex.Clear();
+            newsFeedIndex.Clear();
             settingsIndex.Clear();
             leases = packageUsage.Values.ToArray();
             packageUsage.Clear();

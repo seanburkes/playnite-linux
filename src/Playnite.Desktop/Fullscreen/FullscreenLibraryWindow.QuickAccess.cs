@@ -54,8 +54,8 @@ public sealed partial class FullscreenLibraryWindow
     private bool IsQuickAccessDestinationAvailable(string routeId) => routeId switch
     {
         FullscreenRoutes.Home => !busy,
-        // The News row exists only while the opt-in fixed feed is enabled; never a dead row.
-        FullscreenRoutes.News => IsOnlineNewsEnabled,
+        // The News row exists only while the opt-in fixed feed and its provider are available.
+        FullscreenRoutes.News => IsOnlineNewsEnabled && HasOnlineNewsProvider,
         FullscreenRoutes.NowPlaying => HasQuickAccessNowPlaying,
         FullscreenRoutes.Notifications => true,
         // The top-bar Library actions entry is disabled while an operation or tracked

@@ -28,14 +28,16 @@ public sealed class SteamNewsFeedProviderTests
             clock ?? new MutableTimeProvider(Anchor),
             requestTimeout: timeout);
 
-    [Fact]
-    public async Task Disabled_provider_never_sends_a_request()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disabled_provider_never_sends_a_request(bool forceRefresh)
     {
         var token = TestContext.Current.CancellationToken;
         var handler = new StubHandler((_, _) => Task.FromResult(Ok(Rss2(1))));
         var provider = Provider(handler, new InMemoryPluginSettingsStore());
 
-        var result = await provider.GetNewsAsync(new NewsFeedRequest(), token);
+        var result = await provider.GetNewsAsync(new NewsFeedRequest(forceRefresh), token);
 
         Assert.Equal(0, handler.RequestCount);
         Assert.Equal(NewsFeedState.Unavailable, result.State);
@@ -60,6 +62,12 @@ public sealed class SteamNewsFeedProviderTests
         Assert.Equal(1, handler.RequestCount);
         Assert.Equal(NewsFeedState.Available, result.State);
         Assert.Single(result.Items);
+
+        store.Set(PluginHost.HostStatePluginId, SteamNewsFeedProvider.EnabledSettingKey, "false");
+        var disabledAgain = await provider.GetNewsAsync(new NewsFeedRequest(ForceRefresh: true), token);
+        Assert.Equal(1, handler.RequestCount);
+        Assert.Equal(NewsFeedState.Unavailable, disabledAgain.State);
+        Assert.Empty(disabledAgain.Items);
     }
 
     [Fact]
@@ -436,6 +444,80 @@ public sealed class SteamNewsFeedProviderTests
         Assert.Null(SteamNewsFeedProvider.NormalizeLink("https://user@example.com/"));
         Assert.Null(SteamNewsFeedProvider.NormalizeLink("https://example.com:4433/"));
         Assert.Null(SteamNewsFeedProvider.NormalizeLink("https://example.com/" + new string('a', 2048)));
+        Assert.Null(SteamNewsFeedProvider.NormalizeLink("https://example.com/\nnews"));
+    }
+
+    [Fact]
+    public async Task Malformed_opt_in_values_default_to_off()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var handler = new StubHandler((_, _) => Task.FromResult(Ok(Rss2(1))));
+        var store = new InMemoryPluginSettingsStore();
+        store.Set(PluginHost.HostStatePluginId, SteamNewsFeedProvider.EnabledSettingKey, "yes");
+        var provider = Provider(handler, store);
+
+        var result = await provider.GetNewsAsync(new NewsFeedRequest(), token);
+
+        Assert.Equal(0, handler.RequestCount);
+        Assert.Equal(NewsFeedState.Unavailable, result.State);
+    }
+
+    [Fact]
+    public async Task Not_modified_without_a_cache_is_unavailable()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var handler = new StubHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified)));
+        var provider = Provider(handler);
+
+        var result = await provider.GetNewsAsync(new NewsFeedRequest(), token);
+
+        Assert.Equal(1, handler.RequestCount);
+        Assert.Equal(NewsFeedState.Unavailable, result.State);
+        Assert.Empty(result.Items);
+    }
+
+    [Fact]
+    public async Task Duplicate_ids_do_not_render_twice()
+    {
+        var token = TestContext.Current.CancellationToken;
+        const string body = """
+            <rss version="2.0"><channel>
+              <item><title>First</title><link>https://example.com/1</link><guid>same</guid>
+                <pubDate>Tue, 01 Dec 2026 12:00:00 +0000</pubDate></item>
+              <item><title>Second</title><link>https://example.com/2</link><guid>same</guid>
+                <pubDate>Tue, 01 Dec 2026 11:00:00 +0000</pubDate></item>
+            </channel></rss>
+            """;
+        var handler = new StubHandler((_, _) => Task.FromResult(Ok(body)));
+        var provider = Provider(handler);
+
+        var result = await provider.GetNewsAsync(new NewsFeedRequest(), token);
+
+        var item = Assert.Single(result.Items);
+        Assert.Equal("First", item.Title);
+    }
+
+    [Fact]
+    public async Task Title_and_source_are_bounded()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var longText = new string('x', 600);
+        var body = $"""
+            <rss version="2.0"><channel>
+              <item><title>{longText}</title><link>https://example.com/1</link>
+                <author>{longText}</author>
+                <pubDate>Tue, 01 Dec 2026 12:00:00 +0000</pubDate></item>
+            </channel></rss>
+            """;
+        var handler = new StubHandler((_, _) => Task.FromResult(Ok(body)));
+        var provider = Provider(handler);
+
+        var result = await provider.GetNewsAsync(new NewsFeedRequest(), token);
+
+        var item = Assert.Single(result.Items);
+        Assert.Equal(NewsFeedLimits.MaxTitleLength, item.Title.Length);
+        Assert.Equal(NewsFeedLimits.MaxSourceLength, item.Source.Length);
     }
 
     [Fact]

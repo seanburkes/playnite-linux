@@ -271,7 +271,12 @@ internal sealed class SteamNewsFeedProvider(
                 }
 
                 // A not-modified answer confirms the cached copy now without re-reading a body.
-                var confirmed = cached with { ObservedAt = clock.GetUtcNow() };
+                var confirmed = cached with
+                {
+                    ObservedAt = clock.GetUtcNow(),
+                    ETag = response.Headers.ETag?.ToString() ?? cached.ETag,
+                    LastModified = response.Content.Headers.LastModified ?? cached.LastModified,
+                };
                 lock (cacheGate)
                 {
                     cache[key] = confirmed;
@@ -323,7 +328,7 @@ internal sealed class SteamNewsFeedProvider(
             RecordBackoff(key);
             return null;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or XmlException)
+        catch (Exception exception)
         {
             RecordBackoff(key);
             hostContext?.Log($"Steam news feed lookup failed: {exception.Message}");
@@ -386,7 +391,7 @@ internal sealed class SteamNewsFeedProvider(
             : null;
     }
 
-    private static bool TryParseFeed(byte[] utf8Bytes, out IReadOnlyList<NewsFeedItem> items)
+    private bool TryParseFeed(byte[] utf8Bytes, out IReadOnlyList<NewsFeedItem> items)
     {
         items = [];
         try
@@ -404,6 +409,20 @@ internal sealed class SteamNewsFeedProvider(
                 CheckCharacters = true,
                 CloseInput = true,
             };
+
+            // Enforce the depth cap while reading, before the tree is materialised.
+            using (var depthStream = new MemoryStream(utf8Bytes, writable: false))
+            using (var depthReader = XmlReader.Create(depthStream, settings))
+            {
+                while (depthReader.Read())
+                {
+                    if (depthReader.Depth > MaxXmlDepth)
+                    {
+                        return false;
+                    }
+                }
+            }
+
             using var stream = new MemoryStream(utf8Bytes, writable: false);
             using var reader = XmlReader.Create(stream, settings);
             var document = XDocument.Load(reader, LoadOptions.None);
@@ -435,9 +454,9 @@ internal sealed class SteamNewsFeedProvider(
                         parsed.Add(item);
                     }
                 }
-                catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException)
+                catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
-                    Console.Error.WriteLine($"Skipped a malformed news item ({exception.GetType().Name}).");
+                    hostContext?.Log($"Skipped a malformed news item ({exception.GetType().Name}).");
                 }
             }
 
@@ -445,8 +464,9 @@ internal sealed class SteamNewsFeedProvider(
             items = parsed.Take(NewsFeedLimits.MaxItems).ToArray();
             return true;
         }
-        catch (XmlException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            hostContext?.Log($"Rejected a malformed news feed ({exception.GetType().Name}).");
             return false;
         }
     }

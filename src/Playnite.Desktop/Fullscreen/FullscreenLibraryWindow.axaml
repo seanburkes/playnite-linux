@@ -1121,7 +1121,7 @@
           <Button x:Name="CloseNewsButton" Classes="secondary-cta" Content="Back"
                   Click="OnCloseNews" AutomationProperties.Name="Back from news" />
         </WrapPanel>
-        <ScrollViewer HorizontalScrollBarVisibility="Disabled" Focusable="False">
+        <ScrollViewer x:Name="NewsScroller" HorizontalScrollBarVisibility="Disabled" Focusable="False">
           <StackPanel Spacing="8">
             <TextBlock x:Name="NewsEmptyText" IsVisible="False" Classes="muted" TextWrapping="Wrap" />
             <StackPanel x:Name="NewsItems" Spacing="8" />

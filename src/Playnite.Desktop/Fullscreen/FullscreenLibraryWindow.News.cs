@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Playnite.Core.Plugins;
 using Playnite.Desktop.Plugins;
+using Playnite.Desktop.Shell;
 using Playnite.Platform.Linux;
 
 namespace Playnite.Desktop.Fullscreen;
@@ -16,14 +17,23 @@ public sealed partial class FullscreenLibraryWindow
     private readonly List<NewsRow> newsRows = [];
     private int newsGeneration;
     private bool newsLoading;
-    private CancellationTokenSource newsCancellation = new();
-    private Button? newsFocusAfterLoad;
+    private bool newsStale;
+    private CancellationTokenSource? newsCancellation;
+    private string? newsFocusId;
 
     /// <summary>Gets the pending news load so tests and teardown can await it.</summary>
     internal Task NewsTask { get; private set; } = Task.CompletedTask;
 
     /// <summary>Gets whether the opt-in online News setting is currently enabled.</summary>
     internal bool IsOnlineNewsEnabled => SteamNewsFeedProvider.IsEnabled(model.Plugins.SettingsStore);
+
+    /// <summary>Gets whether the enabled built-in feed provider is registered and active.</summary>
+    private bool HasOnlineNewsProvider => model.Plugins
+        .GetNewsFeedProviders(activateLazy: false)
+        .Any(provider => string.Equals(
+            provider.ProviderId,
+            SteamNewsFeedProvider.ProviderIdentifier,
+            StringComparison.Ordinal));
 
     private Border NewsOverlayControl => Control<Border>("NewsOverlay");
 
@@ -85,13 +95,14 @@ public sealed partial class FullscreenLibraryWindow
             UpdateLayout();
         }
 
+        Control<ScrollViewer>("NewsScroller").Offset = default;
         CloseNewsControl.Focus(NavigationMethod.Directional);
         NewsTask = LoadNewsAsync(forceRefresh: false);
     }
 
     private bool OpenNewsFromQuickAccess()
     {
-        if (!IsOnlineNewsEnabled)
+        if (!IsOnlineNewsEnabled || !HasOnlineNewsProvider)
         {
             return false;
         }
@@ -114,43 +125,53 @@ public sealed partial class FullscreenLibraryWindow
         var cancellation = new CancellationTokenSource();
         var previous = newsCancellation;
         newsCancellation = cancellation;
-        previous.Cancel();
-        previous.Dispose();
+        previous?.Cancel();
 
-        var provider = model.Plugins.GetNewsFeedProviders(activateLazy: true).FirstOrDefault();
-        if (provider is null)
-        {
-            newsLoading = false;
-            NewsRefreshControl.IsEnabled = true;
-            RenderNewsUnavailable("News is unavailable. No news provider is registered.", "Steam News");
-            return;
-        }
-
+        var providerName = "News";
         NewsFeedSnapshot snapshot;
         try
         {
-            snapshot = await provider.GetNewsAsync(new NewsFeedRequest(forceRefresh), cancellation.Token);
+            var provider = model.Plugins.GetNewsFeedProviders(activateLazy: true)
+                .FirstOrDefault(candidate => string.Equals(
+                    candidate.ProviderId,
+                    SteamNewsFeedProvider.ProviderIdentifier,
+                    StringComparison.Ordinal));
+            if (provider is null)
+            {
+                snapshot = NewsFeedSnapshot.Unavailable(
+                    SteamNewsFeedProvider.ProviderIdentifier,
+                    providerName,
+                    DateTimeOffset.UtcNow,
+                    "News is unavailable. No news provider is registered.");
+            }
+            else
+            {
+                providerName = NormalizeNewsText(provider.DisplayName, 48, "News");
+                snapshot = await provider.GetNewsAsync(new NewsFeedRequest(forceRefresh), cancellation.Token)
+                    ?? NewsFeedSnapshot.Unavailable(
+                        provider.ProviderId,
+                        providerName,
+                        DateTimeOffset.UtcNow,
+                        "News is unavailable right now.");
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
+            if (generation == newsGeneration && NewsOverlayControl.IsVisible)
+            {
+                newsLoading = false;
+                NewsRefreshControl.IsEnabled = true;
+            }
+
             return;
         }
         catch (Exception exception)
         {
             snapshot = NewsFeedSnapshot.Unavailable(
-                provider.ProviderId,
-                provider.DisplayName,
+                SteamNewsFeedProvider.ProviderIdentifier,
+                providerName,
                 DateTimeOffset.UtcNow,
                 $"News is unavailable right now ({exception.GetType().Name}).");
-        }
-
-        if (snapshot is null)
-        {
-            snapshot = NewsFeedSnapshot.Unavailable(
-                provider.ProviderId,
-                provider.DisplayName,
-                DateTimeOffset.UtcNow,
-                "News is unavailable right now.");
         }
 
         if (generation != newsGeneration
@@ -163,21 +184,38 @@ public sealed partial class FullscreenLibraryWindow
 
         newsLoading = false;
         NewsRefreshControl.IsEnabled = true;
-        RenderNews(snapshot);
+        try
+        {
+            RenderNews(snapshot);
+        }
+        catch (Exception exception)
+        {
+            RenderNewsUnavailable(
+                $"News is unavailable right now ({exception.GetType().Name}).",
+                providerName);
+        }
     }
 
     private void RenderNews(NewsFeedSnapshot snapshot)
     {
         ClearNewsRows();
+        NewsEmptyLabel.Text = string.Empty;
+        NewsEmptyLabel.IsVisible = false;
         var now = DateTimeOffset.UtcNow;
         var providerName = NormalizeNewsText(snapshot.ProviderName, 48, "News");
+        newsStale = snapshot.Stale;
         if (snapshot.State == NewsFeedState.Unavailable)
         {
             RenderNewsUnavailable(snapshot.Error, providerName);
             return;
         }
 
-        var items = snapshot.Items.Take(NewsFeedLimits.MaxItems).ToArray();
+        var items = (snapshot.Items ?? [])
+            .Where(item => item is not null
+                && !string.IsNullOrWhiteSpace(item.Title)
+                && !string.IsNullOrWhiteSpace(item.LinkUrl))
+            .Take(NewsFeedLimits.MaxItems)
+            .ToArray();
         NewsFeedLabel.Text = snapshot.Stale
             ? $"{providerName} \u00b7 last known update {FormatAge(snapshot.ObservedAt, now)}"
             : $"{providerName} \u00b7 updated {FormatAge(snapshot.ObservedAt, now)}";
@@ -187,9 +225,10 @@ public sealed partial class FullscreenLibraryWindow
 
         if (items.Length == 0)
         {
-            NewsEmptyLabel.Text = snapshot.State == NewsFeedState.Empty
-                ? "No news items are available right now."
-                : "No news items are available right now. Refresh to try again.";
+            NewsStatusLabel.Text = snapshot.Stale
+                ? "Offline \u2014 the last known feed had no items."
+                : string.Empty;
+            NewsEmptyLabel.Text = "No news items are available right now.";
             NewsEmptyLabel.IsVisible = true;
             FocusNewsAfterLoad(CloseNewsControl);
             return;
@@ -197,20 +236,36 @@ public sealed partial class FullscreenLibraryWindow
 
         foreach (var item in items)
         {
-            var row = CreateNewsRow(item, providerName, now);
+            if (CreateNewsRow(item, providerName, now) is not { } row)
+            {
+                continue;
+            }
+
             newsRows.Add(row);
             NewsItemsHost.Children.Add(row.Button);
         }
 
-        var restore = newsRows.FirstOrDefault(row =>
-                ReferenceEquals(row.Button, newsFocusAfterLoad))
-            ?? newsRows[0];
-        FocusNewsAfterLoad(restore.Button);
+        if (newsRows.Count == 0)
+        {
+            NewsStatusLabel.Text = snapshot.Stale
+                ? "Offline \u2014 the last known feed had no usable items."
+                : string.Empty;
+            NewsEmptyLabel.Text = "No news items are available right now.";
+            NewsEmptyLabel.IsVisible = true;
+            FocusNewsAfterLoad(CloseNewsControl);
+            return;
+        }
+
+        var restore = newsFocusId is null
+            ? null
+            : newsRows.FirstOrDefault(row => string.Equals(row.Item.Id, newsFocusId, StringComparison.Ordinal));
+        FocusNewsAfterLoad((restore ?? newsRows[0]).Button);
     }
 
     private void RenderNewsUnavailable(string? error, string providerName)
     {
         ClearNewsRows();
+        newsStale = false;
         NewsFeedLabel.Text = providerName;
         NewsStatusLabel.Text = string.IsNullOrWhiteSpace(error)
             ? "News is offline or unavailable. Refresh to try again."
@@ -220,19 +275,25 @@ public sealed partial class FullscreenLibraryWindow
         FocusNewsAfterLoad(CloseNewsControl);
     }
 
-    private NewsRow CreateNewsRow(NewsFeedItem item, string providerName, DateTimeOffset now)
+    private NewsRow? CreateNewsRow(NewsFeedItem item, string providerName, DateTimeOffset now)
     {
+        var titleText = SanitizeNewsText(item.Title, NewsFeedLimits.MaxTitleLength, string.Empty);
+        if (titleText.Length == 0)
+        {
+            return null;
+        }
+
         var title = new TextBlock
         {
-            Text = item.Title,
+            Text = titleText,
             FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        AutomationProperties.SetName(title, item.Title);
+        AutomationProperties.SetName(title, titleText);
 
-        var source = string.IsNullOrWhiteSpace(item.Source) ? providerName : item.Source;
+        var source = SanitizeNewsText(item.Source, NewsFeedLimits.MaxSourceLength, providerName);
         var meta = new TextBlock
         {
             Text = $"{source} \u00b7 {FormatAge(item.PublishedAt, now)}",
@@ -240,11 +301,12 @@ public sealed partial class FullscreenLibraryWindow
             Classes = { "muted" },
         };
         var row = new StackPanel { Spacing = 3, Children = { title, meta } };
-        if (!string.IsNullOrWhiteSpace(item.Summary))
+        var summary = SanitizeNewsText(item.Summary, NewsFeedLimits.MaxSummaryLength, string.Empty);
+        if (summary.Length > 0)
         {
             row.Children.Add(new TextBlock
             {
-                Text = item.Summary,
+                Text = summary,
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 3,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -258,7 +320,7 @@ public sealed partial class FullscreenLibraryWindow
             Classes = { "news-row" },
         };
         AutomationProperties.SetName(button,
-            $"Open news: {item.Title}, {source}, {FormatAge(item.PublishedAt, now)}");
+            $"Open news: {titleText}, {source}, {FormatAge(item.PublishedAt, now)}");
         var newsRow = new NewsRow(button, item);
         button.Click += (_, _) => _ = OpenNewsLinkAsync(newsRow);
         button.GotFocus += (_, _) => button.Classes.Set("active", true);
@@ -268,7 +330,7 @@ public sealed partial class FullscreenLibraryWindow
 
     private void FocusNewsAfterLoad(Button target)
     {
-        newsFocusAfterLoad = null;
+        newsFocusId = null;
         if (fullscreenClosed || lifetime.IsCancellationRequested)
         {
             return;
@@ -289,14 +351,30 @@ public sealed partial class FullscreenLibraryWindow
             return;
         }
 
-        var status = await steamPlay.OpenExternalUriAsync(
-            row.Item.LinkUrl,
-            httpsOnly: true,
-            row.Item.Title,
-            lifetime.Token);
+        string status;
+        try
+        {
+            status = await steamPlay.OpenExternalUriAsync(
+                row.Item.LinkUrl,
+                httpsOnly: true,
+                row.Item.Title,
+                lifetime.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            status = $"Could not open the story in the browser ({exception.GetType().Name}).";
+        }
+
         if (!fullscreenClosed && !lifetime.IsCancellationRequested && NewsOverlayControl.IsVisible)
         {
-            NewsStatusLabel.Text = NormalizeNewsText(status, MaxNewsStatusLength, string.Empty);
+            var message = NormalizeNewsText(status, MaxNewsStatusLength, string.Empty);
+            NewsStatusLabel.Text = newsStale && message.Length > 0
+                ? $"Offline \u2014 showing last known news. {message}"
+                : message;
         }
     }
 
@@ -307,7 +385,7 @@ public sealed partial class FullscreenLibraryWindow
             return;
         }
 
-        newsFocusAfterLoad = FocusManager?.GetFocusedElement() as Button;
+        newsFocusId = (FocusManager?.GetFocusedElement() as Button)?.Tag as string;
         NewsTask = LoadNewsAsync(forceRefresh: true);
         await NewsTask;
     }
@@ -342,11 +420,11 @@ public sealed partial class FullscreenLibraryWindow
     {
         var previous = newsCancellation;
         newsCancellation = new CancellationTokenSource();
-        previous.Cancel();
-        previous.Dispose();
+        previous?.Cancel();
         newsGeneration++;
         newsLoading = false;
-        newsFocusAfterLoad = null;
+        newsStale = false;
+        newsFocusId = null;
         ClearNewsRows();
         NewsFeedLabel.Text = string.Empty;
         NewsStatusLabel.Text = string.Empty;
@@ -359,6 +437,7 @@ public sealed partial class FullscreenLibraryWindow
     {
         NewsOverlayControl.IsVisible = false;
         ResetNews();
+        newsCancellation = null;
     }
 
     private void ClearNewsRows()
@@ -374,7 +453,7 @@ public sealed partial class FullscreenLibraryWindow
         Control[] actions = [NewsRefreshControl, CloseNewsControl];
         if (button == GamepadButton.Accept)
         {
-            if (focused is Button target)
+            if (focused is Button target && (rows.Contains(target) || actions.Contains(target)))
             {
                 var row = newsRows.FirstOrDefault(candidate => ReferenceEquals(candidate.Button, target));
                 if (row is not null)
@@ -393,6 +472,11 @@ public sealed partial class FullscreenLibraryWindow
         if (button is GamepadButton.Left or GamepadButton.Right)
         {
             MoveFocus([.. rows, .. actions], focused, button);
+            if (FocusManager?.GetFocusedElement() is Control moved)
+            {
+                moved.BringIntoView();
+            }
+
             return;
         }
 
@@ -404,17 +488,11 @@ public sealed partial class FullscreenLibraryWindow
         var index = Array.FindIndex(rows, target => ReferenceEquals(target, focused));
         if (index >= 0)
         {
-            if (button == GamepadButton.Up)
-            {
-                (index > 0 ? rows[index - 1] : actions[0]).Focus(NavigationMethod.Directional);
-            }
-            else
-            {
-                var next = index + 1 < rows.Length ? rows[index + 1] : actions[0];
-                next.Focus(NavigationMethod.Directional);
-                next.BringIntoView();
-            }
-
+            var next = button == GamepadButton.Up
+                ? index > 0 ? rows[index - 1] : actions[0]
+                : index + 1 < rows.Length ? rows[index + 1] : actions[0];
+            next.Focus(NavigationMethod.Directional);
+            next.BringIntoView();
             return;
         }
 
@@ -432,6 +510,12 @@ public sealed partial class FullscreenLibraryWindow
         }
 
         (rows.FirstOrDefault() ?? actions[0]).Focus(NavigationMethod.Directional);
+    }
+
+    private static string SanitizeNewsText(string? raw, int maxLength, string fallback)
+    {
+        var text = DescriptionTextFormatter.Format(raw, maxLength).Trim();
+        return text.Length == 0 ? fallback : text;
     }
 
     private static string NormalizeNewsText(string? raw, int maxLength, string fallback)
