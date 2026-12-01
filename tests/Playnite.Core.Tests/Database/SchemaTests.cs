@@ -30,7 +30,7 @@ public sealed class SchemaTests
         using var fresh = DatabaseTestDirectory.Connect(files.PathFor("fresh.sqlite"));
         using var update = DatabaseTestDirectory.Connect(files.PathFor("upgraded.sqlite"));
         Assert.Equal(await Shape(fresh), await Shape(update));
-        Assert.Equal(new[] { 1, 2, 3, 4 }, (await update.QueryAsync<int>("SELECT version FROM schema_version ORDER BY version;")).ToArray());
+        Assert.Equal(new[] { 1, 2, 3, 4, 5 }, (await update.QueryAsync<int>("SELECT version FROM schema_version ORDER BY version;")).ToArray());
         Assert.Equal("ok", await update.QuerySingleAsync<string>("PRAGMA integrity_check;"));
         Assert.Empty(await update.QueryAsync("PRAGMA foreign_key_check;"));
     }
@@ -51,8 +51,8 @@ public sealed class SchemaTests
     }
 
     [Theory]
-    [InlineData(5)]
-    [InlineData(7)]
+    [InlineData(6)]
+    [InlineData(8)]
     public async Task Unknown_or_gapped_versions_are_refused_without_changing_history(int version)
     {
         using var files = new DatabaseTestDirectory();
@@ -61,7 +61,7 @@ public sealed class SchemaTests
             await connection.ExecuteAsync("INSERT INTO schema_version VALUES (@Version, 'future');", new { Version = version });
         await Assert.ThrowsAsync<InvalidDataException>(() => LibraryDatabase.OpenAsync(files.PathFor()));
         using var after = DatabaseTestDirectory.Connect(files.PathFor());
-        Assert.Equal(5, await after.QuerySingleAsync<int>("SELECT COUNT(*) FROM schema_version;"));
+        Assert.Equal(6, await after.QuerySingleAsync<int>("SELECT COUNT(*) FROM schema_version;"));
         Assert.Equal("future", await after.QuerySingleAsync<string>("SELECT applied_at FROM schema_version WHERE version=@Version;", new { Version = version }));
     }
 
@@ -110,7 +110,7 @@ public sealed class SchemaTests
 
     public static IEnumerable<object[]> CrashCheckpoints()
     {
-        foreach (var version in new[] { 1, 2, 3, 4 })
+        foreach (var version in new[] { 1, 2, 3, 4, 5 })
             foreach (var stage in Enum.GetValues<MigrationStage>())
                 yield return [version, stage.ToString()];
     }
@@ -166,6 +166,208 @@ public sealed class SchemaTests
         Assert.Equal(0, await connection.QuerySingleAsync<int>("SELECT COUNT(*) FROM sqlite_schema WHERE name='game';"));
         await SchemaMigrator.ApplyAsync(connection, 2, CancellationToken.None);
         Assert.Equal(2, await connection.QuerySingleAsync<int>("SELECT MAX(version) FROM schema_version;"));
+    }
+
+    [Fact]
+    public async Task Fresh_database_is_version_five_with_the_expected_session_history_shape()
+    {
+        using var files = new DatabaseTestDirectory();
+        Assert.Equal(5, LibraryDatabase.SchemaVersion);
+        await LibraryDatabase.OpenAsync(files.PathFor("fresh.sqlite"));
+        using var connection = DatabaseTestDirectory.Connect(files.PathFor("fresh.sqlite"));
+
+        Assert.Equal(new[] { 1, 2, 3, 4, 5 },
+            (await connection.QueryAsync<int>("SELECT version FROM schema_version ORDER BY version;")).ToArray());
+        Assert.Equal(["session_history", "session_history_state"],
+            (await connection.QueryAsync<string>(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'session_history%' ORDER BY name;")).ToArray());
+        Assert.Equal(["Id", "GameId", "StartedUtc", "EndedUtc", "TrackedSeconds", "TerminalState", "Source", "RecordedUtc"],
+            (await connection.QueryAsync<string>(
+                "SELECT name FROM pragma_table_info('session_history') ORDER BY cid;")).ToArray());
+        Assert.Equal(["Id", "Revision"],
+            (await connection.QueryAsync<string>(
+                "SELECT name FROM pragma_table_info('session_history_state') ORDER BY cid;")).ToArray());
+        Assert.Equal(["session_history_ended", "session_history_game", "session_history_started"],
+            (await connection.QueryAsync<string>(
+                "SELECT name FROM sqlite_schema WHERE type='index' AND tbl_name='session_history' AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name;")).ToArray());
+        Assert.Equal(["GameId"],
+            (await connection.QueryAsync<string>("SELECT name FROM pragma_index_info('session_history_game');")).ToArray());
+        Assert.Equal(["StartedUtc"],
+            (await connection.QueryAsync<string>("SELECT name FROM pragma_index_info('session_history_started');")).ToArray());
+        Assert.Equal(["EndedUtc"],
+            (await connection.QueryAsync<string>("SELECT name FROM pragma_index_info('session_history_ended');")).ToArray());
+        Assert.Equal(["session_history_delete", "session_history_insert"],
+            (await connection.QueryAsync<string>(
+                "SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='session_history' ORDER BY name;")).ToArray());
+    }
+
+    [Fact]
+    public async Task Version_five_upgrade_from_an_existing_v4_database_is_additive()
+    {
+        using var files = new DatabaseTestDirectory();
+        using (var old = DatabaseTestDirectory.Connect(files.PathFor("upgraded.sqlite")))
+        {
+            await SchemaMigrator.ApplyAsync(old, 4, CancellationToken.None);
+            await using var transaction = old.BeginTransaction();
+            await new LibrarySession(old, transaction, CancellationToken.None)
+                .Games.AddAsync(new StoredGame(new Game(GameId, "legacy", "Legacy") { Playtime = 1234 }));
+            await transaction.CommitAsync();
+        }
+
+        var upgraded = await LibraryDatabase.OpenAsync(files.PathFor("upgraded.sqlite"));
+        var preserved = await upgraded.ReadAsync(s => s.Games.GetAsync(GameId));
+        Assert.Equal("Legacy", preserved!.Value.Name);
+        Assert.Equal(1234UL, preserved.Value.Playtime);
+        Assert.Equal(0, await upgraded.ReadAsync(s => s.SessionHistory.CountAsync()));
+        using var update = DatabaseTestDirectory.Connect(files.PathFor("upgraded.sqlite"));
+        Assert.Equal(5, await update.QuerySingleAsync<int>("SELECT MAX(version) FROM schema_version;"));
+        Assert.Equal(0, await update.QuerySingleAsync<int>("SELECT Revision FROM session_history_state WHERE Id=1;"));
+        Assert.Equal("ok", await update.QuerySingleAsync<string>("PRAGMA integrity_check;"));
+        Assert.Empty(await update.QueryAsync("PRAGMA foreign_key_check;"));
+
+        await LibraryDatabase.OpenAsync(files.PathFor("fresh.sqlite"));
+        using var fresh = DatabaseTestDirectory.Connect(files.PathFor("fresh.sqlite"));
+        Assert.Equal(await Shape(fresh), await Shape(update));
+    }
+
+    [Fact]
+    public async Task Session_history_round_trips_and_reopening_does_not_reapply_version_five()
+    {
+        using var files = new DatabaseTestDirectory();
+        var started = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var ended = started.AddMinutes(3);
+        var entry = new TrackedSessionHistory(
+            Guid.Parse("11111111-1111-1111-1111-111111111111"), GameId, started, ended, 180,
+            TrackedSessionTerminalState.Completed, TrackedSessionHistory.LocalProcessSource);
+        var database = await LibraryDatabase.OpenAsync(files.PathFor());
+        await database.WriteAsync(async s =>
+        {
+            await s.Games.AddAsync(new StoredGame(new Game(GameId, "570", "Dota 2")));
+            return true;
+        });
+        Assert.True(await database.WriteAsync(s => s.SessionHistory.RecordAsync(entry, ended)));
+
+        string[] versions;
+        int revision;
+        using (var before = DatabaseTestDirectory.Connect(files.PathFor()))
+        {
+            versions = (await before.QueryAsync<string>(
+                "SELECT version || ':' || applied_at FROM schema_version ORDER BY version;")).ToArray();
+            revision = await before.QuerySingleAsync<int>("SELECT Revision FROM session_history_state WHERE Id=1;");
+        }
+
+        database = await LibraryDatabase.OpenAsync(files.PathFor());
+        var stored = await database.ReadAsync(s => s.SessionHistory.GetAllAsync());
+        Assert.Single(stored);
+        Assert.Equal(entry, stored[0]);
+        using var after = DatabaseTestDirectory.Connect(files.PathFor());
+        Assert.Equal(versions, (await after.QueryAsync<string>(
+            "SELECT version || ':' || applied_at FROM schema_version ORDER BY version;")).ToArray());
+        Assert.Equal(revision, await after.QuerySingleAsync<int>("SELECT Revision FROM session_history_state WHERE Id=1;"));
+        Assert.Equal(1, await database.ReadAsync(s => s.SessionHistory.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Deleting_a_game_cascades_its_session_history()
+    {
+        using var files = new DatabaseTestDirectory();
+        var otherGameId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var started = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var first = new TrackedSessionHistory(
+            Guid.Parse("33333333-3333-3333-3333-333333333333"), GameId, started, started.AddMinutes(1), 60,
+            TrackedSessionTerminalState.Completed, TrackedSessionHistory.LocalProcessSource);
+        var second = new TrackedSessionHistory(
+            Guid.Parse("44444444-4444-4444-4444-444444444444"), otherGameId, started, started.AddMinutes(2), 120,
+            TrackedSessionTerminalState.Stopped, TrackedSessionHistory.LocalProcessSource);
+        var database = await LibraryDatabase.OpenAsync(files.PathFor());
+        await database.WriteAsync(async s =>
+        {
+            await s.Games.AddAsync(new StoredGame(new Game(GameId, "one", "One") { Playtime = 100 }));
+            await s.Games.AddAsync(new StoredGame(new Game(otherGameId, "two", "Two") { Playtime = 50 }));
+            await s.SessionHistory.RecordAsync(first, first.EndedUtc);
+            await s.SessionHistory.RecordAsync(second, second.EndedUtc);
+            return true;
+        });
+
+        Assert.True(await database.WriteAsync(s => s.Games.DeleteAsync(GameId)));
+
+        var remaining = await database.ReadAsync(s => s.SessionHistory.GetAllAsync());
+        Assert.Single(remaining);
+        Assert.Equal(second, remaining[0]);
+        using var after = DatabaseTestDirectory.Connect(files.PathFor());
+        Assert.Equal(1, await after.QuerySingleAsync<int>("SELECT COUNT(*) FROM session_history;"));
+        Assert.Equal(3, await after.QuerySingleAsync<int>("SELECT Revision FROM session_history_state WHERE Id=1;"));
+        Assert.Empty(await after.QueryAsync("PRAGMA foreign_key_check;"));
+    }
+
+    [Fact]
+    public async Task Recording_the_same_session_twice_keeps_one_row_and_one_aggregate_update()
+    {
+        using var files = new DatabaseTestDirectory();
+        var started = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var ended = started.AddMinutes(1);
+        var entry = new TrackedSessionHistory(
+            Guid.Parse("55555555-5555-5555-5555-555555555555"), GameId, started, ended, 60,
+            TrackedSessionTerminalState.Completed, TrackedSessionHistory.LocalProcessSource);
+        var database = await LibraryDatabase.OpenAsync(files.PathFor());
+        await database.WriteAsync(async s =>
+        {
+            await s.Games.AddAsync(new StoredGame(new Game(GameId, "570", "Dota 2") { Playtime = 100 }));
+            return true;
+        });
+
+        Assert.True(await database.WriteAsync(s => s.SessionHistory.RecordAsync(entry, ended)));
+        Assert.False(await database.WriteAsync(s => s.SessionHistory.RecordAsync(entry, ended)));
+
+        var stored = await database.ReadAsync(s => s.Games.GetAsync(GameId));
+        Assert.Equal(160UL, stored!.Value.Playtime);
+        Assert.Equal(1UL, stored.Value.PlayCount);
+        Assert.Equal(ended, stored.Value.LastActivity);
+        Assert.Equal(1, await database.ReadAsync(s => s.SessionHistory.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Recording_a_session_for_a_missing_game_is_ignored()
+    {
+        using var files = new DatabaseTestDirectory();
+        var started = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var entry = new TrackedSessionHistory(
+            Guid.Parse("66666666-6666-6666-6666-666666666666"), GameId, started, started.AddMinutes(1), 60,
+            TrackedSessionTerminalState.Stopped, TrackedSessionHistory.LocalProcessSource);
+        var database = await LibraryDatabase.OpenAsync(files.PathFor());
+
+        Assert.False(await database.WriteAsync(s => s.SessionHistory.RecordAsync(entry, entry.EndedUtc)));
+        Assert.Equal(0, await database.ReadAsync(s => s.SessionHistory.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Session_history_and_aggregate_update_roll_back_with_the_callers_transaction()
+    {
+        using var files = new DatabaseTestDirectory();
+        var started = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var entry = new TrackedSessionHistory(
+            Guid.Parse("77777777-7777-7777-7777-777777777777"), GameId, started, started.AddMinutes(1), 60,
+            TrackedSessionTerminalState.Crashed, TrackedSessionHistory.LocalProcessSource);
+        var database = await LibraryDatabase.OpenAsync(files.PathFor());
+        await database.WriteAsync(async s =>
+        {
+            await s.Games.AddAsync(new StoredGame(new Game(GameId, "570", "Dota 2") { Playtime = 100 }));
+            return true;
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => database.WriteAsync<bool>(async s =>
+        {
+            await s.SessionHistory.RecordAsync(entry, entry.EndedUtc);
+            throw new InvalidOperationException("rollback probe");
+        }));
+
+        var stored = await database.ReadAsync(s => s.Games.GetAsync(GameId));
+        Assert.Equal(100UL, stored!.Value.Playtime);
+        Assert.Equal(0UL, stored.Value.PlayCount);
+        Assert.Null(stored.Value.LastActivity);
+        Assert.Equal(0, await database.ReadAsync(s => s.SessionHistory.CountAsync()));
+        using var connection = DatabaseTestDirectory.Connect(files.PathFor());
+        Assert.Equal(0, await connection.QuerySingleAsync<int>("SELECT Revision FROM session_history_state WHERE Id=1;"));
     }
 
     private static async Task<string[]> Shape(Microsoft.Data.Sqlite.SqliteConnection connection)
