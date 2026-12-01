@@ -400,6 +400,19 @@
       <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
       <Setter Property="BorderThickness" Value="2" />
     </Style>
+    <Style Selector="Button.achievement-row">
+      <Setter Property="Padding" Value="10" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Button.achievement-row.active">
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Button.achievement-row.locked">
+      <Setter Property="Opacity" Value="0.78" />
+    </Style>
     <Style Selector="Window.compact-band-compact Border.compact-cover">
       <Setter Property="Width" Value="64" />
       <Setter Property="Height" Value="64" />
@@ -632,6 +645,8 @@
                   Content="Play trailer" AutomationProperties.Name="Play trailer" Click="OnPlayTrailer" IsVisible="False" />
           <Button x:Name="CapturesButton" Classes="secondary-cta" HorizontalAlignment="Left"
                   Content="Captures" AutomationProperties.Name="Captures" Click="OnOpenCaptures" IsVisible="False" />
+          <Button x:Name="AchievementsButton" Classes="secondary-cta" HorizontalAlignment="Left"
+                  Content="Achievements" AutomationProperties.Name="Achievements" Click="OnOpenAchievements" IsVisible="False" />
           <WrapPanel x:Name="DetailsPluginActions" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
           <TextBlock x:Name="DetailsStatusText" IsVisible="False" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite" />
@@ -995,6 +1010,62 @@
               <TextBlock x:Name="CapturesEmptyText" IsVisible="False" Classes="muted"
                          Text="No captures for this game yet." TextWrapping="Wrap" />
               <WrapPanel x:Name="CaptureCards" ItemSpacing="10" LineSpacing="10" />
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </DockPanel>
+    </Border>
+    <Border x:Name="AchievementsOverlay" Grid.RowSpan="6" IsVisible="False"
+            Background="{StaticResource HomeBackdropBrush}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Game achievements">
+      <DockPanel Margin="32">
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,16">
+          <TextBlock Text="Achievements" Classes="h1" />
+          <TextBlock x:Name="AchievementsGameText" Classes="muted" TextWrapping="Wrap" />
+          <TextBlock x:Name="AchievementsProviderText" Classes="muted" TextWrapping="Wrap"
+                     AutomationProperties.Name="Achievement provider" />
+          <TextBlock x:Name="AchievementsPageText" Classes="muted" TextWrapping="Wrap"
+                     AutomationProperties.Name="Achievement page" />
+          <TextBlock x:Name="AchievementsStatusText" Classes="muted" TextWrapping="Wrap"
+                     AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,16,0,0" ItemSpacing="8">
+          <Button x:Name="AchievementsPreviousButton" Classes="secondary-cta" Content="Previous page"
+                  Click="OnAchievementsPrevious" AutomationProperties.Name="Previous achievement page" />
+          <Button x:Name="AchievementsNextButton" Classes="secondary-cta" Content="Next page"
+                  Click="OnAchievementsNext" AutomationProperties.Name="Next achievement page" />
+          <Button x:Name="AchievementsRefreshButton" Classes="secondary-cta" Content="Refresh"
+                  Click="OnAchievementsRefresh" AutomationProperties.Name="Refresh achievements" />
+          <Button x:Name="CloseAchievementsButton" Classes="secondary-cta" Content="Back"
+                  Click="OnCloseAchievements" AutomationProperties.Name="Back from achievements" />
+        </WrapPanel>
+        <Grid RowDefinitions="Auto,*" RowSpacing="12">
+          <Border CornerRadius="10" Padding="12"
+                  Background="{DynamicResource PlayniteInputBackgroundBrush}"
+                  BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+            <Grid ColumnDefinitions="96,*" ColumnSpacing="12">
+              <Border Width="96" Height="96" CornerRadius="8" ClipToBounds="True"
+                      Background="{DynamicResource PlayniteSurfaceBrush}">
+                <Grid>
+                  <TextBlock x:Name="AchievementDetailFallback" Text="?" FontSize="32"
+                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                             AutomationProperties.Name="No achievement selected" />
+                  <Image x:Name="AchievementDetailImage" Stretch="Uniform" />
+                </Grid>
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock x:Name="AchievementDetailTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock x:Name="AchievementDetailState" Classes="muted" TextWrapping="Wrap" />
+                <TextBlock x:Name="AchievementDetailText" Classes="muted" TextWrapping="Wrap" MaxLines="4"
+                           TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Grid>
+          </Border>
+          <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel Spacing="12">
+              <TextBlock x:Name="AchievementsEmptyText" IsVisible="False" Classes="muted"
+                         Text="No achievements for this game yet." TextWrapping="Wrap" />
+              <StackPanel x:Name="AchievementRows" Spacing="8" />
             </StackPanel>
           </ScrollViewer>
         </Grid>

@@ -43,6 +43,38 @@ public sealed class PluginHostTests
     }
 
     [Fact]
+    public void Achievement_providers_are_indexed_ordered_and_removed_with_the_plugin()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakeAchievementPlugin("test.achievements",
+            [new FakeAchievementProvider("achievement.b"), new FakeAchievementProvider("achievement.a")])));
+
+        Assert.Equal(["achievement.a", "achievement.b"],
+            host.GetAchievementProviders().Select(provider => provider.ProviderId).ToArray());
+
+        Assert.True(host.Disable("test.achievements"));
+        Assert.Empty(host.GetAchievementProviders());
+        Assert.Equal(0, host.GetAchievementProviders(activateLazy: false).Count);
+    }
+
+    [Fact]
+    public void Duplicate_or_blank_achievement_provider_ids_are_rejected()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakeAchievementPlugin("test.achievements.one",
+            [new FakeAchievementProvider("achievement.same")])));
+
+        Assert.False(host.RegisterBuiltIn(new FakeAchievementPlugin("test.achievements.two",
+            [new FakeAchievementProvider("achievement.same")])));
+        Assert.False(host.RegisterBuiltIn(new FakeAchievementPlugin("test.achievements.three",
+            [new FakeAchievementProvider("achievement.dup"), new FakeAchievementProvider("achievement.dup")])));
+        Assert.False(host.RegisterBuiltIn(new FakeAchievementPlugin("test.achievements.four",
+            [new FakeAchievementProvider(" ")])));
+
+        Assert.Single(host.GetAchievementProviders());
+    }
+
+    [Fact]
     public async Task Built_in_plugin_registers_capabilities_commands_settings_and_events()
     {
         var token = TestContext.Current.CancellationToken;
@@ -2063,6 +2095,40 @@ public sealed class PluginHostTests
         public PluginRegistration Setup(PluginContext context) => new()
         {
             CaptureProviders = providers,
+        };
+    }
+
+    private sealed class FakeAchievementProvider(string providerId) : IAchievementProvider
+    {
+        public string ProviderId { get; } = providerId;
+
+        public string DisplayName => ProviderId;
+
+        public Task<bool> HasAchievementsAsync(Guid gameId, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
+        public Task<AchievementPage> GetAchievementsAsync(
+            AchievementPageRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new AchievementPage(
+                ProviderId, ProviderId, request.GameId, [], 0, null, "empty"));
+    }
+
+    private sealed class FakeAchievementPlugin(string pluginId, IReadOnlyList<IAchievementProvider> providers)
+        : IPlaynitePlugin
+    {
+        public PluginDescriptor Descriptor { get; } = new(
+            pluginId,
+            Guid.Empty,
+            pluginId,
+            new Version(1, 0, 0),
+            PluginLoadKind.BuiltIn,
+            PluginSurface.Core | PluginSurface.Fullscreen,
+            PluginCapabilityKind.Achievements,
+            new PluginEntryPoints());
+
+        public PluginRegistration Setup(PluginContext context) => new()
+        {
+            AchievementProviders = providers,
         };
     }
 }

@@ -27,6 +27,7 @@ public enum PluginCapabilityKind
     LibrarySync = 256,
     FullscreenHome = 512,
     CaptureProviders = 1024,
+    Achievements = 2048,
 }
 
 /// <summary>How a plugin is hosted inside the runtime.</summary>
