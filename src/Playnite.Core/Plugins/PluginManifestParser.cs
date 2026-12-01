@@ -432,6 +432,12 @@ public static class PluginManifestParser
                 case "patch-notes":
                     result |= PluginCapabilityKind.Supplements;
                     break;
+                case "playercounts":
+                case "player-counts":
+                case "playercountproviders":
+                case "player-count-providers":
+                    result |= PluginCapabilityKind.PlayerCounts;
+                    break;
                 default:
                     diagnostics.Add(new PluginDiagnostic(pluginId, InvalidManifestCode,
                         $"{sourceName}: $.capabilities contains unknown capability '{item.GetString()}'."));

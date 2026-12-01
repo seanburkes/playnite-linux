@@ -191,6 +191,9 @@ public sealed class PluginRegistration
     /// <summary>Gets the supplemental-material providers supplied by the plugin.</summary>
     public IReadOnlyList<IGameSupplementProvider> SupplementProviders { get; init; } = [];
 
+    /// <summary>Gets the live player-count providers supplied by the plugin.</summary>
+    public IReadOnlyList<IGamePlayerCountProvider> PlayerCountProviders { get; init; } = [];
+
     /// <summary>Gets the declarative settings schema for the plugin, if any.</summary>
     public IPluginSettingsCapability? Settings { get; init; }
 

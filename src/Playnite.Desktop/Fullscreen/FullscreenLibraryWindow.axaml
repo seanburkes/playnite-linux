@@ -650,6 +650,13 @@
           <WrapPanel x:Name="DetailsPluginActions" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
           <TextBlock x:Name="DetailsStatusText" IsVisible="False" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite" />
+          <Grid x:Name="PlayerCountSection" ColumnDefinitions="*,Auto" ColumnSpacing="12"
+                IsVisible="False" AutomationProperties.Name="Current player count">
+            <TextBlock x:Name="PlayerCountText" VerticalAlignment="Center" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+            <Button x:Name="PlayerCountRefreshButton" Grid.Column="1" Classes="secondary-cta" Content="Refresh"
+                    Click="OnRefreshPlayerCount" AutomationProperties.Name="Refresh current player count" />
+          </Grid>
           <WrapPanel x:Name="DetailsPluginBadges" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
           <StackPanel x:Name="DetailsPluginSections" IsVisible="False" Spacing="8" />
           <Border x:Name="PatchNotesSection" IsVisible="False" Padding="16" CornerRadius="8"
@@ -1153,6 +1160,8 @@
                       Click="OnToggleArtworkAccents" />
               <Button x:Name="SteamNewsToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleSteamNews" />
+              <Button x:Name="SteamPlayerCountToggle" Classes="secondary-cta overlay-menu-item"
+                      Click="OnToggleSteamPlayerCount" />
               <Button x:Name="UiSoundsToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleUiSounds" />
               <Button x:Name="AmbientAudioToggle" Classes="secondary-cta overlay-menu-item"

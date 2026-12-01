@@ -176,6 +176,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             ClearCapturesState();
             ClearAchievementsState();
             ResetPatchNotes();
+            ResetPlayerCount();
             DisposeHomeArtwork();
             CancelHeroStats();
             StopController();
@@ -2040,6 +2041,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         var preferencesSaved = model.Plugins.SetFullscreenPreferences(FullscreenPreferences.Default);
         var themeSaved = model.Plugins.SetActiveFullscreenThemeId(FullscreenTheme.Grid.Id);
         SetSteamNewsPreference(false);
+        SetSteamPlayerCountPreference(false);
         var previous = preferences;
         preferences = FullscreenPreferences.Default;
         ApplyAudioPreferences(previous);
@@ -2115,6 +2117,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetToggleState("ShowQuickStatsToggle", "Show quick stats", preferences.ShowQuickStats);
         SetToggleState("AccentArtworkToggle", "Artwork accents", preferences.ArtworkAccentsEnabled);
         SetToggleState("SteamNewsToggle", "Online patch notes", IsOnlinePatchNotesEnabled);
+        SetToggleState("SteamPlayerCountToggle", "Online player counts", IsOnlinePlayerCountEnabled);
         UpdateAudioSettingsUi();
         SetClockFormatChoice("ClockFormatSystemButton", "System", FullscreenClockFormat.System);
         SetClockFormatChoice("ClockFormat12Button", "12-hour", FullscreenClockFormat.TwelveHour);
@@ -2239,6 +2242,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (!visible)
         {
             ResetPatchNotes();
+            ResetPlayerCount();
         }
 
         var detail = visible ? row ?? model.Selected ?? games.SelectedItem as LibraryRow : null;
@@ -2601,7 +2605,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         SetDetailsVisible(true, row);
         var anchor = FocusDetailsEntry();
         await StartOperation(
-            () => LoadDetailsAsync(row, loadPatchNotes: true),
+            () => LoadDetailsAsync(row, loadOnlineExtras: true),
             () =>
             {
                 if (IsImmersiveDetailsOpen && IsShowingDetails(row.Id))
@@ -2619,14 +2623,18 @@ public sealed partial class FullscreenLibraryWindow : Window
         !lifetime.IsCancellationRequested && DetailsScroller.IsVisible
         && games.SelectedItem is LibraryRow row && row.Id == id;
 
-    private async Task LoadDetailsAsync(LibraryRow row, bool loadPatchNotes = false)
+    private async Task LoadDetailsAsync(LibraryRow row, bool loadOnlineExtras = false)
     {
         ResetCapturesAvailability();
         ResetAchievementsAvailability();
-        if (loadPatchNotes)
+        if (loadOnlineExtras)
         {
             ResetPatchNotes();
         }
+
+        // A launch-return or plugin-refresh reload is not an explicit open; never leave a
+        // player-count line whose age text would silently freeze.
+        ResetPlayerCount();
         await model.SelectAsync(row, lifetime.Token);
         if (!IsShowingDetails(row.Id) || model.Selected is not { } detail)
         {
@@ -2650,9 +2658,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         await LoadPluginSlotsAsync(detail);
         await availability;
         await achievementAvailability;
-        if (loadPatchNotes)
+        if (loadOnlineExtras)
         {
             PatchNotesTask = UpdatePatchNotesAsync(row);
+            PlayerCountTask = UpdatePlayerCountAsync(row);
         }
     }
 
