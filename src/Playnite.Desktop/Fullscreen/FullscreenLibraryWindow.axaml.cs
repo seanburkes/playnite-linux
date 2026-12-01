@@ -133,6 +133,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         ProfileTextEntry.CharacterPolicy = element => !element.Any(char.IsControl);
         ProfileTextEntry.Submitted += OnProfileNameSubmitted;
         ProfileTextEntry.Cancelled += OnProfileNameCancelled;
+        AutomationProperties.SetName(ProfileTextEntry.Input, "Profile display name");
         profileName = LoadProfileName();
         BuildThemeChoices();
         SizeChanged += (_, _) => UpdateCompactLayout();
@@ -345,6 +346,13 @@ public sealed partial class FullscreenLibraryWindow : Window
             || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible || QuickAccessPanel.IsVisible
             || HomePanel.IsVisible || SummaryPanel.IsVisible)
         {
+            if (ProfileTextEntry.IsOpen
+                && ReferenceEquals(FocusManager?.GetFocusedElement(), ProfileTextEntry.Input))
+            {
+                // Let the native text box keep caret, selection and IME arrow handling.
+                return;
+            }
+
             var button = args.Key switch
             {
                 Key.Enter when !ProfileTextEntry.IsOpen => GamepadButton.Accept,
@@ -1639,6 +1647,8 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private Border ProfileNameSheet => Control<Border>("ProfileNameOverlay");
 
+    private Grid ProfileSettingsBody => Control<Grid>("SettingsSheetBody");
+
     private void OnEditProfileName(object? sender, RoutedEventArgs args)
     {
         if (busy || !SettingsPanel.IsVisible || ProfileTextEntry.IsOpen)
@@ -1646,15 +1656,23 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        ProfileSettingsBody.IsEnabled = false;
         ProfileNameSheet.IsVisible = true;
         ProfileTextEntry.Open(profileName, Control<Button>("ProfileNameButton"));
         UpdateControllerHints();
     }
 
+    private void CloseProfileNameEntry(bool restoreFocus = false)
+    {
+        ProfileTextEntry.Close(restoreFocus);
+        ProfileNameSheet.IsVisible = false;
+        ProfileSettingsBody.IsEnabled = true;
+    }
+
     private void OnProfileNameSubmitted(object? sender, FullscreenTextEntrySubmittedEventArgs args)
     {
         var candidate = NormalizeProfileName(args.Value);
-        ProfileNameSheet.IsVisible = false;
+        CloseProfileNameEntry();
         if (!SaveProfileName(candidate))
         {
             SetStatus("Could not save the profile name.");
@@ -1673,7 +1691,7 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void OnProfileNameCancelled(object? sender, EventArgs args)
     {
-        ProfileNameSheet.IsVisible = false;
+        CloseProfileNameEntry();
         UpdateSettingsUi();
         UpdateControllerHints();
         Control<Button>("ProfileNameButton").Focus(NavigationMethod.Directional);
@@ -1726,7 +1744,9 @@ public sealed partial class FullscreenLibraryWindow : Window
             ? $"Profile: {profileName}"
             : "No display name set.";
         var button = Control<Button>("ProfileNameButton");
-        button.Content = hasName ? $"Display name: {profileName}" : "Display name: (not set)";
+        Control<TextBlock>("ProfileNameButtonText").Text = hasName
+            ? $"Display name: {profileName}"
+            : "Display name: (not set)";
         AutomationProperties.SetName(button, "Edit profile display name");
     }
 
@@ -1783,6 +1803,11 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void CloseMainMenu(bool restoreFocus = true)
     {
+        if (SettingsPanel.IsVisible)
+        {
+            CloseProfileNameEntry();
+        }
+
         MainMenuPanel.IsVisible = false;
         SettingsPanel.IsVisible = false;
         UpdateSheetState();
@@ -1864,6 +1889,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             return;
         }
 
+        CloseProfileNameEntry();
         SettingsPanel.IsVisible = false;
         MainMenuPanel.IsVisible = true;
         UpdateSheetState();
@@ -2102,8 +2128,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             || SettingsPanel.IsVisible
             || NotificationsPanel.IsVisible;
         SearchTextEntry.Close();
-        ProfileTextEntry.Close();
-        ProfileNameSheet.IsVisible = false;
+        CloseProfileNameEntry();
         SearchControls.IsVisible = false;
         LibraryActionsPanel.IsVisible = false;
         GameMenuPanel.IsVisible = false;

@@ -956,7 +956,8 @@
       <Border Width="440" HorizontalAlignment="Right" Margin="24" CornerRadius="12" Padding="24"
               Background="{DynamicResource PlayniteSurfaceBrush}"
               BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
-        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="16">
+        <Grid>
+          <Grid x:Name="SettingsSheetBody" RowDefinitions="Auto,*,Auto" RowSpacing="16">
           <StackPanel Spacing="4">
             <TextBlock Text="Fullscreen settings" Classes="h1" />
             <TextBlock Text="D-pad / Tab: Navigate · A / Enter: Change · B / Esc: Back"
@@ -968,7 +969,9 @@
               <StackPanel Spacing="4">
                 <TextBlock Text="Profile" Classes="section-label" />
                 <Button x:Name="ProfileNameButton" Classes="secondary-cta overlay-menu-item"
-                        Click="OnEditProfileName" />
+                        Click="OnEditProfileName">
+                  <TextBlock x:Name="ProfileNameButtonText" TextWrapping="Wrap" />
+                </Button>
               </StackPanel>
               <StackPanel Spacing="4">
                 <TextBlock Text="Theme" Classes="section-label" />
@@ -1013,6 +1016,7 @@
             <Button x:Name="CloseSettingsButton" Classes="secondary-cta overlay-menu-item"
                     Content="Back" Click="OnCloseSettings" />
           </StackPanel>
+          </Grid>
           <Border x:Name="ProfileNameOverlay" Grid.RowSpan="3" IsVisible="False"
                   Background="{StaticResource FilterSheetScrim}"
                   AutomationProperties.Name="Profile name entry">

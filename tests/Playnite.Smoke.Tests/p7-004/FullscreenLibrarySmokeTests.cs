@@ -6207,6 +6207,16 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Equal("Café 🎮", entry.Value);
                     Assert.Equal("Café 🎮", Assert.IsType<LibraryRow>(Assert.Single(games.Items)).Name);
                     Assert.Same(searchButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Controller Accept applies while the native field owns focus.
+                    Click(searchButton);
+                    entry.Input.Focus(NavigationMethod.Directional);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.OperationTask;
+                    Assert.False(entry.IsOpen);
+                    Assert.False(panel.IsVisible);
+                    Assert.Equal("Café 🎮", model.SearchTerm);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
                 }
                 finally
                 {
@@ -6352,6 +6362,27 @@ public sealed class FullscreenLibrarySmokeTests
                         Assert.Equal("Playing as Ada Lovelace", homeName.Text);
                         Assert.Same(profileButton, fullscreen.FocusManager!.GetFocusedElement());
 
+                        // Physical arrows stay in the native field, and native Enter submits it.
+                        Click(profileButton);
+                        entry.Input.Focus(NavigationMethod.Directional);
+                        fullscreen.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, "");
+                        fullscreen.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, "");
+                        Assert.Same(entry.Input, fullscreen.FocusManager!.GetFocusedElement());
+                        fullscreen.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
+                        Assert.False(entry.IsOpen);
+                        Assert.Equal("Ada Lovelace", fullscreen.ProfileName);
+                        Assert.Same(profileButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                        // Enter on Cancel cancels instead of applying the edit.
+                        Click(profileButton);
+                        entry.Value = "Grace Hopper";
+                        entry.CancelKey.Focus(NavigationMethod.Directional);
+                        fullscreen.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
+                        Assert.False(entry.IsOpen);
+                        Assert.Equal("Ada Lovelace", fullscreen.ProfileName);
+                        Assert.Equal("Ada Lovelace", entry.Value);
+                        Assert.Same(profileButton, fullscreen.FocusManager!.GetFocusedElement());
+
                         // Empty is allowed and clears the host chrome.
                         Click(profileButton);
                         entry.Value = "";
@@ -6396,7 +6427,7 @@ public sealed class FullscreenLibrarySmokeTests
 
                         OpenSettings(fullscreen);
                         Assert.Equal("Display name: Ada Lovelace",
-                            fullscreen.FindControl<Button>("ProfileNameButton")!.Content);
+                            fullscreen.FindControl<TextBlock>("ProfileNameButtonText")!.Text);
                     }
                     finally
                     {

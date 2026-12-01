@@ -143,6 +143,7 @@ public sealed partial class FullscreenTextEntry : UserControl
         openingValue = Normalize(initialValue);
         returnFocus = invoker;
         SetText(openingValue);
+        SetCaps(false);
         IsOpen = true;
         IsVisible = true;
         UpdateLayout();
@@ -152,7 +153,7 @@ public sealed partial class FullscreenTextEntry : UserControl
     /// <summary>Applies the current value, closes the field, and restores focus to the invoker.</summary>
     public void Submit()
     {
-        if (!IsOpen)
+        if (!IsOpen || !ApplyKey.IsEnabled)
         {
             return;
         }
@@ -208,6 +209,10 @@ public sealed partial class FullscreenTextEntry : UserControl
             if (focused is Button { IsEnabled: true } action)
             {
                 action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            else if (ReferenceEquals(focused, Input))
+            {
+                Submit();
             }
 
             return;
@@ -270,7 +275,7 @@ public sealed partial class FullscreenTextEntry : UserControl
 
     private void FocusReturn()
     {
-        if (returnFocus is { IsEffectivelyVisible: true, IsEnabled: true } target)
+        if (returnFocus is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } target)
         {
             target.Focus();
         }
@@ -387,14 +392,20 @@ public sealed partial class FullscreenTextEntry : UserControl
 
     private void OnEntryKeyDown(object? sender, KeyEventArgs args)
     {
-        if (!IsOpen || ReferenceEquals(TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement(), Input))
+        if (!IsOpen)
+        {
+            return;
+        }
+
+        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        if (ReferenceEquals(focused, Input))
         {
             return;
         }
 
         switch (args.Key)
         {
-            case Key.Enter:
+            case Key.Enter when focused is not Button:
                 args.Handled = true;
                 Submit();
                 break;
@@ -443,9 +454,11 @@ public sealed partial class FullscreenTextEntry : UserControl
         }
     }
 
-    private void OnToggleCaps(object? sender, RoutedEventArgs args)
+    private void OnToggleCaps(object? sender, RoutedEventArgs args) => SetCaps(!capsEnabled);
+
+    private void SetCaps(bool enabled)
     {
-        capsEnabled = !capsEnabled;
+        capsEnabled = enabled;
         CapsKey.Content = $"Caps: {(capsEnabled ? "On" : "Off")}";
         AutomationProperties.SetName(CapsKey, (string)CapsKey.Content);
         foreach (var button in letterKeys)
