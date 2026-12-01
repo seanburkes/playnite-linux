@@ -138,8 +138,10 @@ internal sealed class DesktopGameSessionManager : IAsyncDisposable
         CancellationTokenSource linkedCts,
         CancellationToken callerToken)
     {
-        var sessionId = gameId.ToString("D") + "-" + Guid.NewGuid().ToString("N");
+        var sessionGuid = Guid.NewGuid();
+        var sessionId = sessionGuid.ToString("D");
         var sessionToken = linkedCts.Token;
+        DateTime? runningStartedUtc = null;
 
         IGameProcess? startedProcess = null;
         IGameSessionTracker? tracker = null;
@@ -191,6 +193,7 @@ internal sealed class DesktopGameSessionManager : IAsyncDisposable
                 if (change.State == GameSessionState.Running)
                 {
                     reachedRunning = true;
+                    runningStartedUtc ??= timeProvider.GetUtcNow().UtcDateTime;
                 }
 
                 var message = FormatActiveMessage(gameName, change.State, change.IsDegraded, change.Reason);
@@ -280,11 +283,16 @@ internal sealed class DesktopGameSessionManager : IAsyncDisposable
 
             if (reachedRunning)
             {
+                var endedUtc = timeProvider.GetUtcNow().UtcDateTime;
+                var startedUtc = runningStartedUtc ?? endedUtc - TimeSpan.FromSeconds(addedSeconds);
                 persisted = await PersistSessionStatsAsync(
                     databasePath,
+                    sessionGuid,
                     gameId,
+                    startedUtc,
+                    endedUtc,
                     addedSeconds,
-                    timeProvider.GetUtcNow().UtcDateTime).ConfigureAwait(false);
+                    SessionTerminalState(terminalState, isDegraded)).ConfigureAwait(false);
             }
 
             var status = FormatCompletedMessage(
@@ -335,14 +343,35 @@ internal sealed class DesktopGameSessionManager : IAsyncDisposable
                 }
             }
 
+            // A failure after tracking began still leaves an honest crashed interval; the stable
+            // identity keeps a later retry from duplicating it.
+            var crashedSeconds = 0UL;
+            var crashedPersisted = false;
+            if (reachedRunning && tracker is not null)
+            {
+                crashedSeconds = (ulong)Math.Max(0L, (long)Math.Floor(tracker.Playtime.TotalSeconds));
+                var endedUtc = timeProvider.GetUtcNow().UtcDateTime;
+                var startedUtc = runningStartedUtc ?? endedUtc - TimeSpan.FromSeconds(crashedSeconds);
+                crashedPersisted = await PersistSessionStatsAsync(
+                    databasePath,
+                    sessionGuid,
+                    gameId,
+                    startedUtc,
+                    endedUtc,
+                    crashedSeconds,
+                    TrackedSessionTerminalState.Crashed).ConfigureAwait(false);
+            }
+
             completionToRaise = new GameSessionCompleted(
                 gameId,
                 gameName,
                 GameSessionState.Failed,
-                0,
-                PlaytimePersisted: false,
+                crashedSeconds,
+                PlaytimePersisted: crashedPersisted,
                 IsDegraded: false,
-                StatusMessage: $"Could not launch {gameName}: {exception.Message}");
+                StatusMessage: reachedRunning
+                    ? $"{gameName} session ended with an error: {exception.Message}"
+                    : $"Could not launch {gameName}: {exception.Message}");
             return completionToRaise;
         }
         finally
@@ -476,32 +505,30 @@ internal sealed class DesktopGameSessionManager : IAsyncDisposable
 
     private static async Task<bool> PersistSessionStatsAsync(
         string databasePath,
+        Guid sessionId,
         Guid gameId,
+        DateTime startedUtc,
+        DateTime endedUtc,
         ulong addedSeconds,
-        DateTime activityUtc)
+        TrackedSessionTerminalState terminalState)
     {
         try
         {
             var db = await LibraryDatabase.OpenAsync(databasePath, CancellationToken.None).ConfigureAwait(false);
             return await db.WriteAsync(async session =>
             {
-                var existing = await session.Games.GetAsync(gameId).ConfigureAwait(false);
-                if (existing is null)
-                {
-                    return false;
-                }
-
-                var game = existing.Value;
-                game.Playtime = ulong.MaxValue - game.Playtime < addedSeconds
-                    ? ulong.MaxValue
-                    : game.Playtime + addedSeconds;
-                game.PlayCount = game.PlayCount == ulong.MaxValue
-                    ? ulong.MaxValue
-                    : game.PlayCount + 1;
-
-                game.LastActivity = activityUtc;
-                await session.Games.UpdateAsync(new StoredGame(game, existing.LegacyJson)).ConfigureAwait(false);
-                return true;
+                // The session row and the aggregate playtime/playcount/last-activity update share
+                // one transaction. The stable session identity makes a retried confirmation a
+                // no-op instead of a second row and a second aggregate increment.
+                var entry = new TrackedSessionHistory(
+                    sessionId,
+                    gameId,
+                    startedUtc,
+                    endedUtc,
+                    addedSeconds,
+                    terminalState,
+                    TrackedSessionHistory.LocalProcessSource);
+                return await session.SessionHistory.RecordAsync(entry, endedUtc).ConfigureAwait(false);
             }, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception)
@@ -509,6 +536,22 @@ internal sealed class DesktopGameSessionManager : IAsyncDisposable
             Console.Error.WriteLine($"Playtime persistence failed ({exception.GetType().Name}).");
             return false;
         }
+    }
+
+    private static TrackedSessionTerminalState SessionTerminalState(GameSessionState state, bool isDegraded)
+    {
+        if (isDegraded)
+        {
+            return TrackedSessionTerminalState.Degraded;
+        }
+
+        return state switch
+        {
+            GameSessionState.Stopped => TrackedSessionTerminalState.Completed,
+            GameSessionState.Cancelled => TrackedSessionTerminalState.Stopped,
+            GameSessionState.Failed => TrackedSessionTerminalState.Crashed,
+            _ => TrackedSessionTerminalState.Unknown,
+        };
     }
 
     private static string FormatActiveMessage(
