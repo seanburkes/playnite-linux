@@ -37,6 +37,40 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
 
     public bool IsSteam { get; init; }
 
+    internal SteamUpdateDisplayState UpdateState { get; init; }
+
+    public DateTimeOffset? SteamLastUpdated { get; init; }
+
+    public bool HasUpdateStatus => IsSteam;
+
+    public string UpdateStatusDisplay => IsSteam
+        ? SteamUpdateStatusText.Label(UpdateState)
+        : string.Empty;
+
+    /// <summary>
+    /// The display value plus the manifest timestamp only when the state is a positive claim.
+    /// Timestamps are evidence from the last local sync, not a live update check.
+    /// </summary>
+    public string UpdateStatusDetail
+    {
+        get
+        {
+            if (!HasUpdateStatus)
+            {
+                return string.Empty;
+            }
+
+            var label = UpdateStatusDisplay;
+            return UpdateState != SteamUpdateDisplayState.Unknown && SteamLastUpdated is { } updated
+                ? string.Create(CultureInfo.InvariantCulture, $"{label} · manifest {updated.UtcDateTime:yyyy-MM-dd}")
+                : label;
+        }
+    }
+
+    public string UpdateStatusAutomationName => HasUpdateStatus
+        ? $"Steam update status: {UpdateStatusDisplay}"
+        : string.Empty;
+
     public ulong PlaytimeSeconds { get; init; }
 
     public ulong PlayCount { get; init; }
@@ -244,9 +278,10 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
     {
         get
         {
-            var parts = new List<string>(5);
+            var parts = new List<string>(6);
             AddPart(parts, SourceDisplay);
             AddPart(parts, StatusLabel);
+            AddPart(parts, UpdateStatusDisplay);
             AddPart(parts, FormatBoundedList(Platforms, HeroMaxPlatforms, includeOverflowSuffix: false));
             AddPart(parts, FormatBoundedList(Genres, HeroMaxGenres, includeOverflowSuffix: false));
             AddPart(parts, FormatBoundedList(Series, HeroMaxSeries, includeOverflowSuffix: false));
@@ -467,8 +502,21 @@ public sealed class LibraryViewModel
             this.ownsPlugins = ownsPlugins;
         }
 
+        SteamUpdates = ResolveSteamUpdates(plugins);
         SourceFilterOptions = BuildSourceFilterOptions(plugins);
     }
+
+    /// <summary>
+    /// Session-scoped Steam update evidence. It is owned by the active Steam sync provider so a
+    /// sync performed through the plugin host updates the rows the library renders.
+    /// </summary>
+    internal SteamUpdateSnapshotStore SteamUpdates { get; }
+
+    private static SteamUpdateSnapshotStore ResolveSteamUpdates(PluginHost plugins) =>
+        plugins.TryGetSyncProvider(SteamPlugin.PluginId, out var provider)
+            && provider is ISteamUpdateSnapshotSource source
+            ? source.SteamUpdates
+            : new SteamUpdateSnapshotStore();
 
     public IReadOnlyList<LibraryRow> Rows { get; private set; } = [];
 
@@ -1296,6 +1344,11 @@ public sealed class LibraryViewModel
     private LibraryRow CreateRow(Game game, MetadataNameLookup lookup, string? groupLabel = null)
     {
         var isSteam = game.PluginId == SteamPluginId;
+        var steamUpdate = isSteam
+            && FlatpakSteamLauncher.TryParseAppId(game.GameId, out var updateAppId)
+            && SteamUpdates.Current.Find(updateAppId) is { } evidence
+            ? evidence
+            : null;
         var hasSourceInfo = plugins.TryGetSource(game.PluginId, out var sourceInfo);
         var hasLaunchProvider = plugins.TryGetLaunchProvider(game.PluginId, out var launchProvider);
         PluginLaunchSpec? pluginLaunch = null;
@@ -1366,6 +1419,8 @@ public sealed class LibraryViewModel
             OverrideInstallState = game.OverrideInstallState,
             Hidden = game.Hidden,
             IsSteam = isSteam,
+            UpdateState = steamUpdate?.DisplayState ?? SteamUpdateDisplayState.Unknown,
+            SteamLastUpdated = steamUpdate?.LastUpdated,
             PlaytimeSeconds = game.Playtime,
             PlayCount = game.PlayCount,
             ReleaseDate = game.ReleaseDate is { Year: > 0 } releaseDate ? releaseDate : null,

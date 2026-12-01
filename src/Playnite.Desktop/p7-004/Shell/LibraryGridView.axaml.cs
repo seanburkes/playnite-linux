@@ -584,6 +584,17 @@ public sealed partial class LibraryGridView : UserControl
         this.FindControl<TextBlock>("DetailsId")!.Text = selected?.GameId ?? "(none)";
         detailsInitials.Text = selected?.Initials ?? "?";
         this.FindControl<TextBlock>("DetailsStatus")!.Text = selected is { OverrideInstallState: true } ? $"{selected.StatusLabel} · Manual" : selected?.StatusLabel ?? "—";
+        var updateLabel = this.FindControl<TextBlock>("DetailsUpdateLabel")!;
+        var updateStatus = this.FindControl<TextBlock>("DetailsUpdateStatus")!;
+        var showUpdate = selected is { HasUpdateStatus: true };
+        updateLabel.IsVisible = showUpdate;
+        updateStatus.IsVisible = showUpdate;
+        updateStatus.Text = showUpdate ? selected!.UpdateStatusDetail : "—";
+        AutomationProperties.SetName(updateStatus,
+            showUpdate ? selected!.UpdateStatusAutomationName : "Steam update status");
+        ToolTip.SetTip(updateStatus, showUpdate
+            ? "From the local Steam manifest read by the last sync this session. Not an online update check; unknown after restart until the next sync."
+            : null);
         this.FindControl<TextBlock>("DetailsSource")!.Text = selected?.SourceDisplay ?? "—";
         this.FindControl<TextBlock>("DetailsPlaytime")!.Text = selected?.PlaytimeDisplay ?? "—";
         this.FindControl<TextBlock>("DetailsLastPlayed")!.Text = selected?.LastPlayedDisplay ?? "—";

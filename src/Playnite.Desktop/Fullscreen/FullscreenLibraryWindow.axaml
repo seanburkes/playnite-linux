@@ -104,6 +104,10 @@
             <WrapPanel ItemSpacing="16" LineSpacing="4">
               <TextBlock Classes="muted" Text="{Binding SourceDisplay}" />
               <TextBlock Classes="muted" Text="{Binding StatusLabel}" />
+              <TextBlock x:Name="ShowcaseDetailsUpdate" Classes="muted"
+                         Text="{Binding UpdateStatusDetail}"
+                         IsVisible="{Binding HasUpdateStatus}"
+                         AutomationProperties.Name="{Binding UpdateStatusAutomationName}" />
             </WrapPanel>
           </StackPanel>
           <WrapPanel ItemSpacing="32" LineSpacing="8">
@@ -222,6 +226,10 @@
               <WrapPanel ItemSpacing="16" LineSpacing="4">
                 <TextBlock Classes="muted" Text="{Binding SourceDisplay}" />
                 <TextBlock Classes="muted" Text="{Binding StatusLabel}" />
+                <TextBlock x:Name="CompactDetailsUpdate" Classes="muted"
+                           Text="{Binding UpdateStatusDetail}"
+                           IsVisible="{Binding HasUpdateStatus}"
+                           AutomationProperties.Name="{Binding UpdateStatusAutomationName}" />
               </WrapPanel>
             </StackPanel>
             <WrapPanel ItemSpacing="28" LineSpacing="8">

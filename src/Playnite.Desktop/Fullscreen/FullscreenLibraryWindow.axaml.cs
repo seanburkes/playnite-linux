@@ -2589,8 +2589,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         Control<ContentControl>("DetailsLayout").DataContext = detail;
-        Control<TextBlock>("DetailsText").Text =
-            $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.PlayCountDisplay}";
+        Control<TextBlock>("DetailsText").Text = detail.HasUpdateStatus
+            ? $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.UpdateStatusDetail} · {detail.PlayCountDisplay}"
+            : $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.PlayCountDisplay}";
         var description = Control<TextBlock>("DetailsDescription");
         var formattedDescription = detail.FormattedDescription;
         description.Text = formattedDescription;

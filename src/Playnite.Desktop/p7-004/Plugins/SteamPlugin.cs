@@ -20,7 +20,8 @@ internal sealed class SteamPlugin(
     ILaunchCapability,
     ILibrarySyncCapability,
     ICommandCapability,
-    IPluginSettingsCapability
+    IPluginSettingsCapability,
+    ISteamUpdateSnapshotSource
 {
     internal const string PluginId = "playnite.builtin.steam";
     internal const string SyncCommandId = "steam.sync";
@@ -52,11 +53,15 @@ internal sealed class SteamPlugin(
     ];
 
     private readonly Lock runnerGate = new();
+    private readonly SteamUpdateSnapshotStore steamUpdates =
+        (syncRunner as LibrarySteamSyncRunner)?.Updates ?? new SteamUpdateSnapshotStore();
     private ILibrarySteamSync? cachedDefaultRunner;
     private string? cachedRootOverride;
     private PluginContext? pluginContext;
 
     public PluginDescriptor Descriptor => DescriptorValue;
+
+    SteamUpdateSnapshotStore ISteamUpdateSnapshotSource.SteamUpdates => steamUpdates;
 
     public LibrarySourceInfo Source => SourceInfo;
 
@@ -187,7 +192,7 @@ internal sealed class SteamPlugin(
                 IEnvironment env = string.IsNullOrWhiteSpace(rootOverride)
                     ? new LinuxEnvironment()
                     : new SteamRootEnvironmentOverride(new LinuxEnvironment(), rootOverride);
-                cachedDefaultRunner = new LibrarySteamSyncRunner(env);
+                cachedDefaultRunner = new LibrarySteamSyncRunner(env, steamUpdates);
             }
 
             return cachedDefaultRunner;
