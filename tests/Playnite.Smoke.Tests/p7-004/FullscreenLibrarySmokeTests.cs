@@ -6339,6 +6339,9 @@ public sealed class FullscreenLibrarySmokeTests
                     fullscreen.UpdateLayout();
                     PumpUntil(() => fullscreen.HomeArtworkLoads > 0, token);
                     Assert.InRange(fullscreen.HomeArtworkLoads, 1, CouchLibraryPlugin.MaxShelfItems * 2);
+                    var homeCover = continueShelf.GetVisualDescendants().OfType<Image>().First();
+                    await WaitForArtworkAsync(homeCover, token);
+                    Assert.NotNull(homeCover.Source);
 
                     // Back returns to the library with the same selection and invoking focus.
                     fullscreen.HandleController(GamepadButton.Back);

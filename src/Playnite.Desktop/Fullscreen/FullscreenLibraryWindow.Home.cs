@@ -38,7 +38,7 @@ public sealed partial class FullscreenLibraryWindow
             return;
         }
 
-        foreach (var provider in model.Plugins.GetFullscreenHomeProviders())
+        foreach (var provider in model.Plugins.GetFullscreenHomeProviders(activateLazy: false))
         {
             if (provider is CouchLibraryPlugin couch)
             {
@@ -100,7 +100,7 @@ public sealed partial class FullscreenLibraryWindow
         UpdateControllerHints();
         try
         {
-            var providers = model.Plugins.GetFullscreenHomeProviders();
+            var providers = model.Plugins.GetFullscreenHomeProviders(activateLazy: false);
             if (providers.Count == 0)
             {
                 ShowHomeEmpty();
@@ -312,6 +312,14 @@ public sealed partial class FullscreenLibraryWindow
         CloseHome(restore: false);
         if (model.Rows.FirstOrDefault(row => row.Id == card.GameId) is null)
         {
+            if (await model.GetStoredGameAsync(card.GameId, lifetime.Token) is null)
+            {
+                RestoreLibrarySelection(returnGame);
+                SetStatus($"{card.Name} is no longer in the library.");
+                games.Focus(NavigationMethod.Directional);
+                return;
+            }
+
             // The current search, source or collection may exclude the chosen title; clear
             // every filter so the existing details path can still open it.
             await LoadPageAsync(() => model.ResetFiltersAsync(lifetime.Token), card.GameId);

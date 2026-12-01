@@ -408,6 +408,10 @@ public static class PluginManifestParser
                 case "librarysync":
                     result |= PluginCapabilityKind.LibrarySync;
                     break;
+                case "fullscreenhome":
+                case "fullscreen-home":
+                    result |= PluginCapabilityKind.FullscreenHome;
+                    break;
                 default:
                     diagnostics.Add(new PluginDiagnostic(pluginId, InvalidManifestCode,
                         $"{sourceName}: $.capabilities contains unknown capability '{item.GetString()}'."));

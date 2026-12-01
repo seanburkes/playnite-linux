@@ -81,11 +81,12 @@ internal sealed class CouchLibraryPlugin : IPlaynitePlugin, IFullscreenHomeCapab
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // Sample the storage revision only after the serialization gate, and retry once if
-            // a local commit lands while the projection is reading.
-            var revision = LibraryStorageRevision.For(request.DatabasePath);
+            // Sample the storage revision only after the serialization gate. The snapshot is
+            // keyed by the revision it sampled before its read, so newer data can never be
+            // stored under an older key; a commit that lands mid-read simply causes one retry.
             for (var attempt = 0; ; attempt++)
             {
+                var revision = LibraryStorageRevision.For(request.DatabasePath);
                 var key = new HomeCacheKey(revision, request.IncludeHidden, continueLimit, discoverLimit);
                 lock (cache)
                 {
@@ -100,14 +101,12 @@ internal sealed class CouchLibraryPlugin : IPlaynitePlugin, IFullscreenHomeCapab
                     continueLimit,
                     discoverLimit,
                     cancellationToken).ConfigureAwait(false);
-                var after = LibraryStorageRevision.For(request.DatabasePath);
-                if (after != revision && attempt == 0)
+                if (snapshot.LibraryRevision != revision && attempt < 2)
                 {
-                    revision = after;
                     continue;
                 }
 
-                var home = new FullscreenHomeSnapshot(BuildShelves(snapshot), after);
+                var home = new FullscreenHomeSnapshot(BuildShelves(snapshot), snapshot.LibraryRevision);
                 lock (cache)
                 {
                     // A bounded cache: only the newest revision/policy keys matter for a route open.
@@ -116,7 +115,8 @@ internal sealed class CouchLibraryPlugin : IPlaynitePlugin, IFullscreenHomeCapab
                         cache.Clear();
                     }
 
-                    cache[new HomeCacheKey(after, request.IncludeHidden, continueLimit, discoverLimit)] = home;
+                    cache[new HomeCacheKey(snapshot.LibraryRevision, request.IncludeHidden,
+                        continueLimit, discoverLimit)] = home;
                 }
 
                 QueryCount++;

@@ -1588,12 +1588,15 @@ public sealed class PluginHost : IDisposable
     }
 
     /// <summary>Returns active fullscreen Home contributors in registration order.</summary>
-    public IReadOnlyList<IFullscreenHomeCapability> GetFullscreenHomeProviders()
+    public IReadOnlyList<IFullscreenHomeCapability> GetFullscreenHomeProviders(bool activateLazy = true)
     {
-        var pending = SnapshotLazyEntries(PluginCapabilityKind.FullscreenHome);
-        foreach (var lazyEntry in pending)
+        if (activateLazy)
         {
-            ActivateEntry(lazyEntry);
+            var pending = SnapshotLazyEntries(PluginCapabilityKind.FullscreenHome);
+            foreach (var lazyEntry in pending)
+            {
+                ActivateEntry(lazyEntry);
+            }
         }
 
         lock (gate)
