@@ -220,8 +220,8 @@ public sealed partial class FullscreenLibraryWindow
 
         if (button is GamepadButton.Left or GamepadButton.Right)
         {
-            var list = focused == HomeContinueShelf ? HomeContinueShelf
-                : focused == HomeDiscoverShelf ? HomeDiscoverShelf
+            var list = HomeContinueShelf.IsKeyboardFocusWithin ? HomeContinueShelf
+                : HomeDiscoverShelf.IsKeyboardFocusWithin ? HomeDiscoverShelf
                 : HomeContinueShelf.ItemCount > 0 ? HomeContinueShelf : HomeDiscoverShelf;
             var offset = button == GamepadButton.Left ? -1 : 1;
             if (list.ItemCount == 0)
@@ -241,7 +241,7 @@ public sealed partial class FullscreenLibraryWindow
 
         if (button == GamepadButton.Up)
         {
-            if (focused == HomeDiscoverShelf && HomeContinueShelf.ItemCount > 0)
+            if (HomeDiscoverShelf.IsKeyboardFocusWithin && HomeContinueShelf.ItemCount > 0)
             {
                 HomeContinueShelf.Focus(NavigationMethod.Directional);
             }
@@ -253,7 +253,7 @@ public sealed partial class FullscreenLibraryWindow
             return;
         }
 
-        if (focused == HomeContinueShelf && HomeDiscoverShelf.ItemCount > 0)
+        if (HomeContinueShelf.IsKeyboardFocusWithin && HomeDiscoverShelf.ItemCount > 0)
         {
             HomeDiscoverShelf.Focus(NavigationMethod.Directional);
         }

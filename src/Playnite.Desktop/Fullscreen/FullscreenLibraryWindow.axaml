@@ -799,7 +799,7 @@
       </Border>
     </Border>
     <Border x:Name="HomeOverlay" Grid.RowSpan="6" Margin="32" IsVisible="False"
-            Background="{DynamicResource PlayniteWindowBackgroundBrush}"
+            Background="{StaticResource FilterSheetScrim}"
             KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Home">
       <DockPanel>
         <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,16">
