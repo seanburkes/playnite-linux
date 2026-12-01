@@ -527,3 +527,59 @@ public interface IGameSupplementProvider
         GameSupplementRequest request,
         CancellationToken cancellationToken);
 }
+
+/// <summary>One explicit request for the live player count of a library game.</summary>
+public sealed record GamePlayerCountRequest(
+    Guid GameId,
+    Guid SourcePluginId,
+    string? StoreGameId,
+    bool ForceRefresh = false);
+
+/// <summary>Honest outcome of one player-count request.</summary>
+public enum GamePlayerCountState
+{
+    /// <summary>The provider answered successfully; <see cref="GamePlayerCountResult.PlayerCount"/> is authoritative, including zero.</summary>
+    Available = 0,
+
+    /// <summary>The provider could not answer and has no usable last-known count.</summary>
+    Unavailable = 1,
+}
+
+/// <summary>
+/// Result of one player-count request. A null <see cref="PlayerCount"/> always means unavailable;
+/// a successful observation of zero is reported as zero and never as a failure.
+/// </summary>
+public sealed record GamePlayerCountResult(
+    string ProviderId,
+    string ProviderName,
+    Guid GameId,
+    int? PlayerCount,
+    DateTimeOffset ObservedAt,
+    GamePlayerCountState State,
+    bool Stale,
+    string? Error = null)
+{
+    /// <summary>Creates an isolated unavailable result without inventing a count.</summary>
+    public static GamePlayerCountResult Unavailable(
+        string providerId,
+        string providerName,
+        Guid gameId,
+        DateTimeOffset observedAt,
+        string error) =>
+        new(providerId, providerName, gameId, null, observedAt, GamePlayerCountState.Unavailable, false, error);
+}
+
+/// <summary>Provides a bounded live player count for one game at a time.</summary>
+public interface IGamePlayerCountProvider
+{
+    /// <summary>Gets the stable provider identifier used for diagnostics and cache keys.</summary>
+    string ProviderId { get; }
+
+    /// <summary>Gets the human-readable provider name shown in the details line.</summary>
+    string DisplayName { get; }
+
+    /// <summary>Returns one bounded observation or an honest unavailable result.</summary>
+    Task<GamePlayerCountResult> GetPlayerCountAsync(
+        GamePlayerCountRequest request,
+        CancellationToken cancellationToken);
+}

@@ -107,6 +107,38 @@ public sealed class PluginHostTests
     }
 
     [Fact]
+    public void Player_count_providers_are_indexed_ordered_and_removed_with_the_plugin()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakePlayerCountPlugin("test.playercounts",
+            [new FakePlayerCountProvider("players.b"), new FakePlayerCountProvider("players.a")])));
+
+        Assert.Equal(["players.a", "players.b"],
+            host.GetGamePlayerCountProviders().Select(provider => provider.ProviderId).ToArray());
+
+        Assert.True(host.Disable("test.playercounts"));
+        Assert.Empty(host.GetGamePlayerCountProviders());
+        Assert.Equal(0, host.GetGamePlayerCountProviders(activateLazy: false).Count);
+    }
+
+    [Fact]
+    public void Duplicate_or_blank_player_count_provider_ids_are_rejected()
+    {
+        using var host = new PluginHost(PluginSurface.Core | PluginSurface.Fullscreen);
+        Assert.True(host.RegisterBuiltIn(new FakePlayerCountPlugin("test.playercounts.one",
+            [new FakePlayerCountProvider("players.same")])));
+
+        Assert.False(host.RegisterBuiltIn(new FakePlayerCountPlugin("test.playercounts.two",
+            [new FakePlayerCountProvider("players.same")])));
+        Assert.False(host.RegisterBuiltIn(new FakePlayerCountPlugin("test.playercounts.three",
+            [new FakePlayerCountProvider("players.dup"), new FakePlayerCountProvider("players.dup")])));
+        Assert.False(host.RegisterBuiltIn(new FakePlayerCountPlugin("test.playercounts.four",
+            [new FakePlayerCountProvider(" ")])));
+
+        Assert.Single(host.GetGamePlayerCountProviders());
+    }
+
+    [Fact]
     public async Task Built_in_plugin_registers_capabilities_commands_settings_and_events()
     {
         var token = TestContext.Current.CancellationToken;
@@ -2194,6 +2226,38 @@ public sealed class PluginHostTests
         public PluginRegistration Setup(PluginContext context) => new()
         {
             SupplementProviders = providers,
+        };
+    }
+
+    private sealed class FakePlayerCountProvider(string providerId) : IGamePlayerCountProvider
+    {
+        public string ProviderId { get; } = providerId;
+
+        public string DisplayName => ProviderId;
+
+        public Task<GamePlayerCountResult> GetPlayerCountAsync(
+            GamePlayerCountRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(GamePlayerCountResult.Unavailable(
+                ProviderId, ProviderId, request.GameId, DateTimeOffset.UnixEpoch, "test"));
+    }
+
+    private sealed class FakePlayerCountPlugin(string pluginId, IReadOnlyList<IGamePlayerCountProvider> providers)
+        : IPlaynitePlugin
+    {
+        public PluginDescriptor Descriptor { get; } = new(
+            pluginId,
+            Guid.Empty,
+            pluginId,
+            new Version(1, 0, 0),
+            PluginLoadKind.BuiltIn,
+            PluginSurface.Core | PluginSurface.Fullscreen,
+            PluginCapabilityKind.PlayerCounts,
+            new PluginEntryPoints());
+
+        public PluginRegistration Setup(PluginContext context) => new()
+        {
+            PlayerCountProviders = providers,
         };
     }
 }

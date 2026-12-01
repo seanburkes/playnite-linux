@@ -71,6 +71,8 @@ public sealed class PluginHost : IDisposable
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OwnerPluginId, IGameSupplementProvider Capability)> supplementIndex =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string OwnerPluginId, IGamePlayerCountProvider Capability)> playerCountIndex =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<string, IPluginSettingsCapability> settingsIndex =
         new(StringComparer.Ordinal);
 
@@ -1678,6 +1680,28 @@ public sealed class PluginHost : IDisposable
         }
     }
 
+    /// <summary>Returns active player-count providers in deterministic provider-id order.</summary>
+    public IReadOnlyList<IGamePlayerCountProvider> GetGamePlayerCountProviders(bool activateLazy = true)
+    {
+        if (activateLazy)
+        {
+            var pending = SnapshotLazyEntries(PluginCapabilityKind.PlayerCounts);
+            foreach (var lazyEntry in pending)
+            {
+                ActivateEntry(lazyEntry);
+            }
+        }
+
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            return playerCountIndex.Values
+                .Select(item => item.Capability)
+                .OrderBy(item => item.ProviderId, StringComparer.Ordinal)
+                .ToArray();
+        }
+    }
+
     /// <summary>Looks up a metadata provider by identifier, activating pending lazy metadata plugins if needed.</summary>
     public bool TryGetMetadataProvider(string providerId, out IMetadataCapability capability)
     {
@@ -2693,6 +2717,33 @@ public sealed class PluginHost : IDisposable
             }
         }
 
+        var seenPlayerCountIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var provider in registration.PlayerCountProviders)
+        {
+            if (provider is null || string.IsNullOrWhiteSpace(provider.ProviderId))
+            {
+                return $"Plugin '{pluginId}' declared a player-count provider with a blank ProviderId.";
+            }
+
+            var normalizedId = provider.ProviderId.Trim();
+            if (!seenPlayerCountIds.Add(normalizedId))
+            {
+                return $"Plugin '{pluginId}' declared duplicate player-count provider '{normalizedId}'.";
+            }
+
+            if (playerCountIndex.TryGetValue(normalizedId, out var existing)
+                && !string.Equals(existing.OwnerPluginId, pluginId, StringComparison.Ordinal))
+            {
+                return $"Player-count provider '{normalizedId}' is already registered by plugin '{existing.OwnerPluginId}'.";
+            }
+
+            if (!string.Equals(normalizedId, pluginId, StringComparison.Ordinal)
+                && entriesById.ContainsKey(normalizedId))
+            {
+                return $"Player-count provider '{normalizedId}' collides with plugin ID '{normalizedId}'.";
+            }
+        }
+
         return null;
     }
 
@@ -2833,6 +2884,14 @@ public sealed class PluginHost : IDisposable
             if (!string.IsNullOrWhiteSpace(supplementProvider.ProviderId))
             {
                 supplementIndex[supplementProvider.ProviderId.Trim()] = (entry.Descriptor.Id, supplementProvider);
+            }
+        }
+
+        foreach (var playerCountProvider in registration.PlayerCountProviders)
+        {
+            if (!string.IsNullOrWhiteSpace(playerCountProvider.ProviderId))
+            {
+                playerCountIndex[playerCountProvider.ProviderId.Trim()] = (entry.Descriptor.Id, playerCountProvider);
             }
         }
 
@@ -2990,6 +3049,21 @@ public sealed class PluginHost : IDisposable
                 && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
             {
                 supplementIndex.Remove(providerId);
+            }
+        }
+
+        foreach (var playerCountProvider in registration.PlayerCountProviders)
+        {
+            if (playerCountProvider is null || string.IsNullOrWhiteSpace(playerCountProvider.ProviderId))
+            {
+                continue;
+            }
+
+            var providerId = playerCountProvider.ProviderId.Trim();
+            if (playerCountIndex.TryGetValue(providerId, out var existing)
+                && string.Equals(existing.OwnerPluginId, entry.Descriptor.Id, StringComparison.Ordinal))
+            {
+                playerCountIndex.Remove(providerId);
             }
         }
 

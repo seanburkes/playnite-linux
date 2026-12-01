@@ -3760,6 +3760,237 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Player_count_line_is_off_by_default_and_loads_only_on_explicit_details(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-player-counts-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var steamGameId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(steamGameId, "220", "Alpha Steam Game")
+                {
+                    PluginId = StoreCatalog.SteamPluginId,
+                    IsInstalled = true,
+                },
+                new Game(Guid.NewGuid(), "local", "Zulu Local Game") { IsInstalled = true });
+
+            var settings = new InMemoryPluginSettingsStore();
+            var handler = new SteamPlayerCountHandler();
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new SteamPlayerCountProvider(client, settings)));
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var section = fullscreen.FindControl<StackPanel>("PlayerCountSection")!;
+                    Assert.Equal(0, handler.RequestCount);
+
+                    // Off by default: opening details makes no request and shows no line.
+                    await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PlayerCountTask;
+                    Assert.True(details.IsVisible);
+                    Assert.False(section.IsVisible);
+                    Assert.Equal(0, handler.RequestCount);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+
+                    Click(fullscreen.FindControl<Button>("MainMenuButton")!);
+                    Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+                    var toggle = fullscreen.FindControl<Button>("SteamPlayerCountToggle")!;
+                    Assert.Equal("Online player counts: Off", toggle.Content);
+                    Click(toggle);
+                    Assert.Equal("Online player counts: On", toggle.Content);
+                    Assert.Equal("true",
+                        settings.Get(PluginHost.HostStatePluginId, SteamPlayerCountProvider.EnabledSettingKey));
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+                    Assert.Equal(0, handler.RequestCount);
+
+                    // Selection, tiles, hero and search never trigger a request.
+                    games.SelectedIndex = 1;
+                    await fullscreen.OperationTask;
+                    games.SelectedIndex = 0;
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    fullscreen.SearchTextEntry.Input!.Text = "Alpha";
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, handler.RequestCount);
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Click(fullscreen.SearchTextEntry.ClearKey!);
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, handler.RequestCount);
+                    Assert.Equal(steamGameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+
+                    games.SelectedIndex = 1;
+                    await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PlayerCountTask;
+                    Assert.True(details.IsVisible);
+                    Assert.False(section.IsVisible);
+                    Assert.Equal(0, handler.RequestCount);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    games.SelectedIndex = 0;
+
+                    await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PlayerCountTask;
+                    Assert.True(details.IsVisible);
+                    Assert.True(section.IsVisible);
+                    Assert.Equal(1, handler.RequestCount);
+                    var text = fullscreen.FindControl<TextBlock>("PlayerCountText")!;
+                    Assert.Contains("1,234 playing now", text.Text);
+                    Assert.True(text.Text!.Contains("updated", StringComparison.OrdinalIgnoreCase)
+                        || text.Text.Contains("just now", StringComparison.OrdinalIgnoreCase));
+
+                    var refresh = fullscreen.FindControl<Button>("PlayerCountRefreshButton")!;
+                    for (var press = 0;
+                         press < 8 && !ReferenceEquals(fullscreen.FocusManager!.GetFocusedElement(), refresh);
+                         press++)
+                    {
+                        fullscreen.HandleController(GamepadButton.Right);
+                    }
+
+                    Assert.Same(refresh, fullscreen.FocusManager!.GetFocusedElement());
+                    handler.PlayerCount = 4321;
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.PlayerCountTask;
+                    Assert.Equal(2, handler.RequestCount);
+                    Assert.Contains("4,321 playing now", text.Text);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.False(section.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Player_count_refresh_keeps_last_known_with_age_then_reports_unavailable()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-player-counts-stale-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "220", "Alpha Steam Game")
+                {
+                    PluginId = StoreCatalog.SteamPluginId,
+                    IsInstalled = true,
+                },
+                new Game(Guid.NewGuid(), "999", "Beta Steam Game")
+                {
+                    PluginId = StoreCatalog.SteamPluginId,
+                    IsInstalled = true,
+                });
+
+            var settings = new InMemoryPluginSettingsStore();
+            settings.Set(PluginHost.HostStatePluginId, SteamPlayerCountProvider.EnabledSettingKey, "true");
+            var handler = new SteamPlayerCountHandler { PlayerCount = 777 };
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new SteamPlayerCountProvider(client, settings)));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var text = fullscreen.FindControl<TextBlock>("PlayerCountText")!;
+                    await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PlayerCountTask;
+
+                    var refresh = fullscreen.FindControl<Button>("PlayerCountRefreshButton")!;
+                    Assert.Equal(1, handler.RequestCount);
+                    Assert.Contains("777 playing now", text.Text);
+                    for (var press = 0;
+                         press < 8 && !ReferenceEquals(fullscreen.FocusManager!.GetFocusedElement(), refresh);
+                         press++)
+                    {
+                        fullscreen.HandleController(GamepadButton.Right);
+                    }
+
+                    Assert.Same(refresh, fullscreen.FocusManager!.GetFocusedElement());
+                    handler.Fail = true;
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.PlayerCountTask;
+                    Assert.Equal(2, handler.RequestCount);
+                    var stale = text.Text ?? string.Empty;
+                    Assert.Contains("777 playing now", stale);
+                    Assert.Contains("last known", stale, StringComparison.OrdinalIgnoreCase);
+                    Assert.True(stale.Contains("ago", StringComparison.OrdinalIgnoreCase)
+                        || stale.Contains("just now", StringComparison.OrdinalIgnoreCase));
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    games.SelectedIndex = 1;
+                    await OpenGameDetailsAsync(fullscreen);
+                    await fullscreen.PlayerCountTask;
+                    Assert.True(fullscreen.FindControl<StackPanel>("PlayerCountSection")!.IsVisible);
+                    var unavailable = text.Text ?? string.Empty;
+                    Assert.Contains("Unavailable", unavailable, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("0 playing now", unavailable);
+                    Assert.DoesNotContain("playing now", unavailable);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Fullscreen_main_menu_switches_to_desktop_and_exit_request_closes_the_owner()
     {
@@ -8727,6 +8958,39 @@ public sealed class FullscreenLibrarySmokeTests
                     ["newsitems"] = items,
                 },
             }.ToJsonString();
+        }
+    }
+
+    private sealed class SteamPlayerCountHandler : HttpMessageHandler
+    {
+        private int requestCount;
+
+        public int RequestCount => Volatile.Read(ref requestCount);
+
+        public bool Fail { get; set; }
+
+        public int PlayerCount { get; set; } = 1234;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref requestCount);
+            if (Fail)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(new JsonObject
+                {
+                    ["response"] = new JsonObject
+                    {
+                        ["result"] = 1,
+                        ["player_count"] = PlayerCount,
+                    },
+                }.ToJsonString()),
+            });
         }
     }
 

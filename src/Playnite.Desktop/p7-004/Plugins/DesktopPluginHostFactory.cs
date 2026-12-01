@@ -47,6 +47,10 @@ internal static class DesktopPluginHostFactory
             httpClient: null,
             settingsStore: host.SettingsStore,
             timeProvider: timeProvider));
+        host.RegisterBuiltIn(new SteamPlayerCountProvider(
+            httpClient: null,
+            settingsStore: host.SettingsStore,
+            timeProvider: timeProvider));
         return host;
     }
 
@@ -88,6 +92,10 @@ internal static class DesktopPluginHostFactory
         host.RegisterBuiltIn(new LocalAchievementProvider(
             Path.GetDirectoryName(Path.GetFullPath(databasePath))));
         host.RegisterBuiltIn(new SteamPatchNotesProvider(
+            httpClient: null,
+            settingsStore: resolvedSettings,
+            timeProvider: timeProvider));
+        host.RegisterBuiltIn(new SteamPlayerCountProvider(
             httpClient: null,
             settingsStore: resolvedSettings,
             timeProvider: timeProvider));

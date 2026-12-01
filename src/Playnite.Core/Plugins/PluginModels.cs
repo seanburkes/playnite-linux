@@ -29,6 +29,7 @@ public enum PluginCapabilityKind
     CaptureProviders = 1024,
     Achievements = 2048,
     Supplements = 4096,
+    PlayerCounts = 8192,
 }
 
 /// <summary>How a plugin is hosted inside the runtime.</summary>
