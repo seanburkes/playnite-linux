@@ -25,15 +25,19 @@ public sealed partial class FullscreenLibraryWindow
     internal Task NewsTask { get; private set; } = Task.CompletedTask;
 
     /// <summary>Gets whether the opt-in online News setting is currently enabled.</summary>
-    internal bool IsOnlineNewsEnabled => SteamNewsFeedProvider.IsEnabled(model.Plugins.SettingsStore);
+    internal bool IsOnlineNewsEnabled =>
+        !model.Plugins.IsDisposed
+        && SteamNewsFeedProvider.IsEnabled(model.Plugins.SettingsStore);
 
     /// <summary>Gets whether the enabled built-in feed provider is registered and active.</summary>
-    private bool HasOnlineNewsProvider => model.Plugins
-        .GetNewsFeedProviders(activateLazy: false)
-        .Any(provider => string.Equals(
-            provider.ProviderId,
-            SteamNewsFeedProvider.ProviderIdentifier,
-            StringComparison.Ordinal));
+    private bool HasOnlineNewsProvider =>
+        !model.Plugins.IsDisposed
+        && model.Plugins
+            .GetNewsFeedProviders(activateLazy: false)
+            .Any(provider => string.Equals(
+                provider.ProviderId,
+                SteamNewsFeedProvider.ProviderIdentifier,
+                StringComparison.Ordinal));
 
     private Border NewsOverlayControl => Control<Border>("NewsOverlay");
 

@@ -1110,8 +1110,7 @@
       <DockPanel Margin="32">
         <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,16">
           <TextBlock Text="News" Classes="h1" />
-          <TextBlock x:Name="NewsFeedText" Classes="muted" TextWrapping="Wrap"
-                     AutomationProperties.Name="News feed and age" />
+          <TextBlock x:Name="NewsFeedText" Classes="muted" TextWrapping="Wrap" />
           <TextBlock x:Name="NewsStatusText" Classes="muted" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite" />
         </StackPanel>
