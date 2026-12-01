@@ -6217,6 +6217,17 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(panel.IsVisible);
                     Assert.Equal("Café 🎮", model.SearchTerm);
                     Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Caps state resets when the keyboard reopens, matching the old search panel.
+                    Click(searchButton);
+                    Click(entry.CapsKey);
+                    Assert.Equal("Caps: On", entry.CapsKey.Content);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Click(searchButton);
+                    Assert.Equal("Caps: Off", entry.CapsKey.Content);
+                    Assert.Equal(["a", "b", "c"],
+                        entry.Keys.Children.OfType<Button>().Take(3).Select(button => (string)button.Content!));
+                    fullscreen.HandleController(GamepadButton.Back);
                 }
                 finally
                 {
