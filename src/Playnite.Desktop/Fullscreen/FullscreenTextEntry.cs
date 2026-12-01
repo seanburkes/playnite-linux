@@ -18,6 +18,7 @@ namespace Playnite.Desktop.Fullscreen;
 public sealed partial class FullscreenTextEntry : UserControl
 {
     private const string LetterKeys = "abcdefghijklmnopqrstuvwxyz0123456789";
+    private const string DefaultMessage = "Type with the D-pad or a keyboard.";
 
     private readonly List<Button> letterKeys = [];
     private bool capsEnabled;
@@ -65,6 +66,16 @@ public sealed partial class FullscreenTextEntry : UserControl
         get => Input.PlaceholderText ?? "";
         set => Input.PlaceholderText = value;
     }
+
+    /// <summary>Gets or sets the help line under the title.</summary>
+    public string Message
+    {
+        get => HelpText.Text ?? "";
+        set => HelpText.Text = value;
+    }
+
+    /// <summary>Gets or sets whether opening the field focuses the native text box.</summary>
+    public bool FocusInputOnOpen { get; set; }
 
     /// <summary>
     /// Gets or sets the maximum number of text elements (grapheme clusters) kept in the
@@ -137,6 +148,8 @@ public sealed partial class FullscreenTextEntry : UserControl
 
     private TextBlock TitleText => this.FindControl<TextBlock>("EntryTitle")!;
 
+    private TextBlock HelpText => this.FindControl<TextBlock>("EntryHelp")!;
+
     /// <summary>Opens the field with an explicit starting value and focus-return target.</summary>
     public void Open(string? initialValue, Control? invoker)
     {
@@ -144,10 +157,18 @@ public sealed partial class FullscreenTextEntry : UserControl
         returnFocus = invoker;
         SetText(openingValue);
         SetCaps(false);
+        Message = DefaultMessage;
         IsOpen = true;
         IsVisible = true;
         UpdateLayout();
-        FocusFirstKey();
+        if (FocusInputOnOpen)
+        {
+            Input.Focus(NavigationMethod.Directional);
+        }
+        else
+        {
+            FocusFirstKey();
+        }
     }
 
     /// <summary>Applies the current value, closes the field, and restores focus to the invoker.</summary>

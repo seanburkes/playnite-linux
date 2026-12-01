@@ -6343,7 +6343,10 @@ public sealed class FullscreenLibrarySmokeTests
                         Click(profileButton);
                         Assert.True(overlay.IsVisible);
                         Assert.True(entry.IsOpen);
-                        Assert.Same(entry.Keys.Children[0], fullscreen.FocusManager!.GetFocusedElement());
+                        Assert.Same(entry.Input, fullscreen.FocusManager!.GetFocusedElement());
+                        entry.Value = "Ada";
+                        fullscreen.KeyTextInput(" ");
+                        Assert.Equal("Ada ", entry.Value);
                         fullscreen.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, "\t");
                         var tabbed = Assert.IsAssignableFrom<Control>(fullscreen.FocusManager!.GetFocusedElement());
                         Assert.Contains(tabbed, entry.GetVisualDescendants().OfType<Control>());

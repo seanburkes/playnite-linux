@@ -132,6 +132,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         ProfileTextEntry.CancelLabel = "Cancel";
         ProfileTextEntry.MaxLength = 0;
         ProfileTextEntry.CharacterPolicy = IsAllowedProfileElement;
+        ProfileTextEntry.FocusInputOnOpen = true;
         ProfileTextEntry.Submitted += OnProfileNameSubmitted;
         ProfileTextEntry.Cancelled += OnProfileNameCancelled;
         AutomationProperties.SetName(ProfileTextEntry.Input, "Profile display name");
@@ -1681,6 +1682,7 @@ public sealed partial class FullscreenLibraryWindow : Window
             ProfileSettingsBody.IsEnabled = false;
             ProfileNameSheet.IsVisible = true;
             ProfileTextEntry.Open(candidate, Control<Button>("ProfileNameButton"));
+            ProfileTextEntry.Message = "Could not save the profile name. Apply to retry.";
             UpdateControllerHints();
             return;
         }
@@ -1773,7 +1775,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         Control<TextBlock>("ProfileNameButtonText").Text = hasName
             ? $"Display name: {profileName}"
             : "Display name: (not set)";
-        AutomationProperties.SetName(button, "Edit profile display name");
+        AutomationProperties.SetName(button, hasName
+            ? $"Edit profile display name: {profileName}"
+            : "Edit profile display name: not set");
     }
 
     private void OnOpenMainMenu(object? sender, RoutedEventArgs args) => OpenMainMenu();
