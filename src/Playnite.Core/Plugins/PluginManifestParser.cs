@@ -424,6 +424,14 @@ public static class PluginManifestParser
                 case "achievement-providers":
                     result |= PluginCapabilityKind.Achievements;
                     break;
+                case "supplements":
+                case "supplement":
+                case "supplementproviders":
+                case "supplement-providers":
+                case "patchnotes":
+                case "patch-notes":
+                    result |= PluginCapabilityKind.Supplements;
+                    break;
                 default:
                     diagnostics.Add(new PluginDiagnostic(pluginId, InvalidManifestCode,
                         $"{sourceName}: $.capabilities contains unknown capability '{item.GetString()}'."));

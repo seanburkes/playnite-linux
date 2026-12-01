@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using Avalonia;
@@ -3516,6 +3517,220 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.True(details.IsVisible);
                     Assert.Equal(gameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
                     Assert.Same(achievements, fullscreen.FocusManager.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Patch_notes_section_is_off_by_default_and_loads_only_on_explicit_details(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-patch-notes-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var steamGameId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(steamGameId, "220", "Alpha Steam Game")
+                {
+                    PluginId = StoreCatalog.SteamPluginId,
+                    IsInstalled = true,
+                },
+                new Game(Guid.NewGuid(), "local", "Zulu Local Game") { IsInstalled = true });
+
+            var settings = new InMemoryPluginSettingsStore();
+            var handler = new SteamNewsHandler();
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new SteamPatchNotesProvider(client, settings)));
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    var section = fullscreen.FindControl<Border>("PatchNotesSection")!;
+                    Assert.Equal(0, handler.RequestCount);
+
+                    // Off by default: opening details makes no request and shows no section.
+                    await OpenGameDetailsAsync(fullscreen);
+                    Assert.True(details.IsVisible);
+                    Assert.False(section.IsVisible);
+                    Assert.Equal(0, handler.RequestCount);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+
+                    Click(fullscreen.FindControl<Button>("MainMenuButton")!);
+                    Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+                    var toggle = fullscreen.FindControl<Button>("SteamNewsToggle")!;
+                    Assert.Equal("Online patch notes: Off", toggle.Content);
+                    Click(toggle);
+                    Assert.Equal("Online patch notes: On", toggle.Content);
+                    Assert.Equal("true",
+                        settings.Get(PluginHost.HostStatePluginId, SteamPatchNotesProvider.EnabledSettingKey));
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+                    Assert.Equal(0, handler.RequestCount);
+
+                    // Selection, tiles, hero and search never trigger a request.
+                    games.SelectedIndex = 1;
+                    await fullscreen.OperationTask;
+                    games.SelectedIndex = 0;
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    fullscreen.SearchTextEntry.Input!.Text = "Alpha";
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, handler.RequestCount);
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Click(fullscreen.SearchTextEntry.ClearKey!);
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, handler.RequestCount);
+                    Assert.Equal(steamGameId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+
+                    await OpenGameDetailsAsync(fullscreen);
+                    Assert.True(details.IsVisible);
+                    Assert.True(section.IsVisible);
+                    Assert.Equal(1, handler.RequestCount);
+                    var rows = PatchNotes(fullscreen);
+                    Assert.Equal(GameSupplementLimits.DisplayedItems, rows.Length);
+                    Assert.Contains("Steam patch 1", rows[0]);
+                    Assert.Contains("Steam", rows[0]);
+                    Assert.DoesNotContain("<script>", string.Join(" ", rows), StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("Steam",
+                        fullscreen.FindControl<TextBlock>("PatchNotesStatusText")!.Text);
+
+                    handler.TitlePrefix = "Refreshed";
+                    Click(fullscreen.FindControl<Button>("PatchNotesRefreshButton")!);
+                    await fullscreen.PatchNotesTask;
+                    Assert.Equal(2, handler.RequestCount);
+                    Assert.Contains("Refreshed patch", PatchNotes(fullscreen)[0]);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.False(section.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Patch_notes_refresh_keeps_last_known_with_age_then_reports_unavailable()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-patch-notes-stale-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "220", "Alpha Steam Game")
+                {
+                    PluginId = StoreCatalog.SteamPluginId,
+                    IsInstalled = true,
+                },
+                new Game(Guid.NewGuid(), "999", "Beta Steam Game")
+                {
+                    PluginId = StoreCatalog.SteamPluginId,
+                    IsInstalled = true,
+                });
+
+            var settings = new InMemoryPluginSettingsStore();
+            settings.Set(PluginHost.HostStatePluginId, SteamPatchNotesProvider.EnabledSettingKey, "true");
+            var handler = new SteamNewsHandler();
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new SteamPatchNotesProvider(client, settings)));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    await OpenGameDetailsAsync(fullscreen);
+
+                    var play = fullscreen.FindControl<Button>("DetailsPlayButton")!;
+                    var refresh = fullscreen.FindControl<Button>("PatchNotesRefreshButton")!;
+                    Assert.True(play.IsEffectivelyVisible);
+                    for (var press = 0;
+                         press < 4 && !ReferenceEquals(fullscreen.FocusManager!.GetFocusedElement(), refresh);
+                         press++)
+                    {
+                        fullscreen.HandleController(GamepadButton.Right);
+                    }
+
+                    Assert.Same(refresh, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Equal(1, handler.RequestCount);
+                    Assert.Equal(GameSupplementLimits.DisplayedItems, PatchNotes(fullscreen).Length);
+
+                    handler.Fail = true;
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.PatchNotesTask;
+                    Assert.Equal(2, handler.RequestCount);
+                    var status = fullscreen.FindControl<TextBlock>("PatchNotesStatusText")!.Text ?? string.Empty;
+                    Assert.Contains("last known", status, StringComparison.OrdinalIgnoreCase);
+                    Assert.True(status.Contains("ago", StringComparison.OrdinalIgnoreCase)
+                        || status.Contains("just now", StringComparison.OrdinalIgnoreCase));
+                    Assert.Equal(GameSupplementLimits.DisplayedItems, PatchNotes(fullscreen).Length);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    games.SelectedIndex = 1;
+                    await OpenGameDetailsAsync(fullscreen);
+                    var section = fullscreen.FindControl<Border>("PatchNotesSection")!;
+                    Assert.True(section.IsVisible);
+                    Assert.Empty(PatchNotes(fullscreen));
+                    status = fullscreen.FindControl<TextBlock>("PatchNotesStatusText")!.Text ?? string.Empty;
+                    Assert.Contains("unavailable", status, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("No patch notes", status);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(details.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager!.GetFocusedElement());
                 }
                 finally
                 {
@@ -8365,6 +8580,13 @@ public sealed class FullscreenLibrarySmokeTests
     private static Button[] Captures(FullscreenLibraryWindow fullscreen) =>
         fullscreen.FindControl<WrapPanel>("CaptureCards")!.Children.OfType<Button>().ToArray();
 
+    private static string[] PatchNotes(FullscreenLibraryWindow fullscreen) =>
+        fullscreen.FindControl<StackPanel>("PatchNotesItems")!.Children
+            .OfType<StackPanel>()
+            .Select(row => string.Join(" ", row.GetLogicalDescendants().OfType<TextBlock>()
+                .Select(text => text.Text)))
+            .ToArray();
+
     private static void Click(Button button)
     {
         Assert.True(button.IsEnabled);
@@ -8437,6 +8659,56 @@ public sealed class FullscreenLibrarySmokeTests
         {
             RequestCount++;
             return Task.FromResult(new HttpResponseMessage());
+        }
+    }
+
+    private sealed class SteamNewsHandler : HttpMessageHandler
+    {
+        private int requestCount;
+
+        public int RequestCount => Volatile.Read(ref requestCount);
+
+        public bool Fail { get; set; }
+
+        public string TitlePrefix { get; set; } = "Steam";
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref requestCount);
+            if (Fail)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(BuildFeed(TitlePrefix)),
+            });
+        }
+
+        private static string BuildFeed(string prefix)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var items = new JsonArray();
+            for (var index = 0; index < 4; index++)
+            {
+                items.Add(new JsonObject
+                {
+                    ["gid"] = $"gid-{index}",
+                    ["title"] = $"{prefix} patch {index + 1}",
+                    ["url"] = $"https://store.steampowered.com/news/app/220/view/{index}",
+                    ["contents"] = index == 0
+                        ? "<p>Fixed a crash.</p><script>alert(1)</script>"
+                        : $"<p>Notes for patch {index + 1}.</p>",
+                    ["date"] = now.AddHours(-index).ToUnixTimeSeconds(),
+                });
+            }
+
+            return new JsonObject
+            {
+                ["appnews"] = new JsonObject { ["newsitems"] = items },
+            }.ToJsonString();
         }
     }
 

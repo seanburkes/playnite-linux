@@ -442,3 +442,88 @@ public interface IAchievementProvider
         AchievementPageRequest request,
         CancellationToken cancellationToken);
 }
+
+/// <summary>Hard bounds shared by supplement providers and host views.</summary>
+public static class GameSupplementLimits
+{
+    /// <summary>Largest number of items a provider may return for one request.</summary>
+    public const int MaxItems = 20;
+
+    /// <summary>Number of recent items the Game Details section surfaces.</summary>
+    public const int DisplayedItems = 3;
+
+    /// <summary>Maximum characters in a sanitized item title.</summary>
+    public const int MaxTitleLength = 200;
+
+    /// <summary>Maximum characters in a sanitized plain-text item summary.</summary>
+    public const int MaxSummaryLength = 400;
+}
+
+/// <summary>One explicit request for supplemental material about a library game.</summary>
+public sealed record GameSupplementRequest(
+    Guid GameId,
+    Guid SourcePluginId,
+    string? StoreGameId,
+    string Locale = "english",
+    bool ForceRefresh = false);
+
+/// <summary>Honest outcome of one supplement request.</summary>
+public enum GameSupplementState
+{
+    /// <summary>At least one validated item is available.</summary>
+    Available = 0,
+
+    /// <summary>The provider answered successfully but has no items for this game.</summary>
+    Empty = 1,
+
+    /// <summary>The provider could not answer and has no usable last-known data.</summary>
+    Unavailable = 2,
+}
+
+/// <summary>One sanitized supplemental item with its publication time and optional source.</summary>
+public sealed record PluginSupplementItem(
+    string Id,
+    string Title,
+    string Summary,
+    DateTimeOffset PublishedAt,
+    string? SourceUrl);
+
+/// <summary>
+/// Result of one supplement request. Items are already bounded and sanitized; a stale result
+/// carries last-known items with the time they were observed so the host can show their age.
+/// </summary>
+public sealed record GameSupplementResult(
+    string ProviderId,
+    string ProviderName,
+    Guid GameId,
+    IReadOnlyList<PluginSupplementItem> Items,
+    DateTimeOffset ObservedAt,
+    GameSupplementState State,
+    bool Stale,
+    string? SourceUrl = null,
+    string? Error = null)
+{
+    /// <summary>Creates an isolated unavailable result without any items.</summary>
+    public static GameSupplementResult Unavailable(
+        string providerId,
+        string providerName,
+        Guid gameId,
+        DateTimeOffset observedAt,
+        string error) =>
+        new(providerId, providerName, gameId, [], observedAt, GameSupplementState.Unavailable, false, null, error);
+}
+
+/// <summary>Provides bounded, sanitized supplemental material for one game at a time.</summary>
+public interface IGameSupplementProvider
+{
+    /// <summary>Gets the stable provider identifier used for diagnostics and cache keys.</summary>
+    string ProviderId { get; }
+
+    /// <summary>Gets the human-readable provider name shown in the details section.</summary>
+    string DisplayName { get; }
+
+    /// <summary>Returns one bounded, sanitized supplement result or an honest unavailable result.</summary>
+    Task<GameSupplementResult> GetSupplementAsync(
+        GameSupplementRequest request,
+        CancellationToken cancellationToken);
+}

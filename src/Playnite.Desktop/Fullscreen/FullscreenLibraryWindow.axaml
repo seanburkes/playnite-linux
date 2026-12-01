@@ -652,6 +652,22 @@
                      AutomationProperties.LiveSetting="Polite" />
           <WrapPanel x:Name="DetailsPluginBadges" ItemSpacing="8" LineSpacing="8" IsVisible="False" />
           <StackPanel x:Name="DetailsPluginSections" IsVisible="False" Spacing="8" />
+          <Border x:Name="PatchNotesSection" IsVisible="False" Padding="16" CornerRadius="8"
+                  Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                  BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1"
+                  AutomationProperties.Name="Patch notes">
+            <StackPanel Spacing="8">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Classes="section-label" Text="PATCH NOTES" VerticalAlignment="Center" />
+                <Button x:Name="PatchNotesRefreshButton" Grid.Column="1" Classes="secondary-cta"
+                        Content="Refresh" Click="OnRefreshPatchNotes"
+                        AutomationProperties.Name="Refresh patch notes" />
+              </Grid>
+              <TextBlock x:Name="PatchNotesStatusText" Classes="muted" TextWrapping="Wrap"
+                         AutomationProperties.LiveSetting="Polite" />
+              <StackPanel x:Name="PatchNotesItems" Spacing="10" />
+            </StackPanel>
+          </Border>
           <TextBlock x:Name="DetailsDescription" IsVisible="False" TextWrapping="Wrap"
                      AutomationProperties.HelpText="Game description" />
           <Button x:Name="DetailsBackButton" Classes="secondary-cta" HorizontalAlignment="Left"
@@ -1135,6 +1151,8 @@
                       Click="OnToggleShowQuickStats" />
               <Button x:Name="AccentArtworkToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleArtworkAccents" />
+              <Button x:Name="SteamNewsToggle" Classes="secondary-cta overlay-menu-item"
+                      Click="OnToggleSteamNews" />
               <Button x:Name="UiSoundsToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleUiSounds" />
               <Button x:Name="AmbientAudioToggle" Classes="secondary-cta overlay-menu-item"
