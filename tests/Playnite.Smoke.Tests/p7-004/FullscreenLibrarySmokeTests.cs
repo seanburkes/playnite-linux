@@ -759,6 +759,158 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Steam_update_state_appears_in_hero_and_details_for_every_theme_without_network(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-fullscreen-steam-updates-");
+        try
+        {
+            var steam = Path.Combine(directory.FullName, "steam");
+            var steamApps = Path.Combine(steam, "steamapps");
+            Directory.CreateDirectory(Path.Combine(steamApps, "common", "Half-Life 2"));
+            Directory.CreateDirectory(Path.Combine(steamApps, "common", "dota 2 beta"));
+            File.Copy(Path.Combine(RepositoryRoot(), "tests", "fixtures", "steam", "basic", "steamapps",
+                "appmanifest_220.acf"), Path.Combine(steamApps, "appmanifest_220.acf"));
+            var pending = File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "fixtures", "steam", "basic",
+                    "steamapps", "appmanifest_570.acf"))
+                .Replace("\"StateFlags\"\t\t\"4\"", "\"StateFlags\"\t\t\"6\"", StringComparison.Ordinal);
+            await File.WriteAllTextAsync(Path.Combine(steamApps, "appmanifest_570.acf"), pending, token);
+            await File.WriteAllTextAsync(Path.Combine(steamApps, "libraryfolders.vdf"),
+                $$"""
+                "libraryfolders"
+                {
+                    "0"
+                    {
+                        "path"    "{{steam}}"
+                        "apps"
+                        {
+                            "220"    "123456"
+                            "570"    "654321"
+                        }
+                    }
+                }
+                """, token);
+
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var database = await LibraryDatabase.OpenAsync(path, token);
+            await database.WriteAsync(async session =>
+            {
+                await session.Games.AddAsync(new StoredGame(new Game(Guid.NewGuid(), "400", "Unsynced Steam game")
+                {
+                    PluginId = StoreCatalog.SteamPluginId,
+                    IsInstalled = true,
+                }));
+                return 0;
+            }, token);
+
+            var handler = new ProtonDbHandler();
+            using var client = new HttpClient(handler);
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new SteamPlugin()));
+            Assert.True(host.RegisterBuiltIn(new ProtonDbPlugin(client)));
+            host.SettingsStore.Set(SteamPlugin.PluginId, "steamRootOverride", steam);
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                // Before any sync the local evidence is absent: every Steam row is honestly unknown.
+                var before = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(before, new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var details = fullscreen.FindControl<ScrollViewer>("DetailsPanel")!;
+                    SelectGame(before, games, "Unsynced Steam game");
+                    await AssertSteamUpdateAsync(fullscreen, details, themeId, "Unknown");
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+
+                var result = await host.RunSyncAsync(SteamPlugin.PluginId, path, token);
+                Assert.True(result.Succeeded, result.Summary);
+
+                var after = new LibraryViewModel(path, host, ownsPlugins: false);
+                var syncedOwner = new Window { Width = 1280, Height = 720 };
+                var synced = new FullscreenLibraryWindow(after, new SteamPlayRequest(new Opener()));
+                syncedOwner.Show();
+                var syncedClosed = synced.RunAsync(syncedOwner);
+                try
+                {
+                    await synced.OperationTask;
+                    var games = synced.FindControl<ListBox>("GameList")!;
+                    var details = synced.FindControl<ScrollViewer>("DetailsPanel")!;
+
+                    SelectGame(after, games, "Dota 2");
+                    await AssertSteamUpdateAsync(synced, details, themeId, "Update pending");
+                    Assert.True(games.SelectedItem is LibraryRow { IsInstalled: true },
+                        "A pending update is still an installed, playable game.");
+
+                    SelectGame(after, games, "Half-Life 2");
+                    await AssertSteamUpdateAsync(synced, details, themeId, "Up to date");
+                    Assert.Equal(0, handler.RequestCount);
+                }
+                finally
+                {
+                    synced.Close();
+                    await syncedClosed;
+                    syncedOwner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task AssertSteamUpdateAsync(
+        FullscreenLibraryWindow fullscreen,
+        ScrollViewer details,
+        string themeId,
+        string expected)
+    {
+        if (themeId != ThemePackDefaults.DefaultFullscreenThemeId)
+        {
+            var subtitle = fullscreen.FindControl<TextBlock>("ShowcaseSubtitle")!;
+            Assert.Contains(expected, subtitle.Text, StringComparison.Ordinal);
+        }
+
+        Click(fullscreen.FindControl<Button>("DetailsButton")!);
+        await fullscreen.OperationTask;
+        fullscreen.UpdateLayout();
+        Assert.True(details.IsVisible);
+
+        if (themeId == ThemePackDefaults.DefaultFullscreenThemeId)
+        {
+            Assert.Contains(expected, fullscreen.FindControl<TextBlock>("DetailsText")!.Text, StringComparison.Ordinal);
+        }
+        else
+        {
+            details.UpdateLayout();
+            var name = themeId == FullscreenTheme.CompactId ? "CompactDetailsUpdate" : "ShowcaseDetailsUpdate";
+            var update = Assert.Single(details.GetVisualDescendants().OfType<TextBlock>(), text => text.Name == name);
+            Assert.True(update.IsVisible);
+            Assert.Contains(expected, update.Text, StringComparison.Ordinal);
+            Assert.Contains($"Steam update status: {expected}", AutomationProperties.GetName(update), StringComparison.Ordinal);
+        }
+
+        fullscreen.HandleController(GamepadButton.Back);
+        Assert.False(details.IsVisible);
+    }
+
     [Fact]
     public async Task Ps5ish_switches_to_an_artwork_carousel_and_restores_the_saved_fullscreen_theme()
     {
@@ -3319,8 +3471,8 @@ public sealed class FullscreenLibrarySmokeTests
                     // 1. PS5ish hero shows concise bounded metadata line with quick stats and actions intact.
                     Assert.Equal(1, model.MetadataLookupReadCount);
                     Assert.Equal(richGame.Id, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
-                    Assert.Equal("Steam · Installed · PC · Action, RPG · Souls", subtitle.Text);
-                    Assert.Equal("Game metadata: Steam · Installed · PC · Action, RPG · Souls", AutomationProperties.GetName(subtitle));
+                    Assert.Equal("Steam · Installed · Unknown · PC · Action, RPG · Souls", subtitle.Text);
+                    Assert.Equal("Game metadata: Steam · Installed · Unknown · PC · Action, RPG · Souls", AutomationProperties.GetName(subtitle));
                     Assert.Equal("3h", playtime.Text);
                     Assert.Equal("2026-11-25", lastPlayed.Text);
                     Assert.Equal("2022", releaseYear.Text);

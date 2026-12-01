@@ -12,9 +12,14 @@ internal interface ILibrarySteamSync
 }
 
 /// <summary>Runs bounded read-only Steam discovery + SQLite reconciliation off the UI thread.</summary>
-internal sealed class LibrarySteamSyncRunner(IEnvironment? environment = null) : ILibrarySteamSync
+internal sealed class LibrarySteamSyncRunner(
+    IEnvironment? environment = null,
+    SteamUpdateSnapshotStore? steamUpdates = null) : ILibrarySteamSync
 {
     private readonly IEnvironment environment = environment ?? new LinuxEnvironment();
+
+    /// <summary>The session-scoped update evidence this runner records from its own discovery.</summary>
+    internal SteamUpdateSnapshotStore Updates { get; } = steamUpdates ?? new SteamUpdateSnapshotStore();
 
     public Task<SteamSyncResult> SyncAsync(string databasePath, CancellationToken cancellationToken)
     {
@@ -23,12 +28,13 @@ internal sealed class LibrarySteamSyncRunner(IEnvironment? environment = null) :
 
         return Task.Run(async () =>
         {
+            var syncGeneration = Updates.BeginSync();
             var fileSystem = new LinuxFileSystem();
             var paths = new LinuxPaths(environment, fileSystem);
-            var discovery = new SteamDiscoverySource(
+            var discovery = new RecordingSteamDiscovery(new SteamDiscoverySource(
                 environment,
                 paths,
-                new SteamFileSystem(new LinuxBoundedFileReader()));
+                new SteamFileSystem(new LinuxBoundedFileReader())));
 
             var directory = Path.GetDirectoryName(databasePath);
             if (!string.IsNullOrEmpty(directory))
@@ -37,8 +43,28 @@ internal sealed class LibrarySteamSyncRunner(IEnvironment? environment = null) :
             }
 
             var database = await LibraryDatabase.OpenAsync(databasePath, cancellationToken).ConfigureAwait(false);
-            return await new SteamLibrarySyncService(discovery).SyncAsync(database, cancellationToken).ConfigureAwait(false);
+            var result = await new SteamLibrarySyncService(discovery).SyncAsync(database, cancellationToken).ConfigureAwait(false);
+            // Only a completed, still-wanted discovery refreshes the snapshot. A throw or
+            // cancellation above, or a newer sync finishing first, must not publish stale state.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (discovery.Snapshot is { } snapshot)
+            {
+                Updates.ApplyDiscovery(snapshot, syncGeneration);
+            }
+
+            return result;
         }, cancellationToken);
+    }
+
+    private sealed class RecordingSteamDiscovery(ISteamSyncDiscovery inner) : ISteamSyncDiscovery
+    {
+        public SteamSyncDiscovery? Snapshot { get; private set; }
+
+        public SteamSyncDiscovery Discover(CancellationToken cancellationToken = default)
+        {
+            Snapshot = inner.Discover(cancellationToken);
+            return Snapshot;
+        }
     }
 
     public static string FormatSummary(SteamSyncResult result)

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
@@ -510,6 +511,92 @@ public sealed class LibraryExperienceSmokeTests
             temp.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Custom_Steam_sync_rebuilds_desktop_details_with_update_evidence()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var temp = Directory.CreateTempSubdirectory("playnite-p7-004-update-");
+        try
+        {
+            var home = Path.Combine(temp.FullName, "home");
+            var steam = Path.Combine(home, ".local", "share", "Steam");
+            var steamApps = Path.Combine(steam, "steamapps");
+            Directory.CreateDirectory(Path.Combine(steamApps, "common", "Half-Life 2"));
+            Directory.CreateDirectory(Path.Combine(steamApps, "common", "dota 2 beta"));
+            await WriteManifestAsync(steamApps, 220, "Half-Life 2", "Half-Life 2", 4, token);
+            await WriteManifestAsync(steamApps, 570, "Dota 2", "dota 2 beta", 6, token);
+            await File.WriteAllTextAsync(Path.Combine(steamApps, "libraryfolders.vdf"),
+                $$"""
+                "libraryfolders"
+                {
+                    "0"
+                    {
+                        "path"    "{{steam}}"
+                        "apps"
+                        {
+                            "220"    "123456"
+                            "570"    "654321"
+                        }
+                    }
+                }
+                """, token);
+
+            var dbPath = Path.Combine(temp.FullName, "library.sqlite");
+            var runner = new LibrarySteamSyncRunner(new TestEnvironment(home));
+            await WithViewAsync(dbPath, runner, null, async (model, view) =>
+            {
+                var list = view.FindControl<ListBox>("GameList")!;
+                Assert.True(view.FindControl<Border>("EmptyState")!.IsVisible);
+                view.FindControl<Button>("SyncSteamButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await view.SyncTask;
+
+                var updateLabel = view.FindControl<TextBlock>("DetailsUpdateLabel")!;
+                var update = view.FindControl<TextBlock>("DetailsUpdateStatus")!;
+                Assert.Equal(2, list.Items.Count);
+
+                list.SelectedIndex = 0;
+                await view.SelectionTask;
+                Assert.Equal("Dota 2", model.Selected!.Name);
+                Assert.True(updateLabel.IsVisible);
+                Assert.True(update.IsVisible);
+                Assert.Contains("Update pending", update.Text);
+                Assert.Equal("Steam update status: Update pending", AutomationProperties.GetName(update));
+                Assert.True(model.Selected.IsInstalled);
+                Assert.True(model.Selected.CanPlay);
+
+                list.SelectedIndex = 1;
+                await view.SelectionTask;
+                Assert.Equal("Half-Life 2", model.Selected!.Name);
+                Assert.Contains("Up to date", update.Text);
+                Assert.Equal("Steam update status: Up to date", AutomationProperties.GetName(update));
+            }, token);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    private static Task WriteManifestAsync(
+        string steamApps,
+        uint appId,
+        string name,
+        string installDir,
+        uint flags,
+        CancellationToken token) =>
+        File.WriteAllTextAsync(Path.Combine(steamApps, $"appmanifest_{appId}.acf"),
+            $$"""
+            "AppState"
+            {
+                "appid"        "{{appId}}"
+                "name"         "{{name}}"
+                "StateFlags"   "{{flags}}"
+                "installdir"   "{{installDir}}"
+                "lastupdated"  "1700000000"
+                "SizeOnDisk"   "123456789"
+            }
+            """, token);
 
     private static async Task WithViewAsync(
         string dbPath,

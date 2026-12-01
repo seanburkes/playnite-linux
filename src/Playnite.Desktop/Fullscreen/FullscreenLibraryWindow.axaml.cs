@@ -1116,6 +1116,12 @@ public sealed partial class FullscreenLibraryWindow : Window
         subtitle.Text = heroMetadata;
         AutomationProperties.SetName(subtitle,
             string.IsNullOrWhiteSpace(heroMetadata) ? "Game metadata" : $"Game metadata: {heroMetadata}");
+        AutomationProperties.SetHelpText(subtitle, row is { IsSteam: true }
+            ? "Steam update state is local manifest evidence from the last sync this session; not an online update check."
+            : null);
+        ToolTip.SetTip(subtitle, row is { IsSteam: true }
+            ? "Steam update state is local manifest evidence from the last sync this session; not an online update check."
+            : null);
         Control<TextBlock>("ShowcasePlaytime").Text = row?.PlaytimeDisplay ?? string.Empty;
         Control<TextBlock>("ShowcaseLastPlayed").Text = row?.LastPlayedDisplay ?? string.Empty;
         Control<TextBlock>("ShowcaseReleaseYear").Text = row?.ReleaseYearDisplay ?? string.Empty;
@@ -2589,8 +2595,9 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
 
         Control<ContentControl>("DetailsLayout").DataContext = detail;
-        Control<TextBlock>("DetailsText").Text =
-            $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.PlayCountDisplay}";
+        Control<TextBlock>("DetailsText").Text = detail.HasUpdateStatus
+            ? $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.UpdateStatusDetail} · {detail.PlayCountDisplay}"
+            : $"{detail.Name} · {(detail.IsInstalled ? "Installed" : "Not installed")} · {detail.PlayCountDisplay}";
         var description = Control<TextBlock>("DetailsDescription");
         var formattedDescription = detail.FormattedDescription;
         description.Text = formattedDescription;

@@ -191,37 +191,41 @@
                      AutomationProperties.LiveSetting="Polite" />
           <Border Height="1" Background="{DynamicResource PlayniteBorderBrush}" />
           <Grid x:Name="DetailsMetadataGrid" ColumnDefinitions="Auto,*"
-                RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                 RowSpacing="6" ColumnSpacing="12">
             <TextBlock Grid.Row="0" Grid.Column="0" Text="Status" Classes="meta-label" />
             <TextBlock x:Name="DetailsStatus" Grid.Row="0" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details status" />
-            <TextBlock Grid.Row="1" Grid.Column="0" Text="Source" Classes="meta-label" />
-            <TextBlock x:Name="DetailsSource" Grid.Row="1" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock x:Name="DetailsUpdateLabel" Grid.Row="1" Grid.Column="0" Text="Steam update"
+                       Classes="meta-label" IsVisible="False" />
+            <TextBlock x:Name="DetailsUpdateStatus" Grid.Row="1" Grid.Column="1" Text="—" Classes="meta-value"
+                       IsVisible="False" AutomationProperties.Name="Steam update status" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="Source" Classes="meta-label" />
+            <TextBlock x:Name="DetailsSource" Grid.Row="2" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details source" />
-            <TextBlock Grid.Row="2" Grid.Column="0" Text="Playtime" Classes="meta-label" />
-            <TextBlock x:Name="DetailsPlaytime" Grid.Row="2" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="Playtime" Classes="meta-label" />
+            <TextBlock x:Name="DetailsPlaytime" Grid.Row="3" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details playtime" />
-            <TextBlock Grid.Row="3" Grid.Column="0" Text="Last played" Classes="meta-label" />
-            <TextBlock x:Name="DetailsLastPlayed" Grid.Row="3" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="Last played" Classes="meta-label" />
+            <TextBlock x:Name="DetailsLastPlayed" Grid.Row="4" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details last played" />
-            <TextBlock Grid.Row="4" Grid.Column="0" Text="Released" Classes="meta-label" />
-            <TextBlock x:Name="DetailsReleaseYear" Grid.Row="4" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock Grid.Row="5" Grid.Column="0" Text="Released" Classes="meta-label" />
+            <TextBlock x:Name="DetailsReleaseYear" Grid.Row="5" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details release year" />
-            <TextBlock Grid.Row="5" Grid.Column="0" Text="Score" Classes="meta-label" />
-            <TextBlock x:Name="DetailsUserScore" Grid.Row="5" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock Grid.Row="6" Grid.Column="0" Text="Score" Classes="meta-label" />
+            <TextBlock x:Name="DetailsUserScore" Grid.Row="6" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details user score" />
-            <TextBlock Grid.Row="6" Grid.Column="0" Text="Version" Classes="meta-label" />
-            <TextBlock x:Name="DetailsVersion" Grid.Row="6" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock Grid.Row="7" Grid.Column="0" Text="Version" Classes="meta-label" />
+            <TextBlock x:Name="DetailsVersion" Grid.Row="7" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details version" />
-            <TextBlock Grid.Row="7" Grid.Column="0" Text="Install dir" Classes="meta-label" />
-            <TextBlock x:Name="DetailsInstallDir" Grid.Row="7" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock Grid.Row="8" Grid.Column="0" Text="Install dir" Classes="meta-label" />
+            <TextBlock x:Name="DetailsInstallDir" Grid.Row="8" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details install directory" />
-            <TextBlock Grid.Row="8" Grid.Column="0" Text="Plays" Classes="meta-label" />
-            <TextBlock x:Name="DetailsPlayCount" Grid.Row="8" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock Grid.Row="9" Grid.Column="0" Text="Plays" Classes="meta-label" />
+            <TextBlock x:Name="DetailsPlayCount" Grid.Row="9" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details play count" />
-            <TextBlock Grid.Row="9" Grid.Column="0" Text="Launch" Classes="meta-label" />
-            <TextBlock x:Name="DetailsLaunchTarget" Grid.Row="9" Grid.Column="1" Text="—" Classes="meta-value"
+            <TextBlock Grid.Row="10" Grid.Column="0" Text="Launch" Classes="meta-label" />
+            <TextBlock x:Name="DetailsLaunchTarget" Grid.Row="10" Grid.Column="1" Text="—" Classes="meta-value"
                        AutomationProperties.Name="Details launch target" />
           </Grid>
           <Border Height="1" Background="{DynamicResource PlayniteBorderBrush}" />
