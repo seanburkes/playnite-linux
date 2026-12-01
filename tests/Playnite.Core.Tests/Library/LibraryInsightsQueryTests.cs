@@ -17,7 +17,7 @@ public sealed class LibraryInsightsQueryTests
             Played(1, "Oldest", Utc(2026, 11, 10)),
             Played(2, "Newest", Utc(2026, 11, 25)),
             Played(3, "Middle", Utc(2026, 11, 20)));
-        var query = new SqliteLibraryInsightsQuery(database);
+        var query = new SqliteLibraryInsightsQuery(database, files.PathFor());
 
         var snapshot = await query.GetHomeAsync(continueLimit: 2, discoverLimit: 2, cancellationToken: token);
 
@@ -36,7 +36,7 @@ public sealed class LibraryInsightsQueryTests
             new Game(Id(3), "3") { Name = "Favorite Installed", IsInstalled = true, Favorite = true },
             new Game(Id(4), "4") { Name = "Played Favorite", IsInstalled = true, Favorite = true, PlayCount = 1 },
             new Game(Id(5), "5") { Name = "Played Only", IsInstalled = true, PlayCount = 1 });
-        var query = new SqliteLibraryInsightsQuery(database);
+        var query = new SqliteLibraryInsightsQuery(database, files.PathFor());
 
         var snapshot = await query.GetHomeAsync(continueLimit: 6, discoverLimit: 3, cancellationToken: token);
 
@@ -57,7 +57,7 @@ public sealed class LibraryInsightsQueryTests
             Played(2, "Hidden Recent", Utc(2026, 11, 26), hidden: true),
             new Game(Id(3), "3") { Name = "Hidden Favorite", Favorite = true, Hidden = true },
             new Game(Id(4), "4") { Name = "Visible Unplayed", IsInstalled = true });
-        var query = new SqliteLibraryInsightsQuery(database);
+        var query = new SqliteLibraryInsightsQuery(database, files.PathFor());
 
         var visible = await query.GetHomeAsync(cancellationToken: token);
         var includingHidden = await query.GetHomeAsync(new LibraryInsightsPolicy(IncludeHidden: true), cancellationToken: token);
@@ -90,7 +90,7 @@ public sealed class LibraryInsightsQueryTests
                 """, Link(Id(20), Id(21)));
             return true;
         }, token);
-        var query = new SqliteLibraryInsightsQuery(database);
+        var query = new SqliteLibraryInsightsQuery(database, files.PathFor());
 
         var first = await query.GetHomeAsync(cancellationToken: token);
         var second = await query.GetHomeAsync(cancellationToken: token);
@@ -108,7 +108,7 @@ public sealed class LibraryInsightsQueryTests
         var token = TestContext.Current.CancellationToken;
         var database = await LibraryDatabase.OpenAsync(files.PathFor(), token);
 
-        var snapshot = await new SqliteLibraryInsightsQuery(database).GetHomeAsync(cancellationToken: token);
+        var snapshot = await new SqliteLibraryInsightsQuery(database, files.PathFor()).GetHomeAsync(cancellationToken: token);
 
         Assert.Empty(snapshot.Continue);
         Assert.Empty(snapshot.Discover);
@@ -123,7 +123,7 @@ public sealed class LibraryInsightsQueryTests
             new Game(Id(1), "1") { Name = "Never Played", IsInstalled = true, LastActivity = Utc(2026, 11, 25) },
             Played(2, "Played", Utc(2026, 11, 24)),
             new Game(Id(3), "3") { Name = "Favorite", Favorite = true });
-        var query = new SqliteLibraryInsightsQuery(database);
+        var query = new SqliteLibraryInsightsQuery(database, files.PathFor());
 
         var snapshot = await query.GetHomeAsync(cancellationToken: token);
         var repeated = await query.GetHomeAsync(cancellationToken: token);
@@ -137,12 +137,12 @@ public sealed class LibraryInsightsQueryTests
     }
 
     [Fact]
-    public async Task Committed_writes_advance_the_library_revision()
+    public async Task Committed_writes_advance_the_storage_revision()
     {
         using var files = new DatabaseTestDirectory();
         var token = TestContext.Current.CancellationToken;
         var database = await SeedAsync(files, token, new Game(Id(1), "1") { Name = "First" });
-        var before = database.Revision;
+        var before = LibraryStorageRevision.For(files.PathFor());
 
         await database.WriteAsync(async session =>
         {
@@ -150,12 +150,10 @@ public sealed class LibraryInsightsQueryTests
             return true;
         }, token);
 
-        Assert.True(database.Revision > before);
-        Assert.Equal(database.Revision, await ReadRevisionAsync(database, token));
+        var after = LibraryStorageRevision.For(files.PathFor());
+        Assert.NotEqual(before, after);
+        Assert.Equal(after, LibraryStorageRevision.For(files.PathFor()));
     }
-
-    private static async Task<long> ReadRevisionAsync(LibraryDatabase database, CancellationToken token) =>
-        await database.ReadAsync(_ => Task.FromResult(database.Revision), token);
 
     private static Game Played(int id, string name, DateTime lastActivity, bool hidden = false) =>
         new(Id(id), id.ToString(System.Globalization.CultureInfo.InvariantCulture))

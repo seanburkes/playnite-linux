@@ -71,12 +71,6 @@ public sealed class LibraryDatabase
     /// <summary>Current forward-only destination schema version.</summary>
     public const int SchemaVersion = 4;
 
-    /// <summary>
-    /// In-process committed write revision for this destination. It advances after every
-    /// successful <see cref="WriteAsync{T}"/> and lets bounded read caches detect staleness.
-    /// </summary>
-    public long Revision => LibraryRevisions.For(path);
-
     /// <summary>Opens or upgrades a destination, refusing unknown schema versions.</summary>
     public static async Task<LibraryDatabase> OpenAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -139,11 +133,6 @@ public sealed class LibraryDatabase
         var result = await operation(session).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        if (write)
-        {
-            LibraryRevisions.Advance(path);
-        }
-
         return result;
     }
 }

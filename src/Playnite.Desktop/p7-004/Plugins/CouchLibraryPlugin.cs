@@ -39,10 +39,11 @@ internal sealed class CouchLibraryPlugin : IPlaynitePlugin, IFullscreenHomeCapab
     /// Reuses the shell's already-open destination so a deliberate Home open does not pay a
     /// second connection and schema check. This attaches no query and reads no game rows.
     /// </summary>
-    internal void AttachDatabase(LibraryDatabase database)
+    internal void AttachDatabase(string databasePath, LibraryDatabase database)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentNullException.ThrowIfNull(database);
-        insights ??= new SqliteLibraryInsightsQuery(database);
+        insights ??= new SqliteLibraryInsightsQuery(database, databasePath);
     }
 
     /// <summary>Gets the number of cached revision/policy snapshots retained by the contributor.</summary>
@@ -76,7 +77,7 @@ internal sealed class CouchLibraryPlugin : IPlaynitePlugin, IFullscreenHomeCapab
             ??= await SqliteLibraryInsightsQuery.OpenAsync(request.DatabasePath, cancellationToken).ConfigureAwait(false);
         var continueLimit = Math.Clamp(request.ContinueLimit, 1, MaxShelfItems);
         var discoverLimit = Math.Clamp(request.DiscoverLimit, 1, MaxShelfItems);
-        var key = new HomeCacheKey(query.LibraryRevision, request.IncludeHidden, continueLimit, discoverLimit);
+        var key = new HomeCacheKey(LibraryStorageRevision.For(request.DatabasePath), request.IncludeHidden, continueLimit, discoverLimit);
 
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try

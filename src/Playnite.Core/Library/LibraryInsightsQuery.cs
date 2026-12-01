@@ -34,9 +34,6 @@ public sealed record LibraryInsightsSnapshot(
 /// </summary>
 public interface ILibraryInsightsQuery
 {
-    /// <summary>Gets the committed library revision this query instance observes.</summary>
-    long LibraryRevision { get; }
-
     /// <summary>Returns recent/continue and discover candidates in stable order.</summary>
     Task<LibraryInsightsSnapshot> GetHomeAsync(
         LibraryInsightsPolicy? policy = null,
@@ -92,21 +89,24 @@ public sealed class SqliteLibraryInsightsQuery : ILibraryInsightsQuery
         """;
 
     private readonly LibraryDatabase database;
+    private readonly string databasePath;
 
     /// <summary>Reads insights from an already-open destination.</summary>
-    public SqliteLibraryInsightsQuery(LibraryDatabase database)
+    public SqliteLibraryInsightsQuery(LibraryDatabase database, string databasePath)
     {
         ArgumentNullException.ThrowIfNull(database);
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         this.database = database;
+        this.databasePath = Path.GetFullPath(databasePath);
     }
 
     /// <summary>Opens a destination once for repeated deliberate Home reads.</summary>
     public static async Task<SqliteLibraryInsightsQuery> OpenAsync(
         string databasePath, CancellationToken cancellationToken = default) =>
-        new(await LibraryDatabase.OpenAsync(databasePath, cancellationToken).ConfigureAwait(false));
+        new(await LibraryDatabase.OpenAsync(databasePath, cancellationToken).ConfigureAwait(false), databasePath);
 
-    /// <inheritdoc/>
-    public long LibraryRevision => database.Revision;
+    /// <summary>Gets the destination's committed storage revision for cache keying.</summary>
+    public long LibraryRevision => LibraryStorageRevision.For(databasePath);
 
     /// <inheritdoc/>
     public Task<LibraryInsightsSnapshot> GetHomeAsync(
@@ -121,7 +121,7 @@ public sealed class SqliteLibraryInsightsQuery : ILibraryInsightsQuery
         ArgumentOutOfRangeException.ThrowIfGreaterThan(continueLimit, LibraryQuery.MaxLimit);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(discoverLimit, LibraryQuery.MaxLimit);
         cancellationToken.ThrowIfCancellationRequested();
-        var revision = database.Revision;
+        var revision = LibraryRevision;
         return database.ReadAsync(
             session => ReadAsync(session, policy, continueLimit, discoverLimit, revision, cancellationToken),
             cancellationToken);

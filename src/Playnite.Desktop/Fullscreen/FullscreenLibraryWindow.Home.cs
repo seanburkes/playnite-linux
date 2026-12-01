@@ -42,7 +42,7 @@ public sealed partial class FullscreenLibraryWindow
         {
             if (provider is CouchLibraryPlugin couch)
             {
-                couch.AttachDatabase(database);
+                couch.AttachDatabase(model.DatabasePath, database);
             }
         }
     }
