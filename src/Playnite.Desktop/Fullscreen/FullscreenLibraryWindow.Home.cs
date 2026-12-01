@@ -276,15 +276,22 @@ public sealed partial class FullscreenLibraryWindow
             {
                 HomeContinueShelf.Focus(NavigationMethod.Directional);
             }
-            else if (focused == Control<Button>("CloseHomeButton"))
+            else if (HomeContinueShelf.IsKeyboardFocusWithin
+                || HomeDiscoverShelf.IsKeyboardFocusWithin
+                || focused == Control<Button>("CloseHomeButton"))
             {
-                FocusHomeShelf();
+                // The Summary action is reachable even when both shelves are empty.
+                Control<Button>("HomeSummaryButton").Focus(NavigationMethod.Directional);
             }
 
             return;
         }
 
-        if (HomeContinueShelf.IsKeyboardFocusWithin && HomeDiscoverShelf.ItemCount > 0)
+        if (focused == Control<Button>("HomeSummaryButton"))
+        {
+            FocusHomeShelf();
+        }
+        else if (HomeContinueShelf.IsKeyboardFocusWithin && HomeDiscoverShelf.ItemCount > 0)
         {
             HomeDiscoverShelf.Focus(NavigationMethod.Directional);
         }
@@ -367,6 +374,12 @@ public sealed partial class FullscreenLibraryWindow
 
         var returnFocus = homeReturnFocus;
         var returnGame = homeReturnGame;
+        if (SummaryPanel.IsVisible)
+        {
+            SummaryPanel.IsVisible = false;
+            Control<StackPanel>("SummaryTopGames").Children.Clear();
+        }
+
         HomePanel.IsVisible = false;
         quickAccessRoutes.Clear();
         homeReturnFocus = null;

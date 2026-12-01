@@ -267,6 +267,13 @@ public sealed class GameSessionExperienceSmokeTests
                 Assert.Equal(ulong.MaxValue, saved!.Value.Playtime);
                 Assert.Equal(3UL, saved.Value.PlayCount);
                 Assert.Equal(time.GetUtcNow().UtcDateTime, saved.Value.LastActivity);
+                var history = Assert.Single(await db.ReadAsync(s => s.SessionHistory.GetAllAsync(), token));
+                Assert.Equal(gameId, history.GameId);
+                Assert.Equal(90UL, history.TrackedSeconds);
+                Assert.Equal(TrackedSessionTerminalState.Completed, history.TerminalState);
+                Assert.Equal(TrackedSessionHistory.LocalProcessSource, history.Source);
+                Assert.Equal(time.GetUtcNow().UtcDateTime, history.EndedUtc);
+                Assert.True(history.EndedUtc > history.StartedUtc);
                 Assert.NotNull(model);
             }, token);
         }
@@ -370,6 +377,13 @@ public sealed class GameSessionExperienceSmokeTests
                 Assert.Contains("degraded", view.FindControl<TextBlock>("PlayStatus")!.Text, StringComparison.OrdinalIgnoreCase);
                 Assert.False(sleepInhibition2.IsHeld);
             }, token);
+
+            var degradedDb = await LibraryDatabase.OpenAsync(degradedDbPath, token);
+            var degradedHistory = Assert.Single(
+                await degradedDb.ReadAsync(s => s.SessionHistory.GetAllAsync(), token));
+            Assert.Equal(degradedId, degradedHistory.GameId);
+            Assert.Equal(0UL, degradedHistory.TrackedSeconds);
+            Assert.Equal(TrackedSessionTerminalState.Degraded, degradedHistory.TerminalState);
         }
         finally
         {

@@ -70,7 +70,7 @@ public sealed partial class FullscreenLibraryWindow
         && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
-        && !HomePanel.IsVisible
+        && !HomePanel.IsVisible && !SummaryPanel.IsVisible
         && (!busy || sessions?.HasActiveSession == true);
 
     private void ToggleQuickAccess()

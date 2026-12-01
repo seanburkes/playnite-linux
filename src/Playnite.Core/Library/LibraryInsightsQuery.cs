@@ -40,6 +40,14 @@ public interface ILibraryInsightsQuery
         int continueLimit = 6,
         int discoverLimit = 6,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns lifetime totals and one bounded local calendar period. Imported lifetime playtime
+    /// is reported separately and never contributes to period-tracked seconds.
+    /// </summary>
+    Task<LibrarySummarySnapshot> GetSummaryAsync(
+        LibrarySummaryRequest request,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -47,7 +55,7 @@ public interface ILibraryInsightsQuery
 /// last-activity index; Discover reads installed-but-unplayed or favorite rows. Linked titles are
 /// collapsed with the existing <c>game_title_link</c> identity before either limit is applied.
 /// </summary>
-public sealed class SqliteLibraryInsightsQuery : ILibraryInsightsQuery
+public sealed partial class SqliteLibraryInsightsQuery : ILibraryInsightsQuery
 {
     private const string ZeroPlayCount = "00000000000000000000";
 

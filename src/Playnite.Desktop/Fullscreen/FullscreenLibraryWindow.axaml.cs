@@ -287,6 +287,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         StartClock();
         await LoadPageAsync(() => model.LoadAsync(lifetime.Token));
         AttachHomeQuery();
+        AttachSummaryQuery();
         if (!lifetime.IsCancellationRequested)
         {
             games.Focus();
@@ -336,7 +337,7 @@ public sealed partial class FullscreenLibraryWindow : Window
         }
         else if (MainMenuPanel.IsVisible || SettingsPanel.IsVisible || NotificationsPanel.IsVisible
             || ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible || QuickAccessPanel.IsVisible
-            || HomePanel.IsVisible)
+            || HomePanel.IsVisible || SummaryPanel.IsVisible)
         {
             var button = args.Key switch
             {
@@ -1682,7 +1683,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         && !GameMenuPanel.IsVisible && !ActionSelectionPanel.IsVisible
         && !FilterPanel.IsVisible && !MainMenuPanel.IsVisible && !SettingsPanel.IsVisible
         && !NotificationsPanel.IsVisible && !GameStatusPanel.IsVisible && !ConfirmationSheet.IsVisible
-        && !QuickAccessPanel.IsVisible && !DetailsScroller.IsVisible && !HomePanel.IsVisible;
+        && !QuickAccessPanel.IsVisible && !DetailsScroller.IsVisible && !HomePanel.IsVisible
+        && !SummaryPanel.IsVisible;
 
     private void OpenMainMenu()
     {
@@ -2066,7 +2068,8 @@ public sealed partial class FullscreenLibraryWindow : Window
 
     private void UpdateSheetState() =>
         Classes.Set("sheet-open", MainMenuPanel.IsVisible || SettingsPanel.IsVisible
-            || NotificationsPanel.IsVisible || QuickAccessPanel.IsVisible || HomePanel.IsVisible);
+            || NotificationsPanel.IsVisible || QuickAccessPanel.IsVisible || HomePanel.IsVisible
+            || SummaryPanel.IsVisible);
 
     private void ClearActionSelectionState()
     {
@@ -2676,6 +2679,10 @@ public sealed partial class FullscreenLibraryWindow : Window
         {
             CloseConfirmation();
         }
+        else if (SummaryPanel.IsVisible)
+        {
+            CloseSummary();
+        }
         else if (HomePanel.IsVisible)
         {
             CloseHome();
@@ -2764,7 +2771,8 @@ public sealed partial class FullscreenLibraryWindow : Window
             status.Text = input.ConnectedCount > 0
                 ? ConfirmationSheet.IsVisible || GameStatusPanel.IsVisible
                     || FilterPanel.IsVisible || ActionSelectionPanel.IsVisible || GameMenuPanel.IsVisible || LibraryActionsPanel.IsVisible
-                    || MainMenuPanel.IsVisible || SettingsPanel.IsVisible || QuickAccessPanel.IsVisible || HomePanel.IsVisible
+                    || MainMenuPanel.IsVisible || SettingsPanel.IsVisible || QuickAccessPanel.IsVisible
+                    || HomePanel.IsVisible || SummaryPanel.IsVisible
                     ? "D-pad Navigate · A Select · B Back"
                     : DetailsScroller.IsVisible
                         ? "Up/Down Scroll · Left/Right Choose action · A Select · B Back"
@@ -2806,6 +2814,8 @@ public sealed partial class FullscreenLibraryWindow : Window
     {
         Control<TextBlock>("ControllerHintText").Text = ConfirmationSheet.IsVisible
             ? "Left / Right: Choose · A / Enter: Confirm · B / Esc: Cancel"
+            : SummaryPanel.IsVisible
+                ? "D-Pad / Tab: Choose period · A / Enter: Select · B / Esc: Back"
             : HomePanel.IsVisible
                 ? "Left / Right: Choose game · Up / Down: Switch shelf · A / Enter: Details · B / Esc: Back"
             : QuickAccessPanel.IsVisible
@@ -2908,6 +2918,13 @@ public sealed partial class FullscreenLibraryWindow : Window
         if (SettingsPanel.IsVisible)
         {
             NavigateSettings(button, focused);
+            return;
+        }
+
+        if (SummaryPanel.IsVisible)
+        {
+            // Summary may sit over the Main Menu; it owns controller input while it is shown.
+            NavigateSummary(button, focused);
             return;
         }
 

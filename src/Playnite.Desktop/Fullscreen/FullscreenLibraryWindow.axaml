@@ -761,6 +761,9 @@
           <StackPanel x:Name="MainMenuActions" Grid.Row="1" Spacing="4">
             <Button x:Name="MainMenuHomeButton" Classes="secondary-cta overlay-menu-item"
                     Content="Home" Click="OnMainMenuHome" AutomationProperties.Name="Home" />
+            <Button x:Name="MainMenuSummaryButton" Classes="secondary-cta overlay-menu-item"
+                    Content="Library summary" Click="OnMainMenuSummary"
+                    AutomationProperties.Name="Library summary" />
             <Button x:Name="SelectRandomGameButton" Classes="secondary-cta overlay-menu-item"
                     Content="Select random game" Click="OnSelectRandomGame" />
             <Button x:Name="MainMenuLibraryActionsButton" Classes="secondary-cta overlay-menu-item"
@@ -807,6 +810,10 @@
           <TextBlock Text="Home" Classes="h1" />
           <TextBlock Text="Continue where you left off, or find something new."
                      Classes="muted" TextWrapping="Wrap" />
+          <Button x:Name="HomeSummaryButton" Classes="secondary-cta overlay-menu-item"
+                  HorizontalAlignment="Left" Margin="0,8,0,0"
+                  Content="Library summary" Click="OnHomeSummary"
+                  AutomationProperties.Name="Library summary. Open library summary" />
         </StackPanel>
         <Button x:Name="CloseHomeButton" DockPanel.Dock="Bottom" Margin="0,16,0,0"
                 Classes="secondary-cta overlay-menu-item" Content="Back to library"
@@ -840,6 +847,107 @@
             <TextBlock x:Name="HomeEmptyText" IsVisible="False" Classes="muted"
                        Text="No recent or suggested games yet." TextWrapping="Wrap" />
             <TextBlock x:Name="HomeStatusText" Classes="muted" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+    <Border x:Name="SummaryOverlay" Grid.RowSpan="6" Margin="32" IsVisible="False"
+            Background="{StaticResource HomeBackdropBrush}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Library summary">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,16">
+          <TextBlock Text="Library summary" Classes="h1" />
+          <TextBlock Text="Lifetime totals and playtime tracked by this installation."
+                     Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+        <Button x:Name="SummaryBackButton" DockPanel.Dock="Bottom" Margin="0,16,0,0"
+                Classes="secondary-cta overlay-menu-item" Content="Back"
+                Click="OnCloseSummary" AutomationProperties.Name="Back from library summary" />
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" Focusable="False">
+          <StackPanel Spacing="20">
+            <StackPanel Spacing="8">
+              <TextBlock Text="LIFETIME" Classes="section-label" />
+              <WrapPanel ItemSpacing="10" LineSpacing="10">
+                <Border CornerRadius="10" Padding="16,12" MinWidth="150"
+                        Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                        BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+                  <StackPanel Spacing="2">
+                    <TextBlock x:Name="SummaryTotalGamesText" FontSize="22" FontWeight="SemiBold"
+                               AutomationProperties.Name="Total games" />
+                    <TextBlock Text="Games" Classes="muted" />
+                  </StackPanel>
+                </Border>
+                <Border CornerRadius="10" Padding="16,12" MinWidth="150"
+                        Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                        BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+                  <StackPanel Spacing="2">
+                    <TextBlock x:Name="SummaryInstalledText" FontSize="22" FontWeight="SemiBold"
+                               AutomationProperties.Name="Installed games" />
+                    <TextBlock Text="Installed" Classes="muted" />
+                  </StackPanel>
+                </Border>
+                <Border CornerRadius="10" Padding="16,12" MinWidth="150"
+                        Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                        BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+                  <StackPanel Spacing="2">
+                    <TextBlock x:Name="SummaryFavoritesText" FontSize="22" FontWeight="SemiBold"
+                               AutomationProperties.Name="Favorite games" />
+                    <TextBlock Text="Favorites" Classes="muted" />
+                  </StackPanel>
+                </Border>
+                <Border CornerRadius="10" Padding="16,12" MinWidth="190"
+                        Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                        BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+                  <StackPanel Spacing="2">
+                    <TextBlock x:Name="SummaryImportedText" FontSize="22" FontWeight="SemiBold"
+                               AutomationProperties.Name="Imported lifetime playtime" />
+                    <TextBlock Text="Imported lifetime" Classes="muted" />
+                  </StackPanel>
+                </Border>
+                <Border CornerRadius="10" Padding="16,12" MinWidth="190"
+                        Background="{DynamicResource ShowcaseCardSurfaceBrush}"
+                        BorderBrush="{DynamicResource PlayniteBorderBrush}" BorderThickness="1">
+                  <StackPanel Spacing="2">
+                    <TextBlock x:Name="SummaryTrackedTotalText" FontSize="22" FontWeight="SemiBold"
+                               AutomationProperties.Name="Tracked lifetime playtime" />
+                    <TextBlock Text="Tracked here" Classes="muted" />
+                  </StackPanel>
+                </Border>
+              </WrapPanel>
+            </StackPanel>
+            <StackPanel Spacing="8">
+              <TextBlock Text="PLAY HISTORY" Classes="section-label" />
+              <WrapPanel ItemSpacing="8" LineSpacing="8">
+                <Button x:Name="SummaryMonthButton" Classes="secondary-cta overlay-menu-item"
+                        Content="Month" Click="OnSummaryMonth"
+                        AutomationProperties.Name="Show monthly summary" />
+                <Button x:Name="SummaryYearButton" Classes="secondary-cta overlay-menu-item"
+                        Content="Year" Click="OnSummaryYear"
+                        AutomationProperties.Name="Show yearly summary" />
+                <Button x:Name="SummaryPreviousButton" Classes="secondary-cta overlay-menu-item"
+                        Content="Previous" Click="OnSummaryPrevious"
+                        AutomationProperties.Name="Previous period" />
+                <Button x:Name="SummaryNextButton" Classes="secondary-cta overlay-menu-item"
+                        Content="Next" Click="OnSummaryNext"
+                        AutomationProperties.Name="Next period" />
+              </WrapPanel>
+              <TextBlock x:Name="SummaryPeriodText" FontWeight="SemiBold"
+                         AutomationProperties.Name="Selected summary period" />
+              <TextBlock x:Name="SummaryTrackedText"
+                         AutomationProperties.Name="Tracked playtime for the selected period" />
+              <TextBlock x:Name="SummarySessionText" Classes="muted"
+                         AutomationProperties.Name="Sessions in the selected period" />
+            </StackPanel>
+            <StackPanel Spacing="8">
+              <TextBlock Text="TOP GAMES" Classes="section-label" />
+              <StackPanel x:Name="SummaryTopGames" Spacing="4" />
+              <TextBlock x:Name="SummaryEmptyText" IsVisible="False" Classes="muted"
+                         Text="No tracked play in this period." TextWrapping="Wrap" />
+            </StackPanel>
+            <TextBlock x:Name="SummaryHonestyText" Classes="muted" TextWrapping="Wrap"
+                       AutomationProperties.Name="Imported history explanation" />
+            <TextBlock x:Name="SummaryStatusText" Classes="muted" TextWrapping="Wrap"
                        AutomationProperties.LiveSetting="Polite" />
           </StackPanel>
         </ScrollViewer>

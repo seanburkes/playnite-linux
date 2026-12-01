@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
@@ -1956,7 +1957,7 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.False(games.IsEffectivelyEnabled);
                     Assert.Contains("Choose option", hintText.Text);
                     Assert.Equal(
-                        ["Home", "Select random game", "Library actions", "Settings", "Notifications", "Switch to desktop", "Exit Playnite"],
+                        ["Home", "Library summary", "Select random game", "Library actions", "Settings", "Notifications", "Switch to desktop", "Exit Playnite"],
                         menuActions.Children.Cast<Button>().Select(button => (string)button.Content!));
                     Assert.All(menuActions.Children.Cast<Button>(),
                         button => Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(button))));
@@ -6497,6 +6498,18 @@ public sealed class FullscreenLibrarySmokeTests
                     Assert.Same(fullscreen.FindControl<Button>("CloseHomeButton"),
                         fullscreen.FocusManager!.GetFocusedElement());
 
+                    // With both shelves empty the Summary action is still on the D-pad path.
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Same(fullscreen.FindControl<Button>("HomeSummaryButton"),
+                        fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.SummaryTask;
+                    Assert.True(fullscreen.FindControl<Border>("SummaryOverlay")!.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.True(home.IsVisible);
+                    Assert.Same(fullscreen.FindControl<Button>("HomeSummaryButton"),
+                        fullscreen.FocusManager.GetFocusedElement());
+
                     fullscreen.HandleController(GamepadButton.Back);
                     Assert.False(home.IsVisible);
                     Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
@@ -6515,6 +6528,391 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task Summary_opens_from_home_and_main_menu_with_lifetime_and_period_history(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-summary-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var alphaId = Guid.NewGuid();
+            var bravoId = Guid.NewGuid();
+            var charlieId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(alphaId, "alpha", "Alpha") { IsInstalled = true, Favorite = true, Playtime = 7200 },
+                new Game(bravoId, "bravo", "Bravo") { IsInstalled = true },
+                new Game(charlieId, "charlie", "Charlie"));
+            var june = new DateTime(2026, 6, 10, 12, 0, 0, DateTimeKind.Utc);
+            await RecordSummarySessionAsync(path, alphaId, june, 3600, token);
+            await RecordSummarySessionAsync(path, bravoId, june.AddDays(10), 1800, token);
+
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            Assert.True(host.RegisterBuiltIn(new CouchLibraryPlugin()));
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1920, Height = 1080 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()))
+                {
+                    SummaryTimeZone = TimeZoneInfo.Utc,
+                    SummaryTimeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero)),
+                    WindowState = WindowState.Normal,
+                    Width = 1920,
+                    Height = 1080,
+                };
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var home = fullscreen.FindControl<Border>("HomeOverlay")!;
+                    var summary = fullscreen.FindControl<Border>("SummaryOverlay")!;
+                    var monthButton = fullscreen.FindControl<Button>("SummaryMonthButton")!;
+                    var yearButton = fullscreen.FindControl<Button>("SummaryYearButton")!;
+                    var previousButton = fullscreen.FindControl<Button>("SummaryPreviousButton")!;
+                    var nextButton = fullscreen.FindControl<Button>("SummaryNextButton")!;
+                    var periodText = fullscreen.FindControl<TextBlock>("SummaryPeriodText")!;
+                    var trackedText = fullscreen.FindControl<TextBlock>("SummaryTrackedText")!;
+                    var sessionText = fullscreen.FindControl<TextBlock>("SummarySessionText")!;
+                    var topGames = fullscreen.FindControl<StackPanel>("SummaryTopGames")!;
+
+                    SelectGame(model, games, "Bravo");
+                    Assert.False(summary.IsVisible);
+                    Assert.Equal(0, fullscreen.SummaryQueryCount);
+
+                    // Home carries a deliberate Summary action.
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    var homeRow = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "Home"));
+                    Click(homeRow);
+                    await fullscreen.HomeTask;
+                    Assert.True(home.IsVisible);
+                    Click(fullscreen.FindControl<Button>("HomeSummaryButton")!);
+                    await fullscreen.SummaryTask;
+
+                    Assert.True(summary.IsVisible);
+                    Assert.True(home.IsVisible);
+                    Assert.False(games.IsEffectivelyEnabled);
+                    Assert.Equal(1, fullscreen.SummaryOpenCount);
+                    Assert.Equal(1, fullscreen.SummaryQueryCount);
+                    Assert.Equal(SummaryNumber(3), fullscreen.FindControl<TextBlock>("SummaryTotalGamesText")!.Text);
+                    Assert.Equal(SummaryNumber(2), fullscreen.FindControl<TextBlock>("SummaryInstalledText")!.Text);
+                    Assert.Equal(SummaryNumber(1), fullscreen.FindControl<TextBlock>("SummaryFavoritesText")!.Text);
+                    Assert.Equal(SummaryDuration(7200), fullscreen.FindControl<TextBlock>("SummaryImportedText")!.Text);
+                    Assert.Equal(SummaryDuration(5400), fullscreen.FindControl<TextBlock>("SummaryTrackedTotalText")!.Text);
+                    Assert.Equal(SummaryMonth(2026, 6), periodText.Text);
+                    Assert.Equal($"Tracked playtime: {SummaryDuration(5400)}", trackedText.Text);
+                    Assert.Equal("2 sessions", sessionText.Text);
+                    var topNames = topGames.Children.OfType<Border>()
+                        .Select(row => (AutomationProperties.GetName(row) ?? string.Empty).Split(':')[0]).ToArray();
+                    Assert.Equal(["Alpha", "Bravo"], topNames);
+                    Assert.Same(monthButton, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // A neighbouring month has no tracked play and the empty state explains it.
+                    Click(previousButton);
+                    await fullscreen.SummaryTask;
+                    Assert.Equal(SummaryMonth(2026, 5), periodText.Text);
+                    Assert.True(fullscreen.FindControl<TextBlock>("SummaryEmptyText")!.IsVisible);
+                    Assert.Contains("0 sessions", sessionText.Text, StringComparison.Ordinal);
+                    // Returning to the cached month does not re-query.
+                    Click(nextButton);
+                    await fullscreen.SummaryTask;
+                    Assert.Equal(SummaryMonth(2026, 6), periodText.Text);
+                    Assert.Equal(2, fullscreen.SummaryQueryCount);
+
+                    // Year mode uses the same explicit timezone.
+                    Click(yearButton);
+                    await fullscreen.SummaryTask;
+                    Assert.Equal(SummaryNumber(2026), periodText.Text);
+                    Assert.True(yearButton.Classes.Contains("active"));
+                    Assert.Equal($"Tracked playtime: {SummaryDuration(5400)}", trackedText.Text);
+                    Assert.Equal(3, fullscreen.SummaryQueryCount);
+
+                    // Back returns to Home and its invoking action.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(summary.IsVisible);
+                    Assert.True(home.IsVisible);
+                    Assert.Same(fullscreen.FindControl<Button>("HomeSummaryButton"),
+                        fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(home.IsVisible);
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+
+                    // The Main Menu offers the same host-owned view and restores its own row.
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+                    Click(fullscreen.FindControl<Button>("MainMenuSummaryButton")!);
+                    await fullscreen.SummaryTask;
+                    Assert.True(summary.IsVisible);
+                    // Default month returns to June and reuses the cached snapshot.
+                    Assert.Equal(SummaryMonth(2026, 6), periodText.Text);
+                    Assert.Equal(3, fullscreen.SummaryQueryCount);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(summary.IsVisible);
+                    Assert.True(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+                    Assert.Same(fullscreen.FindControl<Button>("MainMenuSummaryButton"),
+                        fullscreen.FocusManager.GetFocusedElement());
+
+                    // A committed tracked session advances the revisions; the next open reloads.
+                    await RecordSummarySessionAsync(path, bravoId, june.AddDays(15), 600, token);
+                    Click(fullscreen.FindControl<Button>("MainMenuSummaryButton")!);
+                    await fullscreen.SummaryTask;
+                    Assert.Equal(4, fullscreen.SummaryQueryCount);
+                    Assert.Equal($"Tracked playtime: {SummaryDuration(6000)}", trackedText.Text);
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+                    Assert.Equal("Bravo", Assert.IsType<LibraryRow>(games.SelectedItem).Name);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Summary_is_controller_navigable_from_the_main_menu_and_owns_input_over_it()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-summary-pad-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1280, Height = 720 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()))
+                {
+                    SummaryTimeZone = TimeZoneInfo.Utc,
+                    SummaryTimeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero)),
+                };
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var menu = fullscreen.FindControl<Border>("MainMenuOverlay")!;
+                    var summary = fullscreen.FindControl<Border>("SummaryOverlay")!;
+                    var yearButton = fullscreen.FindControl<Button>("SummaryYearButton")!;
+                    var summaryRow = fullscreen.FindControl<Button>("MainMenuSummaryButton")!;
+
+                    fullscreen.HandleController(GamepadButton.Start);
+                    Assert.True(menu.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(summaryRow, fullscreen.FocusManager!.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.SummaryTask;
+                    Assert.True(summary.IsVisible);
+                    Assert.True(menu.IsVisible);
+                    Assert.Same(fullscreen.FindControl<Button>("SummaryMonthButton"),
+                        fullscreen.FocusManager.GetFocusedElement());
+
+                    // Menu is behind the summary but must not steal D-pad input.
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(yearButton, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.SummaryTask;
+                    Assert.True(yearButton.Classes.Contains("active"));
+
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(summary.IsVisible);
+                    Assert.True(menu.IsVisible);
+                    Assert.Same(summaryRow, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(menu.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Summary_empty_state_and_large_fixture_stay_bounded_and_within_the_navigation_budget()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-summary-large-");
+        try
+        {
+            var emptyPath = Path.Combine(directory.FullName, "empty.sqlite");
+            await using (var emptySession = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication)))
+            {
+                await DispatchAsync(emptySession, async () =>
+                {
+                    using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+                    var model = new LibraryViewModel(emptyPath, host, ownsPlugins: false);
+                    var owner = new Window { Width = 1280, Height = 720 };
+                    var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()))
+                    {
+                        SummaryTimeZone = TimeZoneInfo.Utc,
+                        SummaryTimeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero)),
+                    };
+                    owner.Show();
+                    var closed = fullscreen.RunAsync(owner);
+                    try
+                    {
+                        await fullscreen.OperationTask;
+                        fullscreen.HandleController(GamepadButton.Start);
+                        Click(fullscreen.FindControl<Button>("MainMenuSummaryButton")!);
+                        await fullscreen.SummaryTask;
+                        Assert.True(fullscreen.FindControl<Border>("SummaryOverlay")!.IsVisible);
+                        Assert.Equal(SummaryNumber(0), fullscreen.FindControl<TextBlock>("SummaryTotalGamesText")!.Text);
+                        Assert.True(fullscreen.FindControl<TextBlock>("SummaryEmptyText")!.IsVisible);
+                        Assert.Contains("No playtime has been tracked",
+                            fullscreen.FindControl<TextBlock>("SummaryHonestyText")!.Text, StringComparison.Ordinal);
+                        Assert.Empty(fullscreen.FindControl<StackPanel>("SummaryTopGames")!.Children);
+                        fullscreen.HandleController(GamepadButton.Back);
+                        Assert.True(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+                    }
+                    finally
+                    {
+                        fullscreen.Close();
+                        await closed;
+                        owner.Close();
+                    }
+                }, token);
+            }
+
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var seeded = Enumerable.Range(0, 10_000)
+                .Select(index => new Game(Guid.NewGuid(), $"local-{index}", $"Game {index:D5}") { IsInstalled = true })
+                .ToArray();
+            await SeedFullscreenGamesAsync(path, token, seeded);
+            for (var index = 0; index < 8; index++)
+            {
+                await RecordSummarySessionAsync(path, seeded[index].Id,
+                    new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc).AddHours(index), 60 + (ulong)index * 10, token);
+            }
+
+            await using var largeSession = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(largeSession, async () =>
+            {
+                using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen);
+                var model = new LibraryViewModel(path, host, ownsPlugins: false);
+                var owner = new Window { Width = 1920, Height = 1080 };
+                var fullscreen = new FullscreenLibraryWindow(model, new SteamPlayRequest(new Opener()))
+                {
+                    SummaryTimeZone = TimeZoneInfo.Utc,
+                    SummaryTimeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero)),
+                };
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, fullscreen.SummaryQueryCount);
+                    fullscreen.HandleController(GamepadButton.Start);
+                    var summaryButton = fullscreen.FindControl<Button>("MainMenuSummaryButton")!;
+                    var first = Stopwatch.StartNew();
+                    Click(summaryButton);
+                    await fullscreen.SummaryTask;
+                    first.Stop();
+                    Console.WriteLine($"Summary first open (ms): {first.Elapsed.TotalMilliseconds:F2}");
+                    Assert.True(first.Elapsed.TotalMilliseconds < 100,
+                        $"Summary first open took {first.Elapsed.TotalMilliseconds:F2} ms.");
+                    Assert.True(fullscreen.FindControl<Border>("SummaryOverlay")!.IsVisible);
+                    Assert.Equal(SummaryNumber(10000), fullscreen.FindControl<TextBlock>("SummaryTotalGamesText")!.Text);
+                    var topGames = fullscreen.FindControl<StackPanel>("SummaryTopGames")!;
+                    Assert.InRange(topGames.Children.Count, 1, LibrarySummaryLimits.MaxTopGames);
+                    Assert.True(fullscreen.SummaryCacheEntryCount <= 8);
+
+                    // Back to the menu and reopen the same cached period inside one navigation frame.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    var warm = Stopwatch.StartNew();
+                    Click(fullscreen.FindControl<Button>("MainMenuSummaryButton")!);
+                    await fullscreen.SummaryTask;
+                    warm.Stop();
+                    Console.WriteLine($"Summary warm open (ms): {warm.Elapsed.TotalMilliseconds:F2}");
+                    Assert.True(warm.Elapsed.TotalMilliseconds < 33,
+                        $"Summary warm open took {warm.Elapsed.TotalMilliseconds:F2} ms.");
+                    Assert.Equal(LibrarySummaryLimits.MaxTopGames, topGames.Children.Count);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task RecordSummarySessionAsync(
+        string path, Guid gameId, DateTime startedUtc, ulong seconds, CancellationToken token)
+    {
+        var database = await LibraryDatabase.OpenAsync(path, token);
+        await database.WriteAsync(
+            session => session.SessionHistory.RecordAsync(
+                new TrackedSessionHistory(
+                    Guid.NewGuid(), gameId, startedUtc, startedUtc.AddSeconds(seconds), seconds,
+                    TrackedSessionTerminalState.Completed, TrackedSessionHistory.LocalProcessSource),
+                startedUtc.AddSeconds(seconds)),
+            token);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private static string SummaryNumber(int value) => value.ToString(CultureInfo.CurrentCulture);
+
+    private static string SummaryMonth(int year, int month) =>
+        new DateTime(year, month, 1).ToString("MMMM yyyy", CultureInfo.CurrentCulture);
+
+    private static string SummaryDuration(ulong seconds)
+    {
+        if (seconds < 60)
+        {
+            return SummaryPlural(seconds, "second");
+        }
+
+        var minutes = seconds / 60;
+        if (minutes < 60)
+        {
+            return SummaryPlural(minutes, "minute");
+        }
+
+        var hours = minutes / 60;
+        return minutes % 60 == 0
+            ? SummaryPlural(hours, "hour")
+            : $"{SummaryPlural(hours, "hour")} {SummaryPlural(minutes % 60, "minute")}";
+    }
+
+    private static string SummaryPlural(ulong value, string unit) =>
+        $"{value.ToString(CultureInfo.CurrentCulture)} {unit}{(value == 1 ? string.Empty : "s")}";
 
     private static async Task InFullscreenWithHeroAsync(
         PluginHost host, Func<FullscreenLibraryWindow, Task> action, CancellationToken token)
