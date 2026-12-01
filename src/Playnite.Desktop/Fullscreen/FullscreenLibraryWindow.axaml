@@ -107,7 +107,9 @@
               <TextBlock x:Name="ShowcaseDetailsUpdate" Classes="muted"
                          Text="{Binding UpdateStatusDetail}"
                          IsVisible="{Binding HasUpdateStatus}"
-                         AutomationProperties.Name="{Binding UpdateStatusAutomationName}" />
+                         ToolTip.Tip="Local Steam manifest evidence from the last sync this session; not an online update check."
+                         AutomationProperties.Name="{Binding UpdateStatusAutomationName}"
+                         AutomationProperties.HelpText="Local Steam manifest evidence from the last sync this session; not an online update check." />
             </WrapPanel>
           </StackPanel>
           <WrapPanel ItemSpacing="32" LineSpacing="8">
@@ -229,7 +231,9 @@
                 <TextBlock x:Name="CompactDetailsUpdate" Classes="muted"
                            Text="{Binding UpdateStatusDetail}"
                            IsVisible="{Binding HasUpdateStatus}"
-                           AutomationProperties.Name="{Binding UpdateStatusAutomationName}" />
+                           ToolTip.Tip="Local Steam manifest evidence from the last sync this session; not an online update check."
+                           AutomationProperties.Name="{Binding UpdateStatusAutomationName}"
+                           AutomationProperties.HelpText="Local Steam manifest evidence from the last sync this session; not an online update check." />
               </WrapPanel>
             </StackPanel>
             <WrapPanel ItemSpacing="28" LineSpacing="8">

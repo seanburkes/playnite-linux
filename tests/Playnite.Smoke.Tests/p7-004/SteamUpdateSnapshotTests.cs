@@ -44,6 +44,11 @@ public sealed class SteamUpdateSnapshotTests
         var store = new SteamUpdateSnapshotStore();
         store.ApplyDiscovery(new SteamSyncDiscovery(apps, [], [], true));
         Assert.Equal(SteamUpdateDisplayState.UpdatePending, store.Current.Find(20)!.DisplayState);
+        // A discovery that observed nothing is not evidence for the old app set; the previous
+        // snapshot must not keep claiming a state for an app it no longer saw.
+        store.ApplyDiscovery(SteamSyncDiscovery.Empty(false));
+        Assert.Null(store.Current.Find(20));
+        store.ApplyDiscovery(new SteamSyncDiscovery(apps, [], [], true));
         store.Clear();
         Assert.Null(store.Current.Find(20));
     }
@@ -54,21 +59,27 @@ public sealed class SteamUpdateSnapshotTests
         var pending = new LibraryRow(Guid.NewGuid(), "Pending", "20")
         {
             IsSteam = true,
+            IsInstalled = true,
             UpdateState = SteamUpdateDisplayState.UpdatePending,
             SteamLastUpdated = InstalledUpdated,
         };
         Assert.Equal("Update pending", pending.UpdateStatusDisplay);
-        Assert.Equal("Update pending · manifest 2023-11-14", pending.UpdateStatusDetail);
+        Assert.Equal("Update pending · last updated 2023-11-14", pending.UpdateStatusDetail);
         Assert.Equal("Steam update status: Update pending", pending.UpdateStatusAutomationName);
 
         var unknown = new LibraryRow(Guid.NewGuid(), "Unknown", "30")
         {
             IsSteam = true,
+            IsInstalled = true,
             UpdateState = SteamUpdateDisplayState.Unknown,
             SteamLastUpdated = InstalledUpdated,
         };
         Assert.Equal("Unknown", unknown.UpdateStatusDisplay);
         Assert.Equal("Unknown", unknown.UpdateStatusDetail);
+
+        var removed = new LibraryRow(Guid.NewGuid(), "Removed", "40") { IsSteam = true };
+        Assert.False(removed.HasUpdateStatus);
+        Assert.Equal(string.Empty, removed.UpdateStatusDisplay);
 
         var local = new LibraryRow(Guid.NewGuid(), "Local", "local") { IsInstalled = true };
         Assert.False(local.HasUpdateStatus);

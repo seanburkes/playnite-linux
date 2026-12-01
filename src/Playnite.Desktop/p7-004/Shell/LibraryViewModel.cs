@@ -39,11 +39,18 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
 
     internal SteamUpdateDisplayState UpdateState { get; init; }
 
+    internal bool HasUpdateEvidence { get; init; }
+
     public DateTimeOffset? SteamLastUpdated { get; init; }
 
-    public bool HasUpdateStatus => IsSteam;
+    /// <summary>
+    /// An installed Steam game always has an update answer (unknown until a sync, then pending or
+    /// up to date). An uninstalled game only carries one when a manifest was actually observed, so
+    /// an imported or removed row does not invent an update state it never had.
+    /// </summary>
+    public bool HasUpdateStatus => IsSteam && (IsInstalled || HasUpdateEvidence);
 
-    public string UpdateStatusDisplay => IsSteam
+    public string UpdateStatusDisplay => HasUpdateStatus
         ? SteamUpdateStatusText.Label(UpdateState)
         : string.Empty;
 
@@ -62,7 +69,7 @@ public sealed record LibraryRow(Guid Id, string Name, string GameId)
 
             var label = UpdateStatusDisplay;
             return UpdateState != SteamUpdateDisplayState.Unknown && SteamLastUpdated is { } updated
-                ? string.Create(CultureInfo.InvariantCulture, $"{label} · manifest {updated.UtcDateTime:yyyy-MM-dd}")
+                ? string.Create(CultureInfo.InvariantCulture, $"{label} · last updated {updated.UtcDateTime:yyyy-MM-dd}")
                 : label;
         }
     }
@@ -1420,6 +1427,7 @@ public sealed class LibraryViewModel
             Hidden = game.Hidden,
             IsSteam = isSteam,
             UpdateState = steamUpdate?.DisplayState ?? SteamUpdateDisplayState.Unknown,
+            HasUpdateEvidence = steamUpdate is not null,
             SteamLastUpdated = steamUpdate?.LastUpdated,
             PlaytimeSeconds = game.Playtime,
             PlayCount = game.PlayCount,

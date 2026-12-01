@@ -23,6 +23,7 @@ using Playnite.Desktop.Plugins;
 using Playnite.Desktop.Themes;
 using Playnite.Platform.Sessions;
 using Playnite.SDK;
+using Playnite.Steam.Sync;
 
 namespace Playnite.Desktop.Shell;
 
@@ -1435,7 +1436,7 @@ public sealed partial class LibraryGridView : UserControl
                 library,
                 "Syncing Steam library…",
                 "Steam sync",
-                steamSync.SyncAsync,
+                (dbPath, ct) => SyncCustomSteamAsync(library, dbPath, ct),
                 LibrarySteamSyncRunner.FormatSummary,
                 result => result.Reconciled
                     ? library.TryPublishSessionEventAsync(PluginEvents.LibrarySynced, Guid.Empty, StoreCatalog.SteamPluginId, CancellationToken.None)
@@ -1448,6 +1449,22 @@ public sealed partial class LibraryGridView : UserControl
                 result => result.Summary);
         SyncTask = task;
         await ObserveUiTaskAsync(task, "steam sync").ConfigureAwait(true);
+    }
+
+    private async Task<SteamSyncResult> SyncCustomSteamAsync(
+        LibraryViewModel library,
+        string databasePath,
+        CancellationToken cancellationToken)
+    {
+        var result = await steamSync.SyncAsync(databasePath, cancellationToken).ConfigureAwait(true);
+        // A caller-supplied runner records its own evidence. Copy it into the view model's store
+        // before the post-sync reload so this path shows the same session state as the plugin path.
+        if (steamSync is LibrarySteamSyncRunner runner)
+        {
+            library.SteamUpdates.ApplySnapshot(runner.Updates.Current);
+        }
+
+        return result;
     }
 
     private async void OnSyncHeroicClicked(object? sender, RoutedEventArgs eventArgs)
@@ -2356,7 +2373,7 @@ public sealed partial class LibraryGridView : UserControl
         {
             try
             {
-                var steamResult = await steamSync.SyncAsync(library.DatabasePath, token).ConfigureAwait(true);
+                var steamResult = await SyncCustomSteamAsync(library, library.DatabasePath, token).ConfigureAwait(true);
                 var summary = LibrarySteamSyncRunner.FormatSummary(steamResult);
                 if (steamResult.Reconciled)
                 {

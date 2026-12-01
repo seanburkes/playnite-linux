@@ -92,7 +92,14 @@ internal sealed class SteamUpdateSnapshotStore
     public void ApplyDiscovery(SteamSyncDiscovery discovery)
     {
         ArgumentNullException.ThrowIfNull(discovery);
-        Volatile.Write(ref current, SteamUpdateSnapshot.FromApps(discovery.Apps));
+        ApplySnapshot(SteamUpdateSnapshot.FromApps(discovery.Apps));
+    }
+
+    /// <summary>Copies evidence recorded by a sync the caller already ran on another runner.</summary>
+    public void ApplySnapshot(SteamUpdateSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        Volatile.Write(ref current, snapshot);
     }
 
     public void Clear() => Volatile.Write(ref current, SteamUpdateSnapshot.Empty);
