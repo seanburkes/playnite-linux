@@ -49,6 +49,7 @@ internal static class SchemaMigrator
                 2 => LibrarySchema.Version2,
                 3 => LibrarySchema.Version3,
                 4 => LibrarySchema.Version4,
+                5 => LibrarySchema.Version5,
                 _ => throw new InvalidDataException($"No migration is defined for schema version {version}."),
             })).ConfigureAwait(false);
             checkpoint?.Invoke(version, MigrationStage.AfterSql);

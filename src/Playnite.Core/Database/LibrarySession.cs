@@ -20,12 +20,16 @@ public sealed class LibrarySession
         this.transaction = transaction;
         this.cancellationToken = cancellationToken;
         Games = new GameRepository(this);
+        SessionHistory = new SessionHistoryRepository(this);
         Titles = new LibraryTitleRepository(this);
         StoreMetadata = new StoreMetadataRepository(this);
     }
 
     /// <summary>Games, including their ordered dependent rows.</summary>
     public GameRepository Games { get; }
+
+    /// <summary>Raw locally tracked session intervals and their aggregate write.</summary>
+    public SessionHistoryRepository SessionHistory { get; }
 
     public LibraryTitleRepository Titles { get; }
 

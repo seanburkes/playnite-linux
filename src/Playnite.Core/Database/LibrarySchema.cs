@@ -89,6 +89,34 @@ internal static class LibrarySchema
         CREATE INDEX game_region_item ON game_region(ItemId);
         """;
 
+    // Raw locally tracked intervals. Imported lifetime playtime stays on game.Playtime; this
+    // table only ever holds play confirmed by this installation, so period totals never borrow
+    // imported history. The identity is the session idempotency key. Game deletion cascades, and
+    // both insert and delete advance the single-row revision used to invalidate summary caches.
+    internal const string Version5 = """
+        CREATE TABLE session_history (
+            Id TEXT PRIMARY KEY NOT NULL CHECK(length(Id)=36 AND Id=lower(Id)),
+            GameId TEXT NOT NULL REFERENCES game(Id) ON DELETE CASCADE,
+            StartedUtc TEXT NOT NULL,
+            EndedUtc TEXT NOT NULL,
+            TrackedSeconds TEXT NOT NULL CHECK(length(TrackedSeconds)=20 AND TrackedSeconds NOT GLOB '*[^0-9]*'),
+            TerminalState TEXT NOT NULL CHECK(TerminalState IN ('completed','stopped','crashed','degraded','unknown')),
+            Source TEXT NOT NULL CHECK(length(Source)>0),
+            RecordedUtc TEXT NOT NULL,
+            CHECK(EndedUtc >= StartedUtc));
+        CREATE INDEX session_history_game ON session_history(GameId);
+        CREATE INDEX session_history_started ON session_history(StartedUtc);
+        CREATE INDEX session_history_ended ON session_history(EndedUtc);
+        CREATE TABLE session_history_state (
+            Id INTEGER PRIMARY KEY CHECK(Id = 1),
+            Revision INTEGER NOT NULL CHECK(Revision >= 0));
+        INSERT INTO session_history_state(Id, Revision) VALUES (1, 0);
+        CREATE TRIGGER session_history_insert AFTER INSERT ON session_history
+            BEGIN UPDATE session_history_state SET Revision = Revision + 1 WHERE Id = 1; END;
+        CREATE TRIGGER session_history_delete AFTER DELETE ON session_history
+            BEGIN UPDATE session_history_state SET Revision = Revision + 1 WHERE Id = 1; END;
+        """;
+
     internal const string Version4 = """
         CREATE TABLE library_title_preference (
             Id INTEGER PRIMARY KEY CHECK(Id = 1),
