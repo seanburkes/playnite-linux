@@ -13,6 +13,7 @@ from classify_changes import (
     PORT_INDEX_BOT_EMAIL,
     PORT_INDEX_BOT_SUBJECT,
     classify,
+    classify_packaging,
     classify_paths,
     repository_protected_paths,
 )
@@ -144,6 +145,93 @@ class ClassifierTests(unittest.TestCase):
             )
 
 
+class PackagingSensitivityTests(unittest.TestCase):
+    def assert_sensitive(self, paths, expected):
+        sensitive, reason = classify_packaging(paths)
+        self.assertEqual(expected, sensitive, reason)
+        return reason
+
+    def test_packaging_inputs_are_sensitive(self):
+        for path in (
+            ".github/workflows/packaging.yml",
+            ".github/workflows/release.yml",
+            ".github/workflows/packaging-nightly.yml",
+            "packaging/assemble.sh",
+            "packaging/AppRun",
+            "packaging/io.github.playnite_linux.Playnite.json",
+            "packaging/flatpak-runtime-lock.json",
+            "packaging/verify-flatpak.py",
+            "Directory.Packages.props",
+            "Directory.Build.props",
+            "Directory.Build.targets",
+            "global.json",
+            "Playnite.slnx",
+            "src/Playnite.Cli/Program.cs",
+            "src/Playnite.Desktop/App.axaml",
+            "src/Playnite.Platform.Linux/NativeMethods.cs",
+            "tools/p5-008-launch/Playnite.Launch.csproj",
+            "tools/p5-008-steam-portal/Playnite.Steam.Import.csproj",
+            "tools/p5-008/SteamAcceptance/SteamAcceptance.csproj",
+        ):
+            with self.subTest(path=path):
+                self.assert_sensitive([path], True)
+
+    def test_published_source_change_is_sensitive(self):
+        self.assert_sensitive(["src/Playnite.Core/Game.cs"], True)
+
+    def test_documentation_is_not_packaging_sensitive(self):
+        for path in (
+            "README.md",
+            "AGENTS.md",
+            "docs/port/04-VERIFICATION.md",
+            "docs/port/units/p4-001.queue.tsv",
+            "docs/formal/LibraryImport.tla",
+        ):
+            with self.subTest(path=path):
+                self.assert_sensitive([path], False)
+
+    def test_tests_and_ci_scripts_are_not_packaging_sensitive(self):
+        for path in (
+            "tests/Playnite.Core.Tests/GameTests.cs",
+            "tests/fixtures/v10/library.json",
+            "scripts/ci/classify_changes.py",
+            "scripts/port/build_port_index.py",
+            ".agents/skills/example/SKILL.md",
+        ):
+            with self.subTest(path=path):
+                self.assert_sensitive([path], False)
+
+    def test_workflow_and_unknown_paths_fail_closed(self):
+        for path in (
+            ".github/workflows/linux-ci.yml",
+            ".github/CODEOWNERS",
+            "notes.md",
+            "random.txt",
+            "newtopdir/file",
+            "spikes/experiment/notes.md",
+        ):
+            with self.subTest(path=path):
+                self.assert_sensitive([path], True)
+
+    def test_empty_and_unsafe_change_sets_fail_closed(self):
+        self.assert_sensitive([], True)
+        self.assert_sensitive(["/etc/passwd"], True)
+        self.assert_sensitive(["docs/../src/Playnite.Core/Game.cs"], True)
+
+    def test_mixed_documentation_and_source_is_sensitive(self):
+        self.assert_sensitive([
+            "docs/port/04-VERIFICATION.md",
+            "src/Playnite.Core/Game.cs",
+        ], True)
+
+    def test_docs_only_change_set_is_not_packaging_sensitive(self):
+        self.assert_sensitive([
+            "docs/port/04-VERIFICATION.md",
+            "docs/port/units/p4-001.queue.tsv",
+            "README.md",
+        ], False)
+
+
 class ClassifierCliTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -188,8 +276,15 @@ class ClassifierCliTests(unittest.TestCase):
         values = self.run_classifier()
         self.assertEqual("true", values["docs_only"])
         self.assertEqual(DOCS_ONLY, values["classification"])
+        self.assertEqual("false", values["packaging_sensitive"])
 
-    def test_cli_mixed_diff_is_full(self):
+    def test_cli_test_only_diff_is_not_packaging_sensitive(self):
+        self.commit("tests", {"tests/Playnite.Core.Tests/GameTests.cs": "test\n"})
+        values = self.run_classifier()
+        self.assertEqual(FULL, values["classification"])
+        self.assertEqual("false", values["packaging_sensitive"])
+
+    def test_cli_mixed_diff_is_full_and_sensitive(self):
         self.commit("mixed", {
             "docs/port/04-VERIFICATION.md": "docs\n",
             "src/Playnite.Core/Game.cs": "code\n",
@@ -197,16 +292,19 @@ class ClassifierCliTests(unittest.TestCase):
         values = self.run_classifier()
         self.assertEqual("false", values["docs_only"])
         self.assertEqual(FULL, values["classification"])
+        self.assertEqual("true", values["packaging_sensitive"])
 
-    def test_cli_empty_diff_is_full(self):
+    def test_cli_empty_diff_is_full_and_sensitive(self):
         values = self.run_classifier(head=self.base)
         self.assertEqual("false", values["docs_only"])
         self.assertEqual(FULL, values["classification"])
+        self.assertEqual("true", values["packaging_sensitive"])
 
-    def test_cli_missing_base_is_full(self):
+    def test_cli_missing_base_is_full_and_sensitive(self):
         self.commit("documentation", {"docs/port/04-VERIFICATION.md": "docs\n"})
         values = self.run_classifier(base="")
         self.assertEqual("false", values["docs_only"])
+        self.assertEqual("true", values["packaging_sensitive"])
 
     def test_cli_port_index_bot_commit(self):
         self.commit(
@@ -229,7 +327,8 @@ class WorkflowFastPathTests(unittest.TestCase):
 
     def test_required_workflows_classify_instead_of_path_filtering(self):
         for name in ("linux-ci.yml", "packaging.yml", "plan-guards.yml",
-                     "port-unit-guard.yml"):
+                     "port-unit-guard.yml", "packaging-nightly.yml",
+                     "release.yml"):
             with self.subTest(workflow=name):
                 text = self.workflow(name)
                 self.assertNotIn("\n    paths:", text)
@@ -240,26 +339,61 @@ class WorkflowFastPathTests(unittest.TestCase):
 
     def test_fast_path_jobs_report_success_instead_of_disappearing(self):
         linux = self.workflow("linux-ci.yml")
-        packaging = self.workflow("packaging.yml")
         guards = self.workflow("plan-guards.yml")
         self.assertIn("steps.changes.outputs.docs_only != 'true'", linux)
         self.assertIn("steps.changes.outputs.docs_only == 'true'", linux)
-        self.assertIn("steps.changes.outputs.docs_only != 'true'", packaging)
-        self.assertIn("steps.changes.outputs.docs_only == 'true'", packaging)
         self.assertIn("steps.changes.outputs.docs_only != 'true'", guards)
         self.assertIn("steps.changes.outputs.docs_only == 'true'", guards)
-        for name in ("AppImage packaging smoke", "Flatpak packaging smoke"):
-            self.assertIn(name, packaging)
         for name in ("guard-inventory", "inventory-and-parity", "formal"):
             self.assertIn(name, guards)
         self.assertIn("unit-evidence", self.workflow("port-unit-guard.yml"))
+
+    def test_required_packaging_contexts_report_on_every_pull_request(self):
+        packaging = self.workflow("packaging.yml")
+        self.assertIn("packaging_sensitive", packaging)
+        self.assertIn("needs.classify.outputs.sensitive", packaging)
+        for name in ("AppImage packaging smoke", "Flatpak packaging smoke"):
+            self.assertIn(name, packaging)
+        # The required x64 jobs run on every PR and report success explicitly.
+        self.assertIn("name: Packaging not required for this change", packaging)
+        self.assertIn("if: needs.classify.outputs.sensitive != 'true'", packaging)
+        # The advisory ARM64 jobs are skipped without a runner unless sensitive.
+        self.assertIn("package-arm64:", packaging)
+        self.assertIn("if: needs.classify.outputs.sensitive == 'true'", packaging)
+        for name in ("AppImage ARM64 packaging smoke",
+                     "Flatpak ARM64 packaging smoke"):
+            self.assertIn(name, packaging)
+        self.assertNotIn("continue-on-error", packaging)
+
+    def test_nightly_runs_the_full_packaging_matrix_and_fails_visibly(self):
+        nightly = self.workflow("packaging-nightly.yml")
+        self.assertIn("schedule:", nightly)
+        self.assertIn("workflow_dispatch:", nightly)
+        self.assertIn("uses: ./.github/workflows/packaging.yml", nightly)
+        self.assertIn("force_full: true", nightly)
+        self.assertIn("needs.packaging.result", nightly)
+        self.assertIn("exit 1", nightly)
+
+    def test_release_builds_complete_artifacts_only_for_tags_or_manual(self):
+        release = self.workflow("release.yml")
+        self.assertIn("tags:", release)
+        self.assertIn('"v*"', release)
+        self.assertIn("workflow_dispatch:", release)
+        self.assertIn("uses: ./.github/workflows/packaging.yml", release)
+        self.assertIn("force_full: true", release)
+        self.assertIn("SHA256SUMS", release)
+        self.assertIn("sha256sum", release)
+        self.assertIn("actions/upload-artifact@v4", release)
+        self.assertNotIn("pull_request", release)
 
     def test_bot_commit_is_marked_skip_and_nightly_verifies_main(self):
         self.assertIn("[skip ci]", self.workflow("port-index.yml"))
         nightly = self.workflow("full-verify.yml")
         self.assertIn("schedule:", nightly)
-        for workflow in ("linux-ci.yml", "packaging.yml", "plan-guards.yml"):
+        for workflow in ("linux-ci.yml", "plan-guards.yml"):
             self.assertIn(f"uses: ./.github/workflows/{workflow}", nightly)
+        self.assertIn("uses: ./.github/workflows/packaging.yml",
+                      self.workflow("packaging-nightly.yml"))
 
 
 if __name__ == "__main__":

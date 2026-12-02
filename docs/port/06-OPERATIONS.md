@@ -215,6 +215,9 @@ remain in `plan-guards.yml`; they are not duplicated in the build workflow.
 | Workflow / check | Runner | Trigger and guarantee |
 | --- | --- | --- |
 | `linux-ci` / `linux-build-and-test` | `ubuntu-24.04`, Python 3.12 | Test the result policy, restore `Playnite.slnx` in locked mode, build Release, and run every project under `tests/` on PR and `main` push events. Restore/build warnings and xUnit skipped/warned tests fail; the bounded empty-scaffold policy below applies before the new-suite baseline is recorded, then the committed baseline is a ratchet. A proven docs-only change runs the policy self-tests and reports success without the compile/test body. The dormant `merge_group` trigger would run the same job if a queue exists. |
+| `packaging` / `AppImage packaging smoke`, `Flatpak packaging smoke` | `ubuntu-24.04` | Required on every PR. A `packaging-scope` job runs the base-commit classifier; a non-packaging change set (ordinary docs, tests, `scripts/`, `.agents/`) reports success through an explicit early exit without publishing or packaging, and a packaging-sensitive change set runs the full x64 smoke. The advisory `AppImage ARM64 packaging smoke` and `Flatpak ARM64 packaging smoke` jobs run only for a packaging-sensitive change set and otherwise report as skipped without an ARM runner. |
+| `packaging-nightly` / `packaging` | `ubuntu-24.04`, `ubuntu-24.04-arm` | Schedule `43 6 * * *` and manual dispatch. Forces the complete four-job AppImage/Flatpak x64/ARM64 matrix and fails the run visibly if any job fails. |
+| `release` / `release checksums` | `ubuntu-24.04` | Version-tag push (`v*`) or manual dispatch only. Reuses `packaging.yml` with `force_full: true`, uploads the complete AppImage/Flatpak x64/ARM64 set, and emits a `SHA256SUMS` artifact. Signing is deliberately absent; see [CI packaging scope](CI-PACKAGING-SCOPE.md). |
 | `plan-guards` / `inventory-and-parity` | `ubuntu-latest` | Reproduce inventory, validate parity, run port-index generator tests, validate shard history, and reject aggregate edits on PRs. Also enforce immutable `legacy/`/`oracle-lock/` and the protected-path `oracle-change` gate. The dormant `merge_group` trigger is retained for a future organization-owned repository. |
 | `plan-guards` / `formal` | `ubuntu-latest`, Temurin 21 | Run `scripts/formal/run_tlc.sh` for the existing formal models. A docs-only change reports success after a short no-op; the nightly `full-verify` run always runs the models. |
 | `legacy-oracle` / `windows-oracle` | `windows-latest`, x86 Release | Existing oracle-path PR filters, `oracle-*` tags, or manual dispatch. Verify pinned Playnite.Deps, build frozen v10, byte-compare manifest goldens with a negative probe, run NUnit via VSTest, and retain TRX/counts. |
@@ -228,13 +231,16 @@ Require exactly these seven contexts on every PR: `inventory-and-parity`, `forma
 required reviews. The required workflows never use workflow-level `paths` filters, which would
 leave a context pending; `scripts/ci/classify_changes.py` instead selects a docs-only fast path
 inside each job and fails closed to the full path for code, protected, unknown or empty diffs.
-The `legacy-oracle`, `settings-library-oracle` and `windows-fixture-validation` jobs are
-path-filtered additional checks: they run when their paths change, so they are not required
-contexts (an untriggered workflow would stay pending). The aggregate writer is a post-merge
-check, not a PR check; its bot commit carries `[skip ci]`, and the scheduled `full-verify`
-workflow re-runs the full suite, packaging matrix, formal models and guards on `main` nightly.
-These are the required-check names for repository configuration; this document does not change
-branch protection.
+The required packaging contexts additionally use the classifier's `packaging_sensitive` output:
+they report a logged success without building for a non-packaging change set, and ARM64 is
+nightly/release-only unless the change set is packaging-sensitive. The `legacy-oracle`,
+`settings-library-oracle` and `windows-fixture-validation` jobs are path-filtered additional
+checks: they run when their paths change, so they are not required contexts (an untriggered
+workflow would stay pending). The aggregate writer is a post-merge check, not a PR check; its
+bot commit carries `[skip ci]`, and the scheduled `full-verify` workflow re-runs the full
+`linux-ci` suite, formal models and guards on `main` nightly while `packaging-nightly` runs the
+complete four-job packaging matrix. `release` is tag/manual only. These are the required-check
+names for repository configuration; this document does not change branch protection.
 
 #### Merge queue and up-to-date policy
 

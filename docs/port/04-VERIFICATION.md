@@ -175,12 +175,25 @@ Independence is structural, not cultural. The mechanisms that carry it are:
   `guard-inventory` and `unit-evidence` run for real; and the packaging and `formal` contexts
   report success after a short explained no-op. Every other change runs the unchanged full
   path.
+- Packaging is scoped separately from the compile/test fast path. The classifier also emits
+  `packaging_sensitive`: source, tools, packaging manifests/scripts, build props, dependency and
+  runtime locks, workflow changes, unknown paths and empty diffs are sensitive; ordinary
+  documentation, tests, `scripts/` and `.agents/` are not. The required x64
+  `AppImage packaging smoke` and `Flatpak packaging smoke` contexts still run on every PR, but a
+  non-sensitive change set reports success through an explicit logged early exit. The advisory
+  ARM64 smoke jobs run only for a packaging-sensitive change set and otherwise report as
+  skipped without a runner. The complete four-job matrix runs nightly in `packaging-nightly`
+  and for a release. The exact path list, fail-closed rules and measured cost of the split are
+  in [CI packaging scope](CI-PACKAGING-SCOPE.md).
 - The `port-index` bot aggregate commit carries `[skip ci]`, so generated docs do not trigger
   a second full suite. The writer still validates shards and rebuilds the aggregates before it
   commits. A scheduled `full-verify` workflow runs on `main` every night: the full `linux-ci`
-  suite, the full four-job packaging matrix, `plan-guards` (including `formal`), and an explicit
-  result check that fails the run if any of them fails. Human `main` pushes and pull requests
-  stay on the full path unless the classifier proves the diff is docs-only.
+  suite, `plan-guards` (including `formal`), and an explicit result check that fails the run if
+  either fails. A separate scheduled `packaging-nightly` workflow runs the complete four-job
+  packaging matrix and fails visibly. Human `main` pushes and pull requests stay on the full
+  path unless the classifier proves a narrower safe path. Complete release artifacts are built
+  only by the `release` workflow on a `v*` tag or manual dispatch; normal PR work never builds a
+  release.
 - Strict/up-to-date is intentionally off because a GitHub merge queue is unavailable for this
   user-owned repository. Residual risk: a PR whose head was tested against an older `main` can
   merge; the post-merge `linux-ci` run on `main` is the backstop, so the regression is caught
