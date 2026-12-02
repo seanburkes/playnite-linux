@@ -1058,7 +1058,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         var previousBand = appliedCompactLayout is { Compact: true, Band: var applied }
             ? applied
             : (FullscreenCompactBand?)null;
-        var band = FullscreenCompactLayout.Resolve(Bounds.Width, Bounds.Height, RenderScaling, FontSize, previousBand);
+        var band = FullscreenCompactLayout.Resolve(
+            theme.Descriptor, Bounds.Width, Bounds.Height, RenderScaling, FontSize, previousBand);
         var signature = (Compact: compact, Band: band);
         if (!force && appliedCompactLayout == signature)
         {
@@ -1071,12 +1072,8 @@ public sealed partial class FullscreenLibraryWindow : Window
         Classes.Set("compact-band-compact", compact && band == FullscreenCompactBand.Compact);
         Classes.Set("compact-band-ultrawide", compact && band == FullscreenCompactBand.UltraWide);
         games.MaxWidth = compact
-            ? band switch
-            {
-                FullscreenCompactBand.Compact => 560,
-                FullscreenCompactBand.UltraWide => 980,
-                _ => 720,
-            }
+            ? theme.Descriptor.FindVariant(FullscreenCompactLayout.Variant(band))?.MaxContentWidth
+                ?? double.PositiveInfinity
             : double.PositiveInfinity;
         if (compact && games.SelectedIndex >= 0)
         {

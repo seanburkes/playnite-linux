@@ -741,6 +741,63 @@ do not eliminate it, so review claims are stated as assistance, never as indepen
 
 ---
 
+## ADR-025 — Fullscreen theme trust and migration policy
+
+**Context.** Fullscreen themes are the first theme/plugin surface that can change what the
+living-room host renders. The Aniki spike evaluated desktop pack compatibility, a future
+declarative fullscreen pack format, and the point at which a theme or plugin may contribute
+code. The port already ships three compiled first-party fullscreen presets (Grid, PS5ish and
+Compact), and version 2.x desktop packs remain an accepted compatibility surface. Exposing an
+executable fullscreen contract before the trust boundary is written down would let a pack
+acquire host authority by accident.
+
+**Decision.**
+- Declarative data comes first. Theme packs declare descriptors, tokens, layout choices and
+  host-rendered routes or capabilities; the host validates and renders them. A descriptor is
+  data only: it never carries arbitrary XAML, converters, includes, callbacks or user code.
+- New executable code capabilities remain first-party. A pack may not supply executable code
+  until the OS-constrained service providers are proven and a later decision explicitly opens
+  that contract. Host-rendered routes and capability declarations are the supported route for
+  third-party behaviour in the meantime.
+- Record the trust and migration policy before exposing any new executable contract. This ADR
+  is that record for the descriptor slice and for the declarative fullscreen work that follows.
+- Keep existing 2.x desktop packs compatible. They stay in the desktop mode and version domain,
+  and their behaviour is not reinterpreted as a fullscreen pack.
+- Give fullscreen packs a separate mode and version domain. A fullscreen descriptor does not
+  share the desktop pack version, mode or fallback path, so a desktop pack can never be loaded
+  as a fullscreen layout by accident and vice versa.
+- Existing compiled native themes continue to work during migration. Grid, PS5ish and Compact
+  remain first-party compiled presets, now constructed from validated internal descriptors.
+  No compiled theme is required to move to a pack format, and migration never grants a compiled
+  theme authority it did not already have.
+- Fail closed. Unknown layout kinds, variants, tokens, bounds or ids resolve to the Grid
+  descriptor; validation rejects unsupported values instead of guessing at a fallback.
+
+**Consequences.**
+- The host owns rendering, focus, navigation, persistence and fallback; a pack can describe
+  only what the host already knows how to render.
+- The first slice is internal and behaviour-preserving: public theme ids, labels, tokens,
+  selection order, persistence and controller topology are unchanged.
+- A future declarative pack parser can target the descriptor contract without reopening the
+  executable trust question.
+- Separating the mode and version domains prevents silent cross-loading, but it also means a
+  theme cannot be shared between desktop and fullscreen by copying one manifest.
+- Fail-closed fallback keeps the living-room UI usable when a descriptor is damaged or from a
+  newer schema, at the cost of showing Grid instead of the requested layout.
+
+**Rejected.**
+- *Expose executable theme code now.* The trust boundary and OS-constrained provider proof are
+  not in place; a bad or hostile pack would run with host authority.
+- *Reuse the 2.x desktop pack format for fullscreen.* It has different version, mode and
+  fallback semantics and would make a desktop pack eligible for a fullscreen host it was never
+  validated against.
+- *Force compiled themes through a migration first.* It would add risk without changing
+  behaviour; the descriptor projection already gives the next slice a single source.
+- *Guess a fallback for an unknown descriptor value.* An unrecognised kind or token may mean a
+  newer schema; Grid is the only safe, known rendering.
+
+---
+
 ## Deferred limitations for v1 (not ADRs)
 
 These are accepted v1 limitations recorded after the original ADR list was closed at ADR-023;

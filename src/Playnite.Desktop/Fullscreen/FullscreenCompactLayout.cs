@@ -25,25 +25,33 @@ internal enum FullscreenCompactBand
 /// </list>
 /// The ultrawide band is checked first so a 21:9 window keeps its side-by-side treatment even
 /// with large text. The compact band covers handheld widths, short windows and large text on
-/// otherwise standard displays. Every other window keeps the standard band.
+/// otherwise standard displays. Every other window keeps the standard band. The breakpoints
+/// and hold margins come from the theme descriptor's variants.
 /// </remarks>
 internal static class FullscreenCompactLayout
 {
-    internal const double MinimumStandardWidth = 1500;
-    internal const double MinimumStandardHeight = 760;
-    internal const double MinimumUltraWideWidth = 2200;
-    internal const double MinimumUltraWideAspect = 2.1;
     internal const double DefaultFontSize = 13;
     internal const double LargeTextFontSize = 18;
-    internal const double HysteresisWidth = 40;
-    internal const double HysteresisHeight = 40;
-    internal const double HysteresisAspect = 0.05;
 
     internal static FullscreenCompactBand Resolve(
         double width, double height, double renderScaling, double fontSize,
-        FullscreenCompactBand? previousBand = null)
+        FullscreenCompactBand? previousBand = null) =>
+        Resolve(FullscreenLayoutCatalog.Compact, width, height, renderScaling, fontSize, previousBand);
+
+    internal static FullscreenCompactBand Resolve(
+        FullscreenLayoutDescriptor descriptor, double width, double height,
+        double renderScaling, double fontSize, FullscreenCompactBand? previousBand = null)
     {
-        if (!IsUsable(width) || !IsUsable(height))
+        if (!IsUsable(width) || !IsUsable(height)
+            || !FullscreenLayoutCatalog.TryValidate(descriptor, out _))
+        {
+            return FullscreenCompactBand.Standard;
+        }
+
+        var standard = descriptor.FindVariant(FullscreenLayoutVariant.Standard);
+        var compact = descriptor.FindVariant(FullscreenLayoutVariant.Compact);
+        var wide = descriptor.FindVariant(FullscreenLayoutVariant.Wide);
+        if (standard is null || compact is null || wide is null)
         {
             return FullscreenCompactBand.Standard;
         }
@@ -55,23 +63,23 @@ internal static class FullscreenCompactLayout
         var effectiveWidth = width * scale / textScale;
         var effectiveHeight = height * scale / textScale;
         var aspect = width / height;
-        var ultraWide = width >= MinimumUltraWideWidth
-            && aspect >= MinimumUltraWideAspect
-            && effectiveWidth >= MinimumStandardWidth;
+        var ultraWide = width >= wide.MinWidth
+            && aspect >= wide.MinAspectRatio
+            && effectiveWidth >= standard.MinWidth;
 
         // Stay in the previous band until the window passes its boundary by a margin. This keeps a
         // drag that hovers on a threshold from alternating covers, widths and scroll requests.
         if (previousBand == FullscreenCompactBand.UltraWide
-            && width >= MinimumUltraWideWidth - HysteresisWidth
-            && aspect >= MinimumUltraWideAspect - HysteresisAspect
-            && effectiveWidth >= MinimumStandardWidth)
+            && width >= wide.MinWidth - wide.HoldWidth
+            && aspect >= wide.MinAspectRatio - wide.HoldAspectRatio
+            && effectiveWidth >= standard.MinWidth)
         {
             return FullscreenCompactBand.UltraWide;
         }
 
         if (previousBand == FullscreenCompactBand.Compact
-            && (effectiveWidth < MinimumStandardWidth + HysteresisWidth
-                || effectiveHeight < MinimumStandardHeight + HysteresisHeight))
+            && (effectiveWidth < standard.MinWidth + compact.HoldWidth
+                || effectiveHeight < standard.MinHeight + compact.HoldHeight))
         {
             return FullscreenCompactBand.Compact;
         }
@@ -81,10 +89,17 @@ internal static class FullscreenCompactLayout
             return FullscreenCompactBand.UltraWide;
         }
 
-        return effectiveWidth < MinimumStandardWidth || effectiveHeight < MinimumStandardHeight
+        return effectiveWidth < standard.MinWidth || effectiveHeight < standard.MinHeight
             ? FullscreenCompactBand.Compact
             : FullscreenCompactBand.Standard;
     }
+
+    internal static FullscreenLayoutVariant Variant(FullscreenCompactBand band) => band switch
+    {
+        FullscreenCompactBand.Compact => FullscreenLayoutVariant.Compact,
+        FullscreenCompactBand.UltraWide => FullscreenLayoutVariant.Wide,
+        _ => FullscreenLayoutVariant.Standard,
+    };
 
     internal static bool IsLargeText(double fontSize) =>
         IsUsable(fontSize) && fontSize >= LargeTextFontSize;
