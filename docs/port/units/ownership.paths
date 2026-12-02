@@ -167,6 +167,7 @@ src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Captures.cs	p7-004	86c2f
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.HeroStats.cs	p7-004	83d41e3b2c1e50229cdd7b7bea2ff6d4353de3ef	pull/287
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Home.cs	p7-004	91e844cf8242571c43a8f0a3c33c397942d07fb4	pull/294
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Media.cs	p7-004	f61b29ce6600ea479135f8858a884a4388bd8888	pull/290
+src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.News.cs	p7-004	2f30455a1d89b374fd07fe4e9217bd7e3499344d	pull/304
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Notifications.cs	p7-004	8d4382af889c946cffcd18e300d214a0dee8c21a	pull/293
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.Overlays.cs	p7-004	8d4382af889c946cffcd18e300d214a0dee8c21a	pull/293
 src/Playnite.Desktop/Fullscreen/FullscreenLibraryWindow.PatchNotes.cs	p7-004	0ba3eeea37f8b4f882fa12d62d7bf0dbba2c686f	pull/302
@@ -249,6 +250,7 @@ src/Playnite.Desktop/p7-004/Plugins/LocalAchievementProvider.cs	p7-004	37fb22d92
 src/Playnite.Desktop/p7-004/Plugins/LocalCaptureProvider.cs	p7-004	86c2f3e3f9f5b161f441a6a691c01b7582c3b4c1	pull/300
 src/Playnite.Desktop/p7-004/Plugins/ProtonDbPlugin.cs	p7-004	564734b85be946da16d129bf307b15cd2afb7d3d	pull/268
 src/Playnite.Desktop/p7-004/Plugins/SnesRomPlugin.cs	p7-004	3472c07b5d822cfb1ad8c949bfd2defff62dcba3	pull/264
+src/Playnite.Desktop/p7-004/Plugins/SteamNewsFeedProvider.cs	p7-004	2f30455a1d89b374fd07fe4e9217bd7e3499344d	pull/304
 src/Playnite.Desktop/p7-004/Plugins/SteamPatchNotesProvider.cs	p7-004	0ba3eeea37f8b4f882fa12d62d7bf0dbba2c686f	pull/302
 src/Playnite.Desktop/p7-004/Plugins/SteamPlayerCountProvider.cs	p7-004	ff50dc0236048c33cc591b20edfbcf7c1177f4f8	pull/303
 src/Playnite.Desktop/p7-004/Plugins/SteamPlugin.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
@@ -627,6 +629,7 @@ tests/Playnite.Smoke.Tests/p7-004/LocalAchievementProviderTests.cs	p7-004	37fb22
 tests/Playnite.Smoke.Tests/p7-004/LocalCaptureProviderTests.cs	p7-004	86c2f3e3f9f5b161f441a6a691c01b7582c3b4c1	pull/300
 tests/Playnite.Smoke.Tests/p7-004/MultiStoreExperienceSmokeTests.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 tests/Playnite.Smoke.Tests/p7-004/PluginArchitectureIntegrationTests.cs	p7-004	f8046e32955493a1fc366766dd5cc88edc057510	pull/265
+tests/Playnite.Smoke.Tests/p7-004/SteamNewsFeedProviderTests.cs	p7-004	2f30455a1d89b374fd07fe4e9217bd7e3499344d	pull/304
 tests/Playnite.Smoke.Tests/p7-004/SteamPatchNotesProviderTests.cs	p7-004	0ba3eeea37f8b4f882fa12d62d7bf0dbba2c686f	pull/302
 tests/Playnite.Smoke.Tests/p7-004/SteamPlaySmokeTests.cs	p7-004	ff2ecce382e7a038dce9082f2848bb2799b36efd	pull/281
 tests/Playnite.Smoke.Tests/p7-004/SteamPlayerCountProviderTests.cs	p7-004	ff50dc0236048c33cc591b20edfbcf7c1177f4f8	pull/303
