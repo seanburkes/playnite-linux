@@ -203,19 +203,22 @@ moving between the two action rows.
 
 ### Adding another native fullscreen theme
 
-Register a stable ID and label in `FullscreenTheme.BuiltIns`. Point it at
-the named items panel and tile data template in `FullscreenLibraryWindow.axaml`.
-Declare the grid column count for grid navigation, or leave it unset for a
-horizontal carousel. An optional palette resource dictionary enables the
-artwork backdrop and selected-game summary, with colors scoped to the fullscreen
-window. An optional `DetailsTemplateKey` `ControlTemplate` (with
-`PART_ContentPresenter`) supplies a dedicated Game Details layout while
-`FullscreenLibraryWindow` retains ownership of **Play**, plugin commands and
-slots, status updates, Back/Escape, and controller focus. Theme changes keep the
-same list, selected item, and action handlers; theme code does not need to
-implement Play, sync, search, or controller input.
-Cover and backdrop images use the bounded library artwork loader and are
-cancelled when the selection or tile changes.
+Register a stable ID, label and host tokens in `FullscreenLayoutCatalog`. The registry
+validates the descriptor and `FullscreenTheme.BuiltIns` projects it; a descriptor names an
+existing list kind (`grid`, `carousel` or `vertical-list`), a details kind, and the named items
+panel, tile template, optional palette and optional details `ControlTemplate` already declared
+in `FullscreenLibraryWindow.axaml`. Declare a grid column count for grid navigation, or leave
+it unset for a horizontal carousel or vertical list. Optional standard/compact/wide variants
+carry the breakpoints and list-width bounds the host applies; an unknown kind, variant or token
+falls back to Grid rather than guessing. An optional palette resource dictionary enables the
+artwork backdrop and selected-game summary, with colors scoped to the fullscreen window. An
+optional details template (with `PART_ContentPresenter`) supplies a dedicated Game Details
+layout while `FullscreenLibraryWindow` retains ownership of **Play**, plugin commands and
+slots, status updates, Back/Escape, and controller focus. Theme changes keep the same list,
+selected item, and action handlers; theme code does not need to implement Play, sync, search,
+or controller input. Descriptors are data only and cannot carry XAML, converters, includes,
+callbacks or user code. Cover and backdrop images use the bounded library artwork loader and
+are cancelled when the selection or tile changes.
 
 The v10 fullscreen shell reference is
 `legacy/source/Playnite.FullscreenApp/Themes/Fullscreen/Default/Views/Main.xaml`.

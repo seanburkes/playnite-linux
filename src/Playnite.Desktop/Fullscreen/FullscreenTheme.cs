@@ -1,4 +1,3 @@
-using Playnite.Core.Themes;
 using Playnite.Platform.Linux;
 
 namespace Playnite.Desktop.Fullscreen;
@@ -11,9 +10,12 @@ internal enum FullscreenThemeLayout
     Compact,
 }
 
-internal sealed record FullscreenTheme(
-    string Id, string Label, string PanelKey, string TileKey, FullscreenThemeLayout Layout,
-    int? GridColumns, string? ShowcasePaletteKey = null, string? DetailsTemplateKey = null)
+/// <summary>
+/// A host-rendered fullscreen theme projected from a validated
+/// <see cref="FullscreenLayoutDescriptor"/>. The public theme ids, labels, tokens, selection
+/// order and controller topology stay unchanged.
+/// </summary>
+internal sealed record FullscreenTheme(FullscreenLayoutDescriptor Descriptor)
 {
     internal const string Ps5ishId = "Playnite_builtin_PS5ish";
     internal const string CompactId = "Playnite_builtin_Compact";
@@ -21,37 +23,67 @@ internal sealed record FullscreenTheme(
     internal const int CarouselJumpStride = 5;
     internal const int CompactJumpStride = 10;
 
-    internal bool IsCarousel => Layout == FullscreenThemeLayout.Carousel;
+    internal string Id => Descriptor.Id;
 
-    internal bool IsCompact => Layout == FullscreenThemeLayout.Compact;
+    internal string Label => Descriptor.Label;
 
-    internal int JumpStride => Layout switch
+    internal string PanelKey => Descriptor.PanelToken;
+
+    internal string TileKey => Descriptor.TileToken;
+
+    internal FullscreenThemeLayout Layout => Descriptor.ListKind switch
     {
-        FullscreenThemeLayout.Grid => GridColumns is int columns ? columns * 2 : CarouselJumpStride,
-        FullscreenThemeLayout.Compact => CompactJumpStride,
-        _ => CarouselJumpStride,
+        FullscreenListKind.Carousel => FullscreenThemeLayout.Carousel,
+        FullscreenListKind.VerticalList => FullscreenThemeLayout.Compact,
+        _ => FullscreenThemeLayout.Grid,
     };
+
+    internal int? GridColumns =>
+        Descriptor.FindVariant(FullscreenLayoutVariant.Standard) is { Columns: > 0 } standard
+            ? standard.Columns
+            : null;
+
+    internal string? ShowcasePaletteKey => Descriptor.PaletteToken;
+
+    internal string? DetailsTemplateKey => Descriptor.DetailsTemplateToken;
+
+    internal bool IsCarousel => Descriptor.ListKind == FullscreenListKind.Carousel;
+
+    internal bool IsCompact => Descriptor.ListKind == FullscreenListKind.VerticalList;
+
+    internal int JumpStride =>
+        Descriptor.FindVariant(FullscreenLayoutVariant.Standard)?.JumpStride ?? CarouselJumpStride;
 
     internal bool HasShowcaseChrome => ShowcasePaletteKey is not null;
 
-    internal static FullscreenTheme Grid { get; } =
-        new(ThemePackDefaults.DefaultFullscreenThemeId, "Grid", "FullscreenGridPanel", "FullscreenGridTile",
-            FullscreenThemeLayout.Grid, GridColumnCount);
-
     internal static IReadOnlyList<FullscreenTheme> BuiltIns { get; } =
-    [
-        Grid,
-        new(Ps5ishId, "PS5ish", "FullscreenCarouselPanel", "FullscreenCarouselTile",
-            FullscreenThemeLayout.Carousel, null, "Ps5ishPalette", "Ps5ishDetailsTemplate"),
-        new(CompactId, "Compact", "FullscreenCompactPanel", "FullscreenCompactTile",
-            FullscreenThemeLayout.Compact, null, "CompactPalette", "CompactDetailsTemplate"),
-    ];
+        [.. FullscreenLayoutCatalog.Descriptors.Select(descriptor => new FullscreenTheme(descriptor))];
 
-    internal static FullscreenTheme Resolve(string? id) =>
-        BuiltIns.FirstOrDefault(theme => string.Equals(theme.Id, id, StringComparison.Ordinal)) ?? Grid;
+    internal static FullscreenTheme Grid => BuiltIns[0];
+
+    internal static FullscreenTheme Resolve(string? id)
+    {
+        var descriptor = FullscreenLayoutCatalog.Resolve(id);
+        return BuiltIns.FirstOrDefault(theme => ReferenceEquals(theme.Descriptor, descriptor))
+            ?? Grid;
+    }
 
     internal static FullscreenTheme Next(FullscreenTheme current) =>
-        BuiltIns.SkipWhile(theme => theme != current).Skip(1).FirstOrDefault() ?? Grid;
+        BuiltIns
+            .SkipWhile(theme => !string.Equals(theme.Id, current.Id, StringComparison.Ordinal))
+            .Skip(1)
+            .FirstOrDefault() ?? Grid;
+
+    internal static FullscreenTheme FromDescriptor(FullscreenLayoutDescriptor descriptor)
+    {
+        if (!FullscreenLayoutCatalog.TryValidate(descriptor, out _))
+        {
+            return Grid;
+        }
+
+        return BuiltIns.FirstOrDefault(theme => ReferenceEquals(theme.Descriptor, descriptor))
+            ?? new FullscreenTheme(descriptor);
+    }
 
     internal int Move(int index, int count, GamepadButton direction)
     {
