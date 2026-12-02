@@ -1,0 +1,68 @@
+name: release
+
+# Complete release artifacts are built only for a version tag or a manual
+# dispatch. Ordinary pull requests never reach this workflow. It reuses the
+# packaging matrix so smoke-tested and released bytes come from one build
+# definition, then emits SHA-256 checksums for the downloaded artifacts.
+# Signing is intentionally absent: SHA-256 plus a minisign/cosign decision and
+# key custody remain a follow-up, so no unsigned artifact is presented as
+# signed.
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  packaging:
+    uses: ./.github/workflows/packaging.yml
+    with:
+      force_full: true
+
+  checksums:
+    name: release checksums
+    needs: [packaging]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Emit SHA-256 checksums for the complete release set
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' artifacts < <(
+            find release-artifacts -maxdepth 1 -type f \
+              \( -name '*.AppImage' -o -name '*.flatpak' \) -print0 | sort -z
+          )
+          if [ "${#artifacts[@]}" -ne 4 ]; then
+            echo "::error::Expected four release artifacts (AppImage/Flatpak x64/ARM64), found ${#artifacts[@]}"
+            printf '%s\n' "${artifacts[@]}"
+            exit 1
+          fi
+          (
+            cd release-artifacts
+            find . -maxdepth 1 -type f \
+              \( -name '*.AppImage' -o -name '*.flatpak' \) -printf '%f\0' \
+              | sort -z | xargs -0 sha256sum > SHA256SUMS
+          )
+          {
+            echo "## Release artifacts"
+            cat release-artifacts/SHA256SUMS
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Playnite-Linux-release
+          path: |
+            release-artifacts/*.AppImage
+            release-artifacts/*.flatpak
+            release-artifacts/SHA256SUMS
+          if-no-files-found: error

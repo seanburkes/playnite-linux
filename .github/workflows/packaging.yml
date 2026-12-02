@@ -1,5 +1,14 @@
 name: packaging
 
+# Per-PR packaging is scoped to the change set. The required x64 contexts
+# always report: they run one cheap scope check and then either package or
+# report success through an explicit early exit. The advisory ARM64 contexts
+# are skipped without a runner unless the diff can change the packaged bytes.
+# The complete matrix runs nightly and for releases. The classifier script is
+# read from the base commit, so a PR cannot rewrite the classifier to make its
+# own packaging skip; a workflow edit is still a protected path gated by
+# plan-guards and the oracle-change label. When the base has no classifier, the
+# scope job fails closed and runs the matrix.
 on:
   pull_request:
   push:
@@ -7,42 +16,23 @@ on:
   merge_group:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      force_full:
+        description: Build the complete matrix regardless of the changed paths
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  package:
-    name: ${{ matrix.job_name }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - format: AppImage
-            job_name: AppImage packaging smoke
-            runner: ubuntu-24.04
-            rid: linux-x64
-            arch: x86_64
-          - format: AppImage
-            job_name: AppImage ARM64 packaging smoke
-            runner: ubuntu-24.04-arm
-            rid: linux-arm64
-            arch: aarch64
-          - format: Flatpak
-            job_name: Flatpak packaging smoke
-            runner: ubuntu-24.04
-            rid: linux-x64
-            arch: x86_64
-          - format: Flatpak
-            job_name: Flatpak ARM64 packaging smoke
-            runner: ubuntu-24.04-arm
-            rid: linux-arm64
-            arch: aarch64
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-      DOTNET_NOLOGO: "1"
+  classify:
+    name: packaging-scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sensitive: ${{ steps.scope.outputs.sensitive }}
     defaults:
       run:
         shell: bash
@@ -55,7 +45,6 @@ jobs:
           python-version: "3.12"
       - name: Select the trusted change classifier
         id: classifier
-        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
@@ -67,19 +56,24 @@ jobs:
               > "$RUNNER_TEMP/classify_changes.py"
             test -s "$RUNNER_TEMP/classify_changes.py"
             printf 'path=%s\n' "$RUNNER_TEMP/classify_changes.py" >> "$GITHUB_OUTPUT"
+            printf 'source=base\n' >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::BOOTSTRAP: base commit has no scripts/ci/classify_changes.py; using the head classifier for this transition only"
+            echo "::warning::BOOTSTRAP: base commit has no scripts/ci/classify_changes.py; using the head classifier for this transition only and keeping packaging enabled"
             printf 'path=%s\n' "scripts/ci/classify_changes.py" >> "$GITHUB_OUTPUT"
+            printf 'source=head\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Classify the change set
         id: changes
-        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           CLASSIFIER: ${{ steps.classifier.outputs.path }}
+          FORCE_FULL: ${{ inputs.force_full }}
         run: |
           set -euo pipefail
           force_args=()
+          if [ "${FORCE_FULL:-}" = "true" ]; then
+            force_args+=(--force-full)
+          fi
           case "${GITHUB_EVENT_NAME:-}" in
             schedule|workflow_dispatch) force_args+=(--force-full) ;;
           esac
@@ -89,22 +83,90 @@ jobs:
             --head HEAD \
             --github-output "$GITHUB_OUTPUT" \
             "${force_args[@]}"
-      - name: Docs-only packaging smoke complete
-        if: steps.changes.outputs.docs_only == 'true'
+      - name: Decide the packaging scope (fail closed)
+        id: scope
+        env:
+          REPORTED: ${{ steps.changes.outputs.packaging_sensitive }}
+          CLASSIFIER_SOURCE: ${{ steps.classifier.outputs.source }}
         run: |
-          echo "::notice::Only documentation or unit queue/ledger paths changed; ${{ matrix.job_name }} reports success without publishing or packaging."
+          set -euo pipefail
+          if [ "$CLASSIFIER_SOURCE" = "base" ] && [ "$REPORTED" = "false" ]; then
+            printf 'sensitive=false\n' >> "$GITHUB_OUTPUT"
+            echo "::notice::The base classifier reported packaging_sensitive=false; the required x64 smoke jobs report success without building and the advisory ARM64 jobs are skipped."
+          else
+            printf 'sensitive=true\n' >> "$GITHUB_OUTPUT"
+            echo "::notice::Keeping the complete packaging matrix (classifier source='${CLASSIFIER_SOURCE:-<empty>}', reported='${REPORTED:-<empty>}'); a non-base classifier, an empty, unknown or unreadable report fails closed."
+          fi
+
+  package:
+    name: ${{ matrix.job_name }}
+    needs: classify
+    if: always()
+    # A non-sensitive change set reports every check name through the early
+    # exit. The ARM64-named legs run that no-op on an x64 runner so no ARM
+    # runner is allocated; a sensitive change set uses the real ARM runners.
+    runs-on: ${{ needs.classify.outputs.sensitive == 'true' && matrix.runner || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - format: AppImage
+            job_name: AppImage packaging smoke
+            runner: ubuntu-24.04
+            rid: linux-x64
+            arch: x86_64
+          - format: Flatpak
+            job_name: Flatpak packaging smoke
+            runner: ubuntu-24.04
+            rid: linux-x64
+            arch: x86_64
+          - format: AppImage
+            job_name: AppImage ARM64 packaging smoke
+            runner: ubuntu-24.04-arm
+            rid: linux-arm64
+            arch: aarch64
+          - format: Flatpak
+            job_name: Flatpak ARM64 packaging smoke
+            runner: ubuntu-24.04-arm
+            rid: linux-arm64
+            arch: aarch64
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fail when the packaging scope could not be classified
+        if: needs.classify.result != 'success'
+        run: |
+          echo "::error::The packaging scope job did not succeed; ${{ matrix.job_name }} fails closed instead of skipping."
+          exit 1
+      - name: Packaging not required for this change
+        if: needs.classify.result == 'success' && needs.classify.outputs.sensitive != 'true'
+        run: |
+          echo "::notice::The change set is not packaging-sensitive; ${{ matrix.job_name }} reports success without publishing or packaging."
+      - uses: actions/checkout@v4
+        if: needs.classify.outputs.sensitive == 'true'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        if: needs.classify.outputs.sensitive == 'true'
+        with:
+          python-version: "3.12"
       - uses: actions/setup-dotnet@v4
-        if: steps.changes.outputs.docs_only != 'true'
+        if: needs.classify.outputs.sensitive == 'true'
         with:
           global-json-file: global.json
       - name: Publish the existing shell and CLI; assemble package inputs
-        if: steps.changes.outputs.docs_only != 'true'
+        if: needs.classify.outputs.sensitive == 'true'
         run: bash packaging/assemble.sh "$RUNNER_TEMP/package" "${{ matrix.rid }}"
       - name: Test packaging validation and launcher routing
-        if: steps.changes.outputs.docs_only != 'true'
+        if: needs.classify.outputs.sensitive == 'true'
         run: python3 -m unittest discover -s packaging -p 'test_*.py' -v
       - name: Build and smoke the AppImage
-        if: steps.changes.outputs.docs_only != 'true' && matrix.format == 'AppImage'
+        if: needs.classify.outputs.sensitive == 'true' && matrix.format == 'AppImage'
         working-directory: ${{ runner.temp }}/package
         env:
           TARGET_ARCH: ${{ matrix.arch }}
@@ -150,7 +212,7 @@ jobs:
             cat squashfs-root/usr/lib/playnite/{cli,desktop}/*.runtimeconfig.json
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install pinned Flatpak tooling and runtime branch
-        if: steps.changes.outputs.docs_only != 'true' && matrix.format == 'Flatpak'
+        if: needs.classify.outputs.sensitive == 'true' && matrix.format == 'Flatpak'
         env:
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
@@ -182,7 +244,7 @@ jobs:
           done < "$RUNNER_TEMP/runtime-lock.tsv"
           python3 packaging/verify-flatpak-runtime.py --arch "$TARGET_ARCH" packaging/flatpak-runtime-lock.json 'After setup'
       - name: Build, install bundle and smoke the sandboxed Flatpak
-        if: steps.changes.outputs.docs_only != 'true' && matrix.format == 'Flatpak'
+        if: needs.classify.outputs.sensitive == 'true' && matrix.format == 'Flatpak'
         working-directory: ${{ runner.temp }}/package
         env:
           TARGET_ARCH: ${{ matrix.arch }}
@@ -224,7 +286,7 @@ jobs:
             cat "$installed"/files/lib/playnite/{cli,desktop}/*.runtimeconfig.json
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: steps.changes.outputs.docs_only != 'true'
+        if: needs.classify.outputs.sensitive == 'true'
         with:
           name: Playnite-Linux-${{ matrix.arch }}-${{ matrix.format }}
           path: ${{ runner.temp }}/package/artifacts/*

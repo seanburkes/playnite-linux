@@ -1,0 +1,45 @@
+name: packaging-nightly
+
+# The complete AppImage/Flatpak x64/ARM64 matrix is too expensive for ordinary
+# PRs. It runs here on `main` every night (and on demand) so ARM64 is still
+# exercised even when no pull request touches packaging-sensitive paths. The
+# explicit result check makes a red matrix a visible failure instead of a
+# silently skipped advisory job.
+on:
+  schedule:
+    - cron: "43 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: packaging-nightly-main
+  cancel-in-progress: false
+
+jobs:
+  packaging:
+    uses: ./.github/workflows/packaging.yml
+    with:
+      force_full: true
+
+  verify-result:
+    needs: [packaging]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fail visibly when the packaging matrix fails
+        shell: bash
+        env:
+          PACKAGING_RESULT: ${{ needs.packaging.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Nightly packaging matrix"
+            echo "packaging: $PACKAGING_RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PACKAGING_RESULT" != "success" ]; then
+            echo "::error::nightly packaging matrix did not succeed (packaging=$PACKAGING_RESULT)"
+            exit 1
+          fi
