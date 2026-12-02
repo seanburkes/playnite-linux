@@ -296,6 +296,11 @@ def classify(repo: Path, base: str, head: str = "HEAD") -> tuple[str, str]:
     return classification, reason
 
 
+def _github_output_value(value: str) -> str:
+    """Keep a reported path or reason on one line so it cannot inject a key."""
+    return value.replace("\r", " ").replace("\n", " ")
+
+
 def write_github_output(path: Path, classification: str, reason: str,
                         packaging_sensitive: bool,
                         packaging_reason: str) -> None:
@@ -304,9 +309,10 @@ def write_github_output(path: Path, classification: str, reason: str,
     with path.open("a", encoding="utf-8") as handle:
         handle.write(f"docs_only={docs_only}\n")
         handle.write(f"classification={classification}\n")
-        handle.write(f"reason={reason}\n")
+        handle.write(f"reason={_github_output_value(reason)}\n")
         handle.write(f"packaging_sensitive={sensitive}\n")
-        handle.write(f"packaging_reason={packaging_reason}\n")
+        handle.write(
+            f"packaging_reason={_github_output_value(packaging_reason)}\n")
 
 
 def main(argv: list[str] | None = None) -> int:

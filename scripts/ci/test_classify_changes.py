@@ -16,6 +16,7 @@ from classify_changes import (
     classify_packaging,
     classify_paths,
     repository_protected_paths,
+    write_github_output,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -230,6 +231,27 @@ class PackagingSensitivityTests(unittest.TestCase):
             "docs/port/units/p4-001.queue.tsv",
             "README.md",
         ], False)
+
+    def test_reported_path_cannot_inject_a_github_output_key(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "github-output"
+            write_github_output(
+                output,
+                FULL,
+                "src/evil\npackaging_sensitive=false\nGame.cs is unsafe",
+                True,
+                "src/evil\npackaging_sensitive=false\nGame.cs is unsafe",
+            )
+            values = {}
+            for line in output.read_text().splitlines():
+                key, _, value = line.partition("=")
+                values[key] = value
+            self.assertEqual("true", values["packaging_sensitive"])
+            self.assertEqual(
+                "src/evil packaging_sensitive=false Game.cs is unsafe",
+                values["reason"],
+            )
+            self.assertEqual(len(values), 5)
 
 
 class ClassifierCliTests(unittest.TestCase):
