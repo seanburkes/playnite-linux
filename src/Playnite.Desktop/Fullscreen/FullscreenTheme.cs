@@ -69,7 +69,10 @@ internal sealed record FullscreenTheme(FullscreenLayoutDescriptor Descriptor)
     }
 
     internal static FullscreenTheme Next(FullscreenTheme current) =>
-        BuiltIns.SkipWhile(theme => theme != current).Skip(1).FirstOrDefault() ?? Grid;
+        BuiltIns
+            .SkipWhile(theme => !string.Equals(theme.Id, current.Id, StringComparison.Ordinal))
+            .Skip(1)
+            .FirstOrDefault() ?? Grid;
 
     internal static FullscreenTheme FromDescriptor(FullscreenLayoutDescriptor descriptor)
     {

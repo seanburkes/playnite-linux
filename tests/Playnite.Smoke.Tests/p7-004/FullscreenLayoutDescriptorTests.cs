@@ -67,6 +67,11 @@ public sealed class FullscreenLayoutDescriptorTests
         Assert.Equal([.. expected, FullscreenTheme.Grid.Id], seen);
         Assert.Same(FullscreenTheme.Grid,
             FullscreenTheme.Next(FullscreenTheme.Resolve(FullscreenTheme.CompactId)));
+        Assert.Same(FullscreenTheme.Resolve(FullscreenTheme.CompactId),
+            FullscreenTheme.Next(new FullscreenTheme(FullscreenLayoutCatalog.Ps5ish with
+            {
+                Label = "Reconstructed PS5ish",
+            })));
         Assert.Same(FullscreenTheme.Grid,
             FullscreenTheme.Next(new FullscreenTheme(FullscreenLayoutCatalog.Ps5ish with
             {
@@ -319,6 +324,21 @@ public sealed class FullscreenLayoutDescriptorTests
             FullscreenCompactLayout.Resolve(compact, 2560, 1080, 1, 13));
         Assert.Equal(FullscreenCompactBand.Standard,
             FullscreenCompactLayout.Resolve(compact, 1920, 1080, 1, 13));
+    }
+
+    [Fact]
+    public void Compact_variant_widths_project_the_existing_bands()
+    {
+        var compact = FullscreenLayoutCatalog.Compact;
+
+        Assert.Equal(560, ContentWidth(compact, FullscreenCompactBand.Compact));
+        Assert.Equal(720, ContentWidth(compact, FullscreenCompactBand.Standard));
+        Assert.Equal(980, ContentWidth(compact, FullscreenCompactBand.UltraWide));
+
+        static double ContentWidth(
+            FullscreenLayoutDescriptor descriptor, FullscreenCompactBand band) =>
+            Assert.IsType<FullscreenLayoutVariantDescriptor>(
+                descriptor.FindVariant(FullscreenCompactLayout.Variant(band))).MaxContentWidth;
     }
 
     private static IReadOnlyList<FullscreenLayoutVariantDescriptor> ReplaceStandard(

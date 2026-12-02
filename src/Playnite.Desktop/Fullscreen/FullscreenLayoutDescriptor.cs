@@ -138,7 +138,22 @@ internal static class FullscreenLayoutCatalog
         DetailsTemplateToken: "CompactDetailsTemplate");
 
     internal static IReadOnlyList<FullscreenLayoutDescriptor> Descriptors { get; } =
-        [Grid, Ps5ish, Compact];
+        RequireValid([Grid, Ps5ish, Compact]);
+
+    private static IReadOnlyList<FullscreenLayoutDescriptor> RequireValid(
+        IReadOnlyList<FullscreenLayoutDescriptor> descriptors)
+    {
+        foreach (var descriptor in descriptors)
+        {
+            if (!TryValidate(descriptor, out var error))
+            {
+                throw new InvalidOperationException(
+                    $"Invalid built-in fullscreen layout {descriptor.Id}: {error}");
+            }
+        }
+
+        return descriptors;
+    }
 
     internal static FullscreenLayoutDescriptor Resolve(string? id)
     {

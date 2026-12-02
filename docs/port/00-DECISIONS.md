@@ -765,7 +765,9 @@ acquire host authority by accident.
   and their behaviour is not reinterpreted as a fullscreen pack.
 - Give fullscreen packs a separate mode and version domain. A fullscreen descriptor does not
   share the desktop pack version, mode or fallback path, so a desktop pack can never be loaded
-  as a fullscreen layout by accident and vice versa.
+  as a fullscreen layout by accident and vice versa. Until the fullscreen pack parser exists,
+  the fullscreen host resolves layouts only from its own validated built-in catalog and never
+  from the desktop pack catalog.
 - Existing compiled native themes continue to work during migration. Grid, PS5ish and Compact
   remain first-party compiled presets, now constructed from validated internal descriptors.
   No compiled theme is required to move to a pack format, and migration never grants a compiled
@@ -801,7 +803,7 @@ acquire host authority by accident.
 ## Deferred limitations for v1 (not ADRs)
 
 These are accepted v1 limitations recorded after the original ADR list was closed at ADR-023;
-ADR-024 is a later governance decision. They are not new architectural decisions and do not
+ADR-024 and ADR-025 are later decisions. They are not new architectural decisions and do not
 renumber the ADR list.
 
 ### D1 — Wayland accessibility (AT-SPI) is unavailable for Avalonia 12.1.6
