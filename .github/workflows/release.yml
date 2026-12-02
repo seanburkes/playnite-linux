@@ -10,7 +10,7 @@ name: release
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]*"
   workflow_dispatch:
 
 permissions:
@@ -39,9 +39,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t artifacts < <(
+          mapfile -d '' artifacts < <(
             find release-artifacts -maxdepth 1 -type f \
-              \( -name '*.AppImage' -o -name '*.flatpak' \) -printf '%f\n' | sort
+              \( -name '*.AppImage' -o -name '*.flatpak' \) -print0 | sort -z
           )
           if [ "${#artifacts[@]}" -ne 4 ]; then
             echo "::error::Expected four release artifacts (AppImage/Flatpak x64/ARM64), found ${#artifacts[@]}"
@@ -50,7 +50,9 @@ jobs:
           fi
           (
             cd release-artifacts
-            sha256sum -- ./*.AppImage ./*.flatpak > SHA256SUMS
+            find . -maxdepth 1 -type f \
+              \( -name '*.AppImage' -o -name '*.flatpak' \) -printf '%f\0' \
+              | sort -z | xargs -0 sha256sum > SHA256SUMS
           )
           {
             echo "## Release artifacts"
@@ -58,6 +60,9 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: Playnite-Linux-release-SHA256SUMS
-          path: release-artifacts/SHA256SUMS
+          name: Playnite-Linux-release
+          path: |
+            release-artifacts/*.AppImage
+            release-artifacts/*.flatpak
+            release-artifacts/SHA256SUMS
           if-no-files-found: error

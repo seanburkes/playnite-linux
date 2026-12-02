@@ -76,6 +76,14 @@ PACKAGING_INSENSITIVE_PREFIXES = (
     "tests/",
 )
 
+# Exceptions to the documentation allowlist: this MSBuild file is imported by
+# Directory.Build.props into every published project, so it can change the
+# packaged build even though it lives under docs/.
+PACKAGING_SENSITIVE_EXACT = frozenset({
+    "docs/port/BenchmarkHarnessAllowlist.props",
+})
+PACKAGING_SENSITIVE_DOC_SUFFIXES = (".props", ".targets")
+
 # Mirrors plan-guards.yml PROTECTED_PATHS. The workflow block is read at run
 # time as well, so a newly protected path is never missed by a stale copy.
 DEFAULT_PROTECTED_PATHS = (
@@ -180,6 +188,10 @@ def is_docs_only_path(path: str, protected: tuple[str, ...] = ()) -> bool:
 
 def is_packaging_sensitive_path(path: str) -> bool:
     """Return True unless the path is known to be outside the publish output."""
+    if path in PACKAGING_SENSITIVE_EXACT:
+        return True
+    if path.startswith("docs/") and path.endswith(PACKAGING_SENSITIVE_DOC_SUFFIXES):
+        return True
     if path in ROOT_DOCUMENTATION:
         return False
     return not path.startswith(PACKAGING_INSENSITIVE_PREFIXES)
@@ -191,6 +203,10 @@ def _normalise(paths: list[str]) -> list[str] | None:
         path = str(raw).strip().replace("\\", "/")
         if not path:
             continue
+        # A control character (notably an embedded newline) has no place in a
+        # repository path and could forge a line in GITHUB_OUTPUT. Fail closed.
+        if any(ord(character) < 0x20 or ord(character) == 0x7F for character in path):
+            return None
         if path.startswith("./"):
             path = path[2:]
         if not _is_safe_relative(path):
@@ -266,8 +282,11 @@ def changed_files(repo: Path, base: str, head: str) -> list[str]:
     fork = _git(repo, "merge-base", base, head).strip()
     if not fork:
         raise ClassifierError("no merge base")
-    output = _git(repo, "diff", "--name-only", "-z", "--diff-filter=ACDMRTUXB",
-                  fork, head)
+    # Rename detection would report only the destination, so a rename out of a
+    # packaging input into docs/tests/scripts could hide the payload change.
+    # Disable it: both the deletion and the addition are classified.
+    output = _git(repo, "diff", "--name-only", "-z", "--no-renames",
+                  "--diff-filter=ACDMRTUXB", fork, head)
     return [item for item in output.split("\0") if item]
 
 
@@ -278,7 +297,7 @@ def classify_with_packaging(repo: Path, base: str,
         files = changed_files(repo, base, head)
         email, subject = commit_metadata(repo, head)
         bot_commit = is_port_index_bot_email(email, subject)
-    except (ClassifierError, OSError):
+    except (ClassifierError, OSError, UnicodeError):
         reason = "change set or commit metadata could not be read"
         return FULL, reason, True, reason
     classification, reason = classify_paths(

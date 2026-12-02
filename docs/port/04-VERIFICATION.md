@@ -181,10 +181,11 @@ Independence is structural, not cultural. The mechanisms that carry it are:
   documentation, tests, `scripts/` and `.agents/` are not. The required x64
   `AppImage packaging smoke` and `Flatpak packaging smoke` contexts still run on every PR, but a
   non-sensitive change set reports success through an explicit logged early exit. The advisory
-  ARM64 smoke jobs run only for a packaging-sensitive change set and otherwise report as
-  skipped without a runner. The complete four-job matrix runs nightly in `packaging-nightly`
-  and for a release. The exact path list, fail-closed rules and measured cost of the split are
-  in [CI packaging scope](CI-PACKAGING-SCOPE.md).
+  ARM64 smoke contexts keep their names on every PR; without a packaging-sensitive change set
+  they run the same logged early exit on an x64 runner, so no ARM runner is allocated and no ARM
+  packaging runs. The complete four-job matrix runs nightly in `packaging-nightly` and for a
+  release. The exact path list, fail-closed rules and measured cost of the split are in
+  [CI packaging scope](CI-PACKAGING-SCOPE.md).
 - The `port-index` bot aggregate commit carries `[skip ci]`, so generated docs do not trigger
   a second full suite. The writer still validates shards and rebuilds the aggregates before it
   commits. A scheduled `full-verify` workflow runs on `main` every night: the full `linux-ci`
@@ -198,7 +199,8 @@ Independence is structural, not cultural. The mechanisms that carry it are:
   user-owned repository. Residual risk: a PR whose head was tested against an older `main` can
   merge; the post-merge `linux-ci` run on `main` is the backstop, so the regression is caught
   after merge rather than before it. A docs-only push to `main` is covered by the nightly
-  `full-verify` run. The post-merge `port-index` aggregate commit is not a mergeability gate.
+  `full-verify` (linux/guards) and `packaging-nightly` (the complete matrix) runs; both must be
+  green. The post-merge `port-index` aggregate commit is not a mergeability gate.
 - There is no auto-accept/update-snapshot command in the repo. Regeneration is a separate
   script run by a human, and the resulting diff goes through the protected-path route.
 - Escape hatches (`Skip`, `Explicit`, `[Ignore]`, category filters) are counted; a non-zero

@@ -24,6 +24,36 @@ CLASSIFIER = ROOT / "scripts" / "ci" / "classify_changes.py"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+def workflow_run_block(name, workflow="packaging.yml"):
+    lines = (WORKFLOWS / workflow).read_text(encoding="utf-8").splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() != f"- name: {name}":
+            continue
+        block = []
+        for following in lines[index:]:
+            if block and following.strip().startswith("- name:"):
+                break
+            block.append(following)
+        for offset, following in enumerate(block):
+            if following.strip() != "run: |":
+                continue
+            run_indent = len(following) - len(following.lstrip())
+            body = []
+            for candidate in block[offset + 1:]:
+                if not candidate.strip():
+                    body.append("")
+                    continue
+                if len(candidate) - len(candidate.lstrip()) <= run_indent:
+                    break
+                body.append(candidate)
+            indent = min(len(item) - len(item.lstrip())
+                         for item in body if item.strip())
+            return "\n".join(item[indent:] if item.strip() else ""
+                             for item in body)
+        break
+    raise AssertionError(f"packaging.yml has no runnable step named {name!r}")
+
+
 def git(repo, *args, env=None):
     environment = os.environ.copy()
     if env:
@@ -170,9 +200,14 @@ class PackagingSensitivityTests(unittest.TestCase):
             "src/Playnite.Cli/Program.cs",
             "src/Playnite.Desktop/App.axaml",
             "src/Playnite.Platform.Linux/NativeMethods.cs",
+            "src/Playnite.Core/packages.lock.json",
             "tools/p5-008-launch/Playnite.Launch.csproj",
             "tools/p5-008-steam-portal/Playnite.Steam.Import.csproj",
             "tools/p5-008/SteamAcceptance/SteamAcceptance.csproj",
+            "docs/port/BenchmarkHarnessAllowlist.props",
+            "docs/other/Build.targets",
+            "oracle-lock/packages.lock.json",
+            "legacy/source/Playnite/App.xaml",
         ):
             with self.subTest(path=path):
                 self.assert_sensitive([path], True)
@@ -218,6 +253,8 @@ class PackagingSensitivityTests(unittest.TestCase):
         self.assert_sensitive([], True)
         self.assert_sensitive(["/etc/passwd"], True)
         self.assert_sensitive(["docs/../src/Playnite.Core/Game.cs"], True)
+        self.assert_sensitive(["docs/evil\npackaging_sensitive=false.md"], True)
+        self.assert_sensitive(["docs/evil\rdocs_only=true.md"], True)
 
     def test_mixed_documentation_and_source_is_sensitive(self):
         self.assert_sensitive([
@@ -306,6 +343,19 @@ class ClassifierCliTests(unittest.TestCase):
         self.assertEqual(FULL, values["classification"])
         self.assertEqual("false", values["packaging_sensitive"])
 
+    def test_cli_rename_from_source_into_docs_is_sensitive(self):
+        self.commit("add source", {
+            "src/Playnite.Core/Localization/English.json": "{}\n",
+        })
+        base = git(self.repo, "rev-parse", "HEAD")
+        (self.repo / "docs").mkdir()
+        git(self.repo, "mv",
+            "src/Playnite.Core/Localization/English.json",
+            "docs/English.json")
+        git(self.repo, "commit", "-q", "-m", "rename into docs")
+        values = self.run_classifier(base=base)
+        self.assertEqual("true", values["packaging_sensitive"])
+
     def test_cli_mixed_diff_is_full_and_sensitive(self):
         self.commit("mixed", {
             "docs/port/04-VERIFICATION.md": "docs\n",
@@ -343,6 +393,48 @@ class ClassifierCliTests(unittest.TestCase):
         self.assertEqual(DOCS_ONLY, values["classification"])
 
 
+class PackagingScopeStepTests(unittest.TestCase):
+    def run_scope(self, reported, source):
+        script = workflow_run_block("Decide the packaging scope (fail closed)")
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            env = os.environ.copy()
+            env.update({
+                "REPORTED": reported,
+                "CLASSIFIER_SOURCE": source,
+                "GITHUB_OUTPUT": str(output),
+            })
+            result = subprocess.run(["bash", "-e", "-c", script], env=env,
+                                    capture_output=True, text=True, check=False)
+            values = {}
+            if output.exists():
+                for line in output.read_text().splitlines():
+                    key, _, value = line.partition("=")
+                    values[key] = value
+            return result, values
+
+    def test_only_a_base_classifier_explicit_false_skips_packaging(self):
+        result, values = self.run_scope("false", "base")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual("false", values["sensitive"])
+
+    def test_empty_head_and_non_false_reports_fail_closed(self):
+        for reported, source in (
+            ("", "base"),
+            ("true", "base"),
+            ("False", "base"),
+            ("false ", "base"),
+            ("false", "head"),
+            ("false", ""),
+            ("0", "base"),
+        ):
+            with self.subTest(reported=reported, source=source):
+                result, values = self.run_scope(reported, source)
+                self.assertEqual(0, result.returncode,
+                                 result.stdout + result.stderr)
+                self.assertEqual("true", values["sensitive"])
+
+
 class WorkflowFastPathTests(unittest.TestCase):
     def workflow(self, name):
         return (WORKFLOWS / name).read_text(encoding="utf-8")
@@ -374,17 +466,34 @@ class WorkflowFastPathTests(unittest.TestCase):
         packaging = self.workflow("packaging.yml")
         self.assertIn("packaging_sensitive", packaging)
         self.assertIn("needs.classify.outputs.sensitive", packaging)
-        for name in ("AppImage packaging smoke", "Flatpak packaging smoke"):
+        for name in ("job_name: AppImage packaging smoke",
+                     "job_name: Flatpak packaging smoke",
+                     "job_name: AppImage ARM64 packaging smoke",
+                     "job_name: Flatpak ARM64 packaging smoke"):
             self.assertIn(name, packaging)
-        # The required x64 jobs run on every PR and report success explicitly.
+        # One matrix job keeps all four check names expanding on every PR; a
+        # job-level skip would remove the name instead of reporting it.
+        self.assertIn("  package:\n", packaging)
+        self.assertNotIn("  package-x64:", packaging)
+        self.assertNotIn("  package-arm64:", packaging)
+        self.assertIn("if: always()", packaging)
+        # The required x64 jobs report success explicitly when not sensitive.
         self.assertIn("name: Packaging not required for this change", packaging)
-        self.assertIn("if: needs.classify.outputs.sensitive != 'true'", packaging)
-        # The advisory ARM64 jobs are skipped without a runner unless sensitive.
-        self.assertIn("package-arm64:", packaging)
+        self.assertIn(
+            "if: needs.classify.result == 'success' && "
+            "needs.classify.outputs.sensitive != 'true'", packaging)
+        # A failed scope job is a red required context, not a silent skip.
+        self.assertIn(
+            "name: Fail when the packaging scope could not be classified",
+            packaging)
+        self.assertIn("if: needs.classify.result != 'success'", packaging)
+        # ARM64-named legs stay on x64 without a sensitive change set.
+        self.assertIn(
+            "runs-on: ${{ needs.classify.outputs.sensitive == 'true' && "
+            "matrix.runner || 'ubuntu-24.04' }}", packaging)
         self.assertIn("if: needs.classify.outputs.sensitive == 'true'", packaging)
-        for name in ("AppImage ARM64 packaging smoke",
-                     "Flatpak ARM64 packaging smoke"):
-            self.assertIn(name, packaging)
+        self.assertIn("printf 'source=base\\n'", packaging)
+        self.assertIn("printf 'source=head\\n'", packaging)
         self.assertNotIn("continue-on-error", packaging)
 
     def test_nightly_runs_the_full_packaging_matrix_and_fails_visibly(self):
@@ -399,12 +508,15 @@ class WorkflowFastPathTests(unittest.TestCase):
     def test_release_builds_complete_artifacts_only_for_tags_or_manual(self):
         release = self.workflow("release.yml")
         self.assertIn("tags:", release)
-        self.assertIn('"v*"', release)
+        self.assertIn('"v[0-9]*"', release)
         self.assertIn("workflow_dispatch:", release)
         self.assertIn("uses: ./.github/workflows/packaging.yml", release)
         self.assertIn("force_full: true", release)
         self.assertIn("SHA256SUMS", release)
         self.assertIn("sha256sum", release)
+        self.assertIn("merge-multiple: true", release)
+        self.assertIn('-ne 4', release)
+        self.assertIn("name: Playnite-Linux-release", release)
         self.assertIn("actions/upload-artifact@v4", release)
         self.assertNotIn("pull_request", release)
 
