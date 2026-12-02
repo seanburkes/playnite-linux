@@ -400,6 +400,16 @@
       <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
       <Setter Property="BorderThickness" Value="2" />
     </Style>
+    <Style Selector="Button.news-row">
+      <Setter Property="Padding" Value="12" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Button.news-row.active">
+      <Setter Property="BorderBrush" Value="{DynamicResource PlayniteAccentBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
     <Style Selector="Button.achievement-row">
       <Setter Property="Padding" Value="10" />
       <Setter Property="CornerRadius" Value="8" />
@@ -1094,6 +1104,30 @@
         </Grid>
       </DockPanel>
     </Border>
+    <Border x:Name="NewsOverlay" Grid.RowSpan="6" IsVisible="False"
+            Background="{StaticResource HomeBackdropBrush}"
+            KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Gaming news">
+      <DockPanel Margin="32">
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,16">
+          <TextBlock Text="News" Classes="h1" />
+          <TextBlock x:Name="NewsFeedText" Classes="muted" TextWrapping="Wrap" />
+          <TextBlock x:Name="NewsStatusText" Classes="muted" TextWrapping="Wrap"
+                     AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="0,16,0,0" ItemSpacing="8">
+          <Button x:Name="NewsRefreshButton" Classes="secondary-cta" Content="Refresh"
+                  Click="OnNewsRefresh" AutomationProperties.Name="Refresh news" />
+          <Button x:Name="CloseNewsButton" Classes="secondary-cta" Content="Back"
+                  Click="OnCloseNews" AutomationProperties.Name="Back from news" />
+        </WrapPanel>
+        <ScrollViewer x:Name="NewsScroller" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+          <StackPanel Spacing="8">
+            <TextBlock x:Name="NewsEmptyText" IsVisible="False" Classes="muted" TextWrapping="Wrap" />
+            <StackPanel x:Name="NewsItems" Spacing="8" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
     <Border x:Name="NotificationsOverlay" Grid.RowSpan="6" IsVisible="False" Background="{StaticResource FilterSheetScrim}"
             KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Notifications">
       <Border Width="400" HorizontalAlignment="Right" Margin="24" CornerRadius="12" Padding="24"
@@ -1162,6 +1196,8 @@
                       Click="OnToggleSteamNews" />
               <Button x:Name="SteamPlayerCountToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleSteamPlayerCount" />
+              <Button x:Name="OnlineNewsToggle" Classes="secondary-cta overlay-menu-item"
+                      Click="OnToggleOnlineNews" />
               <Button x:Name="UiSoundsToggle" Classes="secondary-cta overlay-menu-item"
                       Click="OnToggleUiSounds" />
               <Button x:Name="AmbientAudioToggle" Classes="secondary-cta overlay-menu-item"

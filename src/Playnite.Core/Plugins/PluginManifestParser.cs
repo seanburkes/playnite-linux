@@ -438,6 +438,14 @@ public static class PluginManifestParser
                 case "player-count-providers":
                     result |= PluginCapabilityKind.PlayerCounts;
                     break;
+                case "newsfeeds":
+                case "news-feeds":
+                case "newsfeed":
+                case "news-feed":
+                case "newsfeedproviders":
+                case "news-feed-providers":
+                    result |= PluginCapabilityKind.NewsFeeds;
+                    break;
                 default:
                     diagnostics.Add(new PluginDiagnostic(pluginId, InvalidManifestCode,
                         $"{sourceName}: $.capabilities contains unknown capability '{item.GetString()}'."));

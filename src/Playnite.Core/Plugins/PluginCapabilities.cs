@@ -583,3 +583,81 @@ public interface IGamePlayerCountProvider
         GamePlayerCountRequest request,
         CancellationToken cancellationToken);
 }
+
+/// <summary>Hard bounds shared by news-feed providers and the host-owned News view.</summary>
+public static class NewsFeedLimits
+{
+    /// <summary>Largest number of items the News view may render.</summary>
+    public const int MaxItems = 20;
+
+    /// <summary>Maximum characters in a sanitized item title.</summary>
+    public const int MaxTitleLength = 200;
+
+    /// <summary>Maximum characters in a sanitized plain-text item summary.</summary>
+    public const int MaxSummaryLength = 400;
+
+    /// <summary>Maximum characters in a sanitized source/author label.</summary>
+    public const int MaxSourceLength = 64;
+}
+
+/// <summary>Honest outcome of one fixed-feed news request.</summary>
+public enum NewsFeedState
+{
+    /// <summary>At least one validated item is available.</summary>
+    Available = 0,
+
+    /// <summary>The provider answered successfully but the feed has no items.</summary>
+    Empty = 1,
+
+    /// <summary>The provider could not answer and has no usable last-known data.</summary>
+    Unavailable = 2,
+}
+
+/// <summary>One sanitized news item from the fixed host-configured feed.</summary>
+public sealed record NewsFeedItem(
+    string Id,
+    string Title,
+    string Source,
+    DateTimeOffset PublishedAt,
+    string Summary,
+    string? LinkUrl);
+
+/// <summary>Explicit request for the fixed feed; the host never accepts a user-supplied URL.</summary>
+public sealed record NewsFeedRequest(bool ForceRefresh = false);
+
+/// <summary>
+/// Result of one news request. Items are already bounded and sanitized; a stale result carries
+/// last-known items with the time they were observed so the host can show their age.
+/// </summary>
+public sealed record NewsFeedSnapshot(
+    string ProviderId,
+    string ProviderName,
+    IReadOnlyList<NewsFeedItem> Items,
+    DateTimeOffset ObservedAt,
+    NewsFeedState State,
+    bool Stale,
+    string? Error = null)
+{
+    /// <summary>Creates an isolated unavailable snapshot without inventing articles.</summary>
+    public static NewsFeedSnapshot Unavailable(
+        string providerId,
+        string providerName,
+        DateTimeOffset observedAt,
+        string error) =>
+        new(providerId, providerName, [], observedAt, NewsFeedState.Unavailable, false, error);
+}
+
+/// <summary>Provides the bounded, sanitized items of the host's fixed gaming-news feed.</summary>
+public interface INewsFeedProvider
+{
+    /// <summary>Gets the stable provider identifier used for diagnostics and cache keys.</summary>
+    string ProviderId { get; }
+
+    /// <summary>Gets the human-readable provider name shown in the view.</summary>
+    string DisplayName { get; }
+
+    /// <summary>Returns one bounded snapshot or an honest unavailable snapshot.</summary>
+    Task<NewsFeedSnapshot> GetNewsAsync(
+        NewsFeedRequest request,
+        CancellationToken cancellationToken);
+}

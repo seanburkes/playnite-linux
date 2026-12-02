@@ -8727,6 +8727,573 @@ public sealed class FullscreenLibrarySmokeTests
         }
     }
 
+    [Theory]
+    [InlineData(ThemePackDefaults.DefaultFullscreenThemeId)]
+    [InlineData(FullscreenTheme.Ps5ishId)]
+    [InlineData(FullscreenTheme.CompactId)]
+    public async Task News_row_is_absent_while_off_and_opens_a_bounded_feed_when_enabled(string themeId)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-news-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            var steamId = Guid.NewGuid();
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(steamId, "220", "Alpha Steam Game") { IsInstalled = true },
+                new Game(Guid.NewGuid(), "local", "Zulu Local Game") { IsInstalled = true });
+
+            var settings = new InMemoryPluginSettingsStore();
+            var provider = new FakeNewsFeedProvider
+            {
+                Snapshot = NewsSnapshot(3, DateTimeOffset.UtcNow),
+            };
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new FakeNewsFeedPlugin(provider)));
+            Assert.True(host.SetActiveFullscreenThemeId(themeId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var opener = new Opener();
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(opener));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    var games = fullscreen.FindControl<ListBox>("GameList")!;
+                    var quickAccess = fullscreen.FindControl<Border>("QuickAccessOverlay")!;
+                    var destinations = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!;
+                    var news = fullscreen.FindControl<Border>("NewsOverlay")!;
+                    var newsItems = fullscreen.FindControl<StackPanel>("NewsItems")!;
+
+                    string[] Labels() => destinations.Children.Cast<Button>()
+                        .Select(button => (string)button.Content!).ToArray();
+
+                    Button Destination(string label) => destinations.Children.OfType<Button>()
+                        .Single(button => Equals(button.Content, label));
+
+                    // Off by default: no row, no request, and no startup/selection/search fetch.
+                    Assert.Equal(0, provider.RequestCount);
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.DoesNotContain("News", Labels());
+                    Assert.Equal(0, provider.RequestCount);
+                    fullscreen.HandleController(GamepadButton.Back);
+
+                    games.SelectedIndex = 1;
+                    await fullscreen.OperationTask;
+                    games.SelectedIndex = 0;
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    fullscreen.SearchTextEntry.Input!.Text = "Alpha";
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("SearchButton")!);
+                    Click(fullscreen.SearchTextEntry.ClearKey!);
+                    Click(fullscreen.SearchTextEntry.ApplyKey!);
+                    await fullscreen.OperationTask;
+                    Assert.Equal(0, provider.RequestCount);
+
+                    Click(fullscreen.FindControl<Button>("MainMenuButton")!);
+                    Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+                    var toggle = fullscreen.FindControl<Button>("OnlineNewsToggle")!;
+                    Assert.Equal("Gaming news: Off", toggle.Content);
+                    Click(toggle);
+                    Assert.Equal("Gaming news: On", toggle.Content);
+                    Assert.Equal("true",
+                        settings.Get(PluginHost.HostStatePluginId, SteamNewsFeedProvider.EnabledSettingKey));
+                    Assert.Equal(0, provider.RequestCount);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(fullscreen.FindControl<Border>("MainMenuOverlay")!.IsVisible);
+
+                    // The enabled provider adds one Quick Access row and fetches only on open.
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.Contains("News", Labels());
+                    var newsRow = Destination("News");
+                    Assert.Equal("News. Open gaming news", AutomationProperties.GetName(newsRow));
+                    Assert.Equal(0, provider.RequestCount);
+
+                    Click(newsRow);
+                    await fullscreen.NewsTask;
+                    Assert.True(news.IsVisible);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.Equal(1, provider.RequestCount);
+                    Assert.Equal(3, newsItems.Children.Count);
+                    var first = Assert.IsType<Button>(newsItems.Children[0]);
+                    var firstText = string.Join(" ", first.GetLogicalDescendants().OfType<TextBlock>()
+                        .Select(text => text.Text));
+                    Assert.Contains("Test story 3", firstText);
+                    Assert.Contains("2 hours ago", firstText);
+                    Assert.Contains("Test Source", firstText);
+                    Assert.DoesNotContain("<", firstText);
+                    Assert.Contains("updated", fullscreen.FindControl<TextBlock>("NewsFeedText")!.Text);
+                    Assert.Same(first, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // D-pad moves, A/Enter hands the validated HTTPS link to the browser.
+                    fullscreen.HandleController(GamepadButton.Down);
+                    var second = Assert.IsType<Button>(newsItems.Children[1]);
+                    Assert.Same(second, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Same(first, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    PumpUntil(() => opener.Requests.Count > 0, token);
+                    var open = Assert.Single(opener.Requests);
+                    Assert.Contains("https://example.com/news/3", open.Arguments);
+
+                    // Refresh is the only other fetch and keeps the focused story.
+                    provider.Snapshot = NewsSnapshot(2, DateTimeOffset.UtcNow, titlePrefix: "Refreshed");
+                    Click(fullscreen.FindControl<Button>("NewsRefreshButton")!);
+                    await fullscreen.NewsTask;
+                    Assert.Equal(2, provider.RequestCount);
+                    Assert.Equal(2, newsItems.Children.Count);
+                    Assert.Contains("Refreshed 2",
+                        string.Join(" ", newsItems.Children[0].GetLogicalDescendants().OfType<TextBlock>()
+                            .Select(text => text.Text)));
+                    Assert.False(fullscreen.FindControl<TextBlock>("NewsEmptyText")!.IsVisible);
+
+                    // Back returns to the invoking Quick Access row, then to the library.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(news.IsVisible);
+                    Assert.True(quickAccess.IsVisible);
+                    Assert.Same(Destination("News"), fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(quickAccess.IsVisible);
+                    Assert.Same(games, fullscreen.FocusManager.GetFocusedElement());
+                    Assert.Equal(steamId, Assert.IsType<LibraryRow>(games.SelectedItem).Id);
+                    Assert.Equal(2, provider.RequestCount);
+
+                    // Turning the opt-in back off removes the row again.
+                    Click(fullscreen.FindControl<Button>("MainMenuButton")!);
+                    Click(fullscreen.FindControl<Button>("MainMenuSettingsButton")!);
+                    Click(fullscreen.FindControl<Button>("OnlineNewsToggle")!);
+                    Assert.Equal("Gaming news: Off", fullscreen.FindControl<Button>("OnlineNewsToggle")!.Content);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    Assert.DoesNotContain("News", Labels());
+                    fullscreen.HandleController(GamepadButton.Back);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task News_shows_honest_offline_empty_and_stale_states_with_controller_navigation()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-news-states-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "local", "Alpha Local Game") { IsInstalled = true });
+
+            var settings = new InMemoryPluginSettingsStore();
+            settings.Set(PluginHost.HostStatePluginId, SteamNewsFeedProvider.EnabledSettingKey, "true");
+            var provider = new FakeNewsFeedProvider
+            {
+                Snapshot = NewsFeedSnapshot.Unavailable(
+                    "test.news", "Test News", DateTimeOffset.UtcNow, "News is offline or unavailable."),
+            };
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new FakeNewsFeedPlugin(provider)));
+            Assert.True(host.SetActiveFullscreenThemeId(FullscreenTheme.Ps5ishId));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    var destinations = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!;
+                    var newsRow = destinations.Children.OfType<Button>()
+                        .Single(button => Equals(button.Content, "News"));
+                    Click(newsRow);
+                    await fullscreen.NewsTask;
+
+                    var news = fullscreen.FindControl<Border>("NewsOverlay")!;
+                    var empty = fullscreen.FindControl<TextBlock>("NewsEmptyText")!;
+                    var status = fullscreen.FindControl<TextBlock>("NewsStatusText")!;
+                    var refresh = fullscreen.FindControl<Button>("NewsRefreshButton")!;
+                    var close = fullscreen.FindControl<Button>("CloseNewsButton")!;
+                    Assert.True(news.IsVisible);
+                    Assert.True(empty.IsVisible);
+                    Assert.Contains("offline", status.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("offline", empty.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.Empty(fullscreen.FindControl<StackPanel>("NewsItems")!.Children);
+                    Assert.Same(close, fullscreen.FocusManager!.GetFocusedElement());
+
+                    // Empty success is distinct from an offline failure.
+                    provider.Snapshot = new NewsFeedSnapshot(
+                        "test.news", "Test News", [], DateTimeOffset.UtcNow, NewsFeedState.Empty, Stale: false);
+                    fullscreen.HandleController(GamepadButton.Up);
+                    Assert.Same(refresh, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.NewsTask;
+                    Assert.Equal(2, provider.RequestCount);
+                    Assert.Empty(fullscreen.FindControl<StackPanel>("NewsItems")!.Children);
+                    Assert.Contains("No news items", empty.Text);
+                    Assert.Equal(string.Empty, status.Text);
+
+                    // Stale last-known items carry an honest Offline label and their age.
+                    provider.Snapshot = NewsSnapshot(2, DateTimeOffset.UtcNow.AddMinutes(-45), stale: true);
+                    fullscreen.HandleController(GamepadButton.Up);
+                    fullscreen.HandleController(GamepadButton.Accept);
+                    await fullscreen.NewsTask;
+                    Assert.Equal(3, provider.RequestCount);
+                    var items = fullscreen.FindControl<StackPanel>("NewsItems")!;
+                    Assert.Equal(2, items.Children.Count);
+                    Assert.False(empty.IsVisible);
+                    Assert.Contains("Offline", status.Text);
+                    Assert.Contains("last known update", fullscreen.FindControl<TextBlock>("NewsFeedText")!.Text);
+                    var row = Assert.IsType<Button>(items.Children[0]);
+                    Assert.Same(row, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(items.Children[1], fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Down);
+                    Assert.Same(refresh, fullscreen.FocusManager.GetFocusedElement());
+                    fullscreen.HandleController(GamepadButton.Right);
+                    Assert.Same(close, fullscreen.FocusManager.GetFocusedElement());
+
+                    fullscreen.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, "");
+                    Assert.False(news.IsVisible);
+                    Assert.True(fullscreen.FindControl<Border>("QuickAccessOverlay")!.IsVisible);
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.Equal(3, provider.RequestCount);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task News_close_while_loading_discards_the_late_result_and_restores_focus()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-news-race-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "local", "Alpha Local Game") { IsInstalled = true });
+
+            var settings = new InMemoryPluginSettingsStore();
+            settings.Set(PluginHost.HostStatePluginId, SteamNewsFeedProvider.EnabledSettingKey, "true");
+            var provider = new ControlledNewsFeedProvider
+            {
+                Result = NewsSnapshot(2, DateTimeOffset.UtcNow),
+            };
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new FakeNewsFeedPlugin(provider)));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    var newsRow = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "News"));
+                    Click(newsRow);
+                    var news = fullscreen.FindControl<Border>("NewsOverlay")!;
+                    var empty = fullscreen.FindControl<TextBlock>("NewsEmptyText")!;
+                    var status = fullscreen.FindControl<TextBlock>("NewsStatusText")!;
+                    var feed = fullscreen.FindControl<TextBlock>("NewsFeedText")!;
+                    Assert.True(news.IsVisible);
+                    await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                    Assert.Equal(1, provider.RequestCount);
+
+                    // Back while the shared fetch is still pending returns to the invoking row.
+                    fullscreen.HandleController(GamepadButton.Back);
+                    Assert.False(news.IsVisible);
+                    Assert.True(fullscreen.FindControl<Border>("QuickAccessOverlay")!.IsVisible);
+                    var restoredRow = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "News"));
+                    Assert.Same(restoredRow, fullscreen.FocusManager!.GetFocusedElement());
+                    Assert.Empty(fullscreen.FindControl<StackPanel>("NewsItems")!.Children);
+                    Assert.Equal(string.Empty, status.Text);
+                    Assert.Equal(string.Empty, feed.Text);
+                    Assert.False(empty.IsVisible);
+
+                    // The late result is discarded instead of repopulating a closed view.
+                    provider.Complete();
+                    await fullscreen.NewsTask;
+                    Assert.False(news.IsVisible);
+                    Assert.Empty(fullscreen.FindControl<StackPanel>("NewsItems")!.Children);
+                    Assert.Equal(string.Empty, status.Text);
+                    Assert.Equal(string.Empty, feed.Text);
+                    Assert.Equal(1, provider.RequestCount);
+                    fullscreen.HandleController(GamepadButton.Back);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private sealed class ControlledNewsFeedProvider : INewsFeedProvider
+    {
+        private readonly TaskCompletionSource<NewsFeedSnapshot> completion =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int requestCount;
+
+        public int RequestCount => Volatile.Read(ref requestCount);
+
+        public TaskCompletionSource Entered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public NewsFeedSnapshot Result { get; set; } = NewsFeedSnapshot.Unavailable(
+            "test.news", "Test News", DateTimeOffset.UtcNow, "News is offline or unavailable.");
+
+        public string ProviderId => SteamNewsFeedProvider.ProviderIdentifier;
+
+        public string DisplayName => "Test News";
+
+        public async Task<NewsFeedSnapshot> GetNewsAsync(
+            NewsFeedRequest request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref requestCount);
+            Entered.TrySetResult();
+            return await completion.Task;
+        }
+
+        public void Complete() => completion.TrySetResult(Result);
+    }
+
+    [Fact]
+    public async Task News_row_is_absent_when_the_setting_is_on_but_no_provider_is_registered()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-news-no-provider-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "local", "Alpha Local Game") { IsInstalled = true });
+
+            var settings = new InMemoryPluginSettingsStore();
+            settings.Set(PluginHost.HostStatePluginId, SteamNewsFeedProvider.EnabledSettingKey, "true");
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(new Opener()));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    var labels = fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Select(button => (string)button.Content!).ToArray();
+                    Assert.DoesNotContain("News", labels);
+                    Assert.False(fullscreen.FindControl<Border>("NewsOverlay")!.IsVisible);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task News_render_caps_rows_and_never_opens_a_non_https_link()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("playnite-news-bounds-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "library.sqlite");
+            await SeedFullscreenGamesAsync(path, token,
+                new Game(Guid.NewGuid(), "local", "Alpha Local Game") { IsInstalled = true });
+
+            var settings = new InMemoryPluginSettingsStore();
+            settings.Set(PluginHost.HostStatePluginId, SteamNewsFeedProvider.EnabledSettingKey, "true");
+            var now = DateTimeOffset.UtcNow;
+            var items = Enumerable.Range(1, 25)
+                .Select(index => new NewsFeedItem(
+                    $"n{index}",
+                    $"Story {index}",
+                    "Test Source",
+                    now.AddMinutes(-index),
+                    $"Summary {index}",
+                    index == 1 ? null : index == 2 ? "http://example.com/insecure" : $"https://example.com/{index}"))
+                .ToArray();
+            var provider = new FakeNewsFeedProvider
+            {
+                Snapshot = new NewsFeedSnapshot(
+                    "test.news", "Test News", items, now, NewsFeedState.Available, Stale: false),
+            };
+            using var host = new PluginHost(PluginSurface.Desktop | PluginSurface.Fullscreen, null, settings);
+            Assert.True(host.RegisterBuiltIn(new FakeNewsFeedPlugin(provider)));
+
+            await using var session = HeadlessUnitTestSession.StartNew(typeof(HeadlessScreenApplication));
+            await DispatchAsync(session, async () =>
+            {
+                var owner = new Window { Width = 1600, Height = 900 };
+                var opener = new Opener(exitCode: 1);
+                var fullscreen = new FullscreenLibraryWindow(
+                    new LibraryViewModel(path, host, ownsPlugins: false), new SteamPlayRequest(opener));
+                owner.Show();
+                var closed = fullscreen.RunAsync(owner);
+                try
+                {
+                    await fullscreen.OperationTask;
+                    Click(fullscreen.FindControl<Button>("QuickAccessButton")!);
+                    Click(fullscreen.FindControl<StackPanel>("QuickAccessDestinations")!.Children
+                        .OfType<Button>().Single(button => Equals(button.Content, "News")));
+                    await fullscreen.NewsTask;
+
+                    var rows = fullscreen.FindControl<StackPanel>("NewsItems")!.Children
+                        .OfType<Button>().ToArray();
+                    Assert.Equal(NewsFeedLimits.MaxItems, rows.Length);
+                    Assert.DoesNotContain(rows, row => Equals(row.Tag, "n1"));
+                    var http = rows.Single(row => Equals(row.Tag, "n2"));
+                    var status = fullscreen.FindControl<TextBlock>("NewsStatusText")!;
+                    Click(http);
+                    PumpUntil(() => status.Text?.Contains("not permitted", StringComparison.OrdinalIgnoreCase) == true,
+                        token);
+                    Assert.Empty(opener.Requests);
+
+                    provider.Snapshot = new NewsFeedSnapshot(
+                        "test.news", "Test News",
+                        [new NewsFeedItem("safe", "Safe story", "Test Source", now, "Summary",
+                            "https://example.com/safe")],
+                        now, NewsFeedState.Available, Stale: false);
+                    Click(fullscreen.FindControl<Button>("NewsRefreshButton")!);
+                    await fullscreen.NewsTask;
+                    Click(Assert.Single(fullscreen.FindControl<StackPanel>("NewsItems")!.Children
+                        .OfType<Button>()));
+                    PumpUntil(() => opener.Requests.Count == 1, token);
+                    Assert.EndsWith("/safe", Assert.Single(opener.Requests).Arguments[^1]);
+                    PumpUntil(() => status.Text?.Contains("did not accept", StringComparison.OrdinalIgnoreCase) == true,
+                        token);
+                }
+                finally
+                {
+                    fullscreen.Close();
+                    await closed;
+                    owner.Close();
+                }
+            }, token);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static NewsFeedSnapshot NewsSnapshot(
+        int count, DateTimeOffset observedAt, bool stale = false, string titlePrefix = "Test story")
+    {
+        var items = Enumerable.Range(1, count)
+            .Select(index => new NewsFeedItem(
+                $"news-{index}",
+                $"{titlePrefix} {index}",
+                "Test Source",
+                observedAt.AddHours(-2),
+                $"Summary for <b>story</b> {index}<script>alert(1)</script>",
+                $"https://example.com/news/{index}"))
+            .Reverse()
+            .ToArray();
+        return new NewsFeedSnapshot(
+            "test.news",
+            "Test News",
+            items,
+            observedAt,
+            NewsFeedState.Available,
+            stale);
+    }
+
+    private sealed class FakeNewsFeedProvider : INewsFeedProvider
+    {
+        private int requestCount;
+
+        public int RequestCount => Volatile.Read(ref requestCount);
+
+        public NewsFeedSnapshot Snapshot { get; set; } = NewsFeedSnapshot.Unavailable(
+            "test.news", "Test News", DateTimeOffset.UtcNow, "News is offline or unavailable.");
+
+        public string ProviderId => SteamNewsFeedProvider.ProviderIdentifier;
+
+        public string DisplayName => "Test News";
+
+        public Task<NewsFeedSnapshot> GetNewsAsync(
+            NewsFeedRequest request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref requestCount);
+            return Task.FromResult(Snapshot);
+        }
+    }
+
+    private sealed class FakeNewsFeedPlugin(INewsFeedProvider provider) : IPlaynitePlugin
+    {
+        public PluginDescriptor Descriptor { get; } = new(
+            "test.news", Guid.Empty, "Test News", new Version(1, 0),
+            PluginLoadKind.BuiltIn, PluginSurface.Fullscreen, PluginCapabilityKind.NewsFeeds,
+            new PluginEntryPoints());
+
+        public PluginRegistration Setup(PluginContext context) => new()
+        {
+            NewsFeedProviders = [provider],
+        };
+    }
+
     private static async Task RecordSummarySessionAsync(
         string path, Guid gameId, DateTime startedUtc, ulong seconds, CancellationToken token)
     {
