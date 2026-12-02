@@ -526,6 +526,7 @@ class WorkflowFastPathTests(unittest.TestCase):
         self.assertIn("schedule:", nightly)
         for workflow in ("linux-ci.yml", "plan-guards.yml"):
             self.assertIn(f"uses: ./.github/workflows/{workflow}", nightly)
+        self.assertNotIn("packaging.yml", nightly)
         self.assertIn("uses: ./.github/workflows/packaging.yml",
                       self.workflow("packaging-nightly.yml"))
 

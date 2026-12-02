@@ -90,8 +90,8 @@ The command used to read them was `gh-axi api .../runs/<id>/jobs --jq ...` on th
 | Case | Before | After | Reduction |
 | --- | --- | --- | --- |
 | Non-packaging PR (test + unit-shard changes, PR #280, run `46224224380`) | 220 s wall, 10.1 runner-min (four-job matrix) | about 20 s wall, about 0.5 runner-min (one scope job plus four check-name early exits; modelled, see note) | about 91% wall, about 95% runner-min |
-| Packaging-sensitive PR (PR #304, run `46771112547` → PR #305, run `46787820858`) | 199 s wall, 9.4 runner-min | 295 s wall, 11.8 runner-min | dominated by Flatpak run variance (+10 s scope job; observed Flatpak x64 ranged 191-283 s across runs) |
-| Nightly full matrix (`full-verify` run `46774248549` → `packaging-nightly` shape) | 260 s wall, 11.0 runner-min | about 300 s wall, about 11.9 runner-min | unchanged matrix plus the 10 s scope job and a 5 s `verify-result` job |
+| Packaging-sensitive PR (PR #304, run `46771112547` → PR #305, run `46789885461`) | 199 s wall, 9.4 runner-min | 264 s wall, 10.5 runner-min | dominated by Flatpak run variance (+12 s scope job; observed Flatpak x64 ranged 191-283 s across runs) |
+| Nightly full matrix (`full-verify` run `46774248549` → `packaging-nightly` shape) | 260 s wall, 11.0 runner-min | about 270 s wall, about 10.5 runner-min | unchanged matrix plus the 12 s scope job and a 5 s `verify-result` job; run variance dominates |
 
 The non-packaging "after" row is modelled rather than measured because this PR's own diff
 changes workflows and the classifier, so every run of it is packaging-sensitive by design. The
